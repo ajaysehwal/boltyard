@@ -36,7 +36,7 @@ impl Driver for LdkServer {
             bolt12: true,
             splicing: true,
             hold_invoices: true,
-            tunnel_port: None,
+            remote_port: None,
         }
     }
 
@@ -44,6 +44,7 @@ impl Driver for LdkServer {
         let NodeContext {
             spec,
             bitcoind_host,
+            ..
         } = ctx;
         let mut env = [
             ("NODE_NETWORK", "regtest".into()),
@@ -140,6 +141,7 @@ impl LightningNode for LdkNode {
             pubkey: info.node_id,
             alias: info.node_alias.unwrap_or_default(),
             version: info.version,
+            onion: None,
             block_height: info.current_best_block.map_or(0, |b| b.height),
             // Channel and wallet state advance together with the reported block.
             synced: true,

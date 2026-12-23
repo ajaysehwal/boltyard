@@ -13,8 +13,9 @@ const node = (name: string, kind: NodeKind, lightning_sat = 0): NetworkState["no
   error: null,
   ports: kind === "bitcoind" ? { 18443: 50001 } : { 9735: 50010, 8080: 50012, 10009: 50011 },
   tunnel: false,
-  capabilities: kind === "bitcoind" ? null : { bolt12: false, splicing: false, hold_invoices: true, tunnel_port: 8080 },
-  info: kind === "bitcoind" ? null : { pubkey: pubkey(name), alias: name, version: "0.22.0-beta", block_height: 119, synced: true },
+  tor: false,
+  capabilities: kind === "bitcoind" ? null : { bolt12: false, splicing: false, hold_invoices: true, remote_port: 8080 },
+  info: kind === "bitcoind" ? null : { pubkey: pubkey(name), alias: name, version: "0.22.0-beta", onion: null, block_height: 119, synced: true },
   block_height: 119,
   balance: { onchain_sat: 8_995_882, onchain_spendable_sat: 8_985_882, lightning_sat },
   channels: [],
@@ -44,11 +45,14 @@ if (!count) {
   nodes[2]!.channels.push(open("c", "bob", 2_000_000, 1_500_000));
 }
 
+/** When the onion address starts to work, a few seconds after turning Tor on. */
+let published = 0;
+
 mockIPC(
   (cmd, args) => {
     if (cmd === "list") return [{ name: "demo", nodes: nodes.length, running: nodes.length }, { name: "staging", nodes: 3, running: 0 }];
     if (cmd === "network_state") return { name: "demo", nodes: structuredClone(nodes) };
-    const spec = (name: string, kind: NodeKind) => ({ name, kind, version: kind === "lnd" ? "v0.22.0-beta" : kind === "cln" ? "v26.12.1" : "31.3", args: [], env: {} });
+    const spec = (name: string, kind: NodeKind) => ({ name, kind, version: kind === "lnd" ? "v0.22.0-beta" : kind === "cln" ? "v26.12.1" : "31.3", tor: false, args: [], env: {} });
     if (cmd === "add_node") {
       const { node: added } = args as { node: { name: string; kind: NodeKind } };
       nodes.push(node(added.name, added.kind));
@@ -66,6 +70,17 @@ mockIPC(
       const host = "sample-words-for-testing.trycloudflare.com";
       const link = `lndconnect://${host}:443?macaroon=${"AgEDbG5kAvgBAwoQ".repeat(24)}`;
       return { url: `https://${host}`, link, secret: { label: "Admin macaroon (hex)", value: "0201036c6e6402f801030a10".repeat(12) } };
+    }
+    if (target && cmd === "set_tor") {
+      target.tor = (args as { on: boolean }).on;
+      published = Date.now() + 6000;
+    }
+    if (target && cmd === "tor") {
+      if (Date.now() < published) return null;
+      const host = `${"samplewordsfortesting2".repeat(3).slice(0, 55)}d.onion`;
+      const link = `lndconnect://${host}:8080?macaroon=${"AgEDbG5kAvgBAwoQ".repeat(24)}`;
+      const secret = { label: "Admin macaroon (hex)", value: "0201036c6e6402f801030a10".repeat(12) };
+      return { url: `https://${host}:8080`, link, secret, peer: `${pubkey(target.name)}@${host}:9735`, socks: "127.0.0.1:50050" };
     }
     if (cmd === "draft") return { name: "draft", node: [spec("bitcoind", "bitcoind"), spec("alice", "lnd"), spec("bob", "lnd"), spec("carol", "cln")] };
     if (cmd === "draft_node") {

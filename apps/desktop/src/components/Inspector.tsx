@@ -1,14 +1,15 @@
-import { Globe, ScrollText, SquareTerminal, X } from "lucide-react";
+import { Globe, LoaderCircle, ScrollText, SquareTerminal, X } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api";
 import type { NodeState } from "../bindings/NodeState";
 import type { Link } from "../graph";
-import { useAction, useCredentials, useTunnel } from "../store";
+import { useAction, useCredentials, useTor, useTunnel } from "../store";
 import { Amount, Button, CopyRow, IconButton, KindMark, kinds, Row, Section, StatusDot, sats, Tabs } from "../ui";
 import { ActionForm, Actions } from "./Actions";
 import { Config } from "./Config";
 import type { DockTab } from "./Dock";
 import { QrToggle } from "./Qr";
+import { TorIcon } from "./TorIcon";
 
 const portNames: Partial<Record<number, string>> = {
   9735: "Peer address",
@@ -40,7 +41,6 @@ interface InspectorProps extends NodeProps {
   onDock: (type: DockTab["type"], node: string) => void;
   onClose: () => void;
 }
-
 
 export function NodeInspector({ network, node, peers, links, tab, onTab, onChannel, onDock, onClose }: InspectorProps) {
   const running = node.status === "running";
@@ -139,12 +139,59 @@ function RemoteAccess({ network, node }: NodeProps) {
   );
 }
 
+/** An onion address for the node, for wallets and for other nodes. */
+function TorAccess({ network, node }: NodeProps) {
+  const turnOn = useAction((n: string) => api.setTor(network, n, true), `${node.name} uses Tor now`);
+  const turnOff = useAction((n: string) => api.setTor(network, n, false), `${node.name} no longer uses Tor`);
+  const tor = useTor(network, node.name, node.tor).data;
+  if (!node.tor) {
+    return (
+      <Section title="Tor">
+        <p className="text-muted">Gives this node a permanent onion address, and lets it reach other nodes over Tor. Restarts the node.</p>
+        <Button icon={TorIcon} busy={turnOn.pending} onClick={() => turnOn.run([node.name])}>
+          {turnOn.pending ? "Restarting with Tor…" : "Turn on Tor"}
+        </Button>
+      </Section>
+    );
+  }
+  return (
+    <Section title="Tor">
+      {tor ? (
+        <>
+          <p className="text-muted">Works in wallets that support Tor, such as Zeus. Anyone who has the wallet link controls this node.</p>
+          <QrToggle label={`QR code to connect a wallet to ${node.name} over Tor`} value={tor.link} />
+          <CopyRow label="Wallet link" value={tor.link} />
+          <CopyRow label="REST URL" value={tor.url} />
+          {tor.peer && <CopyRow label="Peer address" value={tor.peer} />}
+          <CopyRow label="SOCKS proxy on this computer" value={tor.socks} />
+        </>
+      ) : (
+        <div role="status" className="flex items-center gap-3 rounded-lg border border-line px-3 py-2.5">
+          <LoaderCircle size={16} aria-hidden className="shrink-0 animate-spin text-accent" />
+          <div>
+            <p>Publishing the onion address…</p>
+            <p className="text-muted">Usually takes less than a minute.</p>
+          </div>
+        </div>
+      )}
+      <Button busy={turnOff.pending} disabled={turnOn.pending} onClick={() => turnOff.run([node.name])}>
+        Turn off and restart node
+      </Button>
+    </Section>
+  );
+}
+
 function Connect({ network, node }: NodeProps) {
   const credentials = useCredentials(network, node.name, true);
   const peer = node.info && node.ports[9735] ? `${node.info.pubkey}@127.0.0.1:${node.ports[9735]}` : undefined;
   return (
     <>
-      {node.capabilities?.tunnel_port && <RemoteAccess network={network} node={node} />}
+      {node.capabilities?.remote_port && (
+        <>
+          <RemoteAccess network={network} node={node} />
+          <TorAccess network={network} node={node} />
+        </>
+      )}
       <Section title="Addresses on this computer">
         {Object.entries(node.ports).map(([inside, outside]) =>
           Number(inside) === 9735 && peer ? (

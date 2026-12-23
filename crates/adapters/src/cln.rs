@@ -29,7 +29,7 @@ impl Driver for Cln {
             bolt12: true,
             splicing: false,
             hold_invoices: false,
-            tunnel_port: Some(REST_PORT),
+            remote_port: Some(REST_PORT),
         }
     }
 
@@ -37,6 +37,7 @@ impl Driver for Cln {
         let NodeContext {
             spec,
             bitcoind_host,
+            tor,
         } = ctx;
         let mut cmd: Vec<String> = [
             // The defaults poll for blocks every 30 seconds and batch gossip for minutes.
@@ -54,7 +55,6 @@ impl Driver for Cln {
         .into();
         cmd.extend([
             format!("--alias={}", spec.name),
-            format!("--addr=0.0.0.0:{P2P_PORT}"),
             format!("--clnrest-port={REST_PORT}"),
             format!("--grpc-port={GRPC_PORT}"),
             format!("--bitcoin-rpcconnect={bitcoind_host}"),
@@ -62,6 +62,19 @@ impl Driver for Cln {
             format!("--bitcoin-rpcuser={}", bitcoind::RPC_USER),
             format!("--bitcoin-rpcpassword={}", bitcoind::RPC_PASSWORD),
         ]);
+        match tor {
+            Some(tor) => cmd.extend([
+                format!("--bind-addr=0.0.0.0:{P2P_PORT}"),
+                format!("--proxy={}:{}", tor.host, tor.socks_port),
+                format!("--tor-service-password={}", tor.password),
+                // Derived from the node's key, so the address never changes.
+                format!(
+                    "--addr=statictor:{}:{}/torport={P2P_PORT}",
+                    tor.host, tor.control_port
+                ),
+            ]),
+            None => cmd.push(format!("--addr=0.0.0.0:{P2P_PORT}")),
+        }
         cmd.extend(spec.args.iter().cloned());
         let mut env = spec.env.clone();
         env.insert("LIGHTNINGD_NETWORK".into(), "regtest".into());
@@ -98,12 +111,12 @@ impl Driver for Cln {
     async fn wallet_link(
         &self,
         access: &dyn NodeAccess,
-        host: &str,
+        address: &str,
     ) -> Result<(String, Credential)> {
         let rune = rune(access).await?;
         // Runes are URL-safe base64, where only the padding needs escaping.
         let encoded = rune.replace('=', "%3D");
-        let link = format!("clnrest+https://{host}:443?rune={encoded}");
+        let link = format!("clnrest+https://{address}?rune={encoded}");
         Ok((link, Credential::new("Rune", rune)))
     }
 }
@@ -180,6 +193,10 @@ impl LightningNode for ClnNode {
             pubkey: text(&info["id"]),
             alias: text(&info["alias"]),
             version: text(&info["version"]),
+            onion: array(&info["address"])
+                .iter()
+                .find(|a| a["type"] == "torv3")
+                .map(|a| format!("{}:{}", text(&a["address"]), a["port"])),
             block_height: info["blockheight"].as_u64().unwrap_or(0) as u32,
             synced: info.get("warning_bitcoind_sync").is_none()
                 && info.get("warning_lightningd_sync").is_none(),

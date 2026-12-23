@@ -23,7 +23,7 @@ use bollard::{
         PortBinding, VolumeCreateRequest,
     },
     query_parameters::{
-        CreateContainerOptionsBuilder, CreateImageOptionsBuilder,
+        BuildImageOptionsBuilder, CreateContainerOptionsBuilder, CreateImageOptionsBuilder,
         DownloadFromContainerOptionsBuilder, InspectContainerOptions, InspectImageOptions,
         ListContainersOptionsBuilder, LogsOptionsBuilder, RemoveContainerOptionsBuilder,
         RemoveVolumeOptions, RenameContainerOptionsBuilder, ResizeExecOptionsBuilder,
@@ -36,8 +36,6 @@ use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 const LABEL_NETWORK: &str = "dev.boltyard.network";
 const LABEL_NODE: &str = "dev.boltyard.node";
-/// On the container of a tunnel instead of [`LABEL_NODE`], because it is not a node.
-const LABEL_TUNNEL: &str = "dev.boltyard.tunnel";
 const LABEL_SPEC: &str = "dev.boltyard.spec";
 
 /// Nodes flush their databases on SIGTERM. Killing one early can corrupt a channel.
@@ -80,9 +78,46 @@ fn object_name(network: &str, node: &str) -> String {
     format!("boltyard-{network}--{node}")
 }
 
-/// Never a node's container, because node names do not contain `--`.
-fn tunnel_name(network: &str, node: &str) -> String {
-    format!("{}--tunnel", object_name(network, node))
+/// A container that belongs to a node and gives it something extra.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Helper {
+    /// A public address through Cloudflare.
+    Tunnel,
+    Tor,
+}
+
+impl Helper {
+    fn role(self) -> &'static str {
+        match self {
+            Self::Tunnel => "tunnel",
+            Self::Tor => "tor",
+        }
+    }
+
+    /// Set instead of [`LABEL_NODE`], because a helper is not a node.
+    fn label(self) -> String {
+        format!("dev.boltyard.{}", self.role())
+    }
+
+    /// Its host name inside the network. Never a node's, because those do not contain `--`.
+    pub fn host(self, node: &str) -> String {
+        format!("{node}--{}", self.role())
+    }
+
+    fn container(self, network: &str, node: &str) -> String {
+        object_name(network, &self.host(node))
+    }
+}
+
+/// What a helper runs.
+pub struct HelperSpec<'a> {
+    pub image: &'a str,
+    pub cmd: Vec<String>,
+    pub env: Vec<String>,
+    /// Container port to publish on the host's loopback interface.
+    pub port: u16,
+    /// The node's volume and where to mount it, for helpers that keep something.
+    pub volume: Option<(&'a str, &'a str)>,
 }
 
 /// Published on loopback only: these nodes use well-known credentials and must not be reachable
@@ -98,6 +133,17 @@ fn port_bindings(ports: &Ports) -> HashMap<String, Option<Vec<PortBinding>>> {
             (format!("{container}/tcp"), Some(vec![binding]))
         })
         .collect()
+}
+
+/// Attaches a container to its network under a name that the others can use.
+fn endpoint(network: &str, alias: String) -> NetworkingConfig {
+    let settings = EndpointSettings {
+        aliases: Some(vec![alias]),
+        ..Default::default()
+    };
+    NetworkingConfig {
+        endpoints_config: Some(HashMap::from([(network_name(network), settings)])),
+    }
 }
 
 fn spec_hash(spec: &ContainerSpec) -> String {
@@ -272,15 +318,7 @@ impl Runtime {
     ) -> Result<()> {
         let name = object_name(network, node);
         let mut labels = labels(network);
-        self.docker
-            .create_volume(VolumeCreateRequest {
-                name: Some(volume.into()),
-                labels: Some(labels.clone()),
-                ..Default::default()
-            })
-            .await
-            .map_err(docker_err)?;
-
+        self.ensure_volume(network, volume).await?;
         labels.insert(LABEL_NODE.into(), node.into());
         labels.insert(LABEL_SPEC.into(), hash.into());
         let body = ContainerCreateBody {
@@ -300,20 +338,25 @@ impl Runtime {
                 }]),
                 ..Default::default()
             }),
-            networking_config: Some(NetworkingConfig {
-                endpoints_config: Some(HashMap::from([(
-                    network_name(network),
-                    EndpointSettings {
-                        aliases: Some(vec![node.into()]),
-                        ..Default::default()
-                    },
-                )])),
-            }),
+            networking_config: Some(endpoint(network, node.into())),
             ..Default::default()
         };
         let options = CreateContainerOptionsBuilder::new().name(&name).build();
         self.docker
             .create_container(Some(options), body)
+            .await
+            .map_err(docker_err)?;
+        Ok(())
+    }
+
+    async fn ensure_volume(&self, network: &str, volume: &str) -> Result<()> {
+        let request = VolumeCreateRequest {
+            name: Some(volume.into()),
+            labels: Some(labels(network)),
+            ..Default::default()
+        };
+        self.docker
+            .create_volume(request)
             .await
             .map_err(docker_err)?;
         Ok(())
@@ -357,6 +400,32 @@ impl Runtime {
         pull.try_for_each(|_| async { Ok(()) })
             .await
             .map_err(|e| Error::Runtime(format!("cannot get image `{image}`: {e}")))
+    }
+
+    /// Builds an image that needs nothing but a Dockerfile, unless it is already here.
+    pub async fn ensure_built(&self, image: &str, dockerfile: &str) -> Result<()> {
+        if self.image_id(image).await?.is_some() {
+            return Ok(());
+        }
+        tracing::info!(image, "building image");
+        let archive = || -> std::io::Result<Vec<u8>> {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(dockerfile.len() as u64);
+            header.set_mode(0o644);
+            let mut archive = tar::Builder::new(Vec::new());
+            archive.append_data(&mut header, "Dockerfile", dockerfile.as_bytes())?;
+            archive.into_inner()
+        };
+        let archive = archive().map_err(|source| Error::Io {
+            context: format!("preparing {image}"),
+            source,
+        })?;
+        let options = BuildImageOptionsBuilder::new().t(image).rm(true).build();
+        self.docker
+            .build_image(options, None, Some(bollard::body_full(archive.into())))
+            .try_for_each(|_| async { Ok(()) })
+            .await
+            .map_err(|e| Error::Runtime(format!("cannot build image `{image}`: {e}")))
     }
 
     async fn create_exec(&self, name: &str, config: ExecConfig) -> Result<Attached> {
@@ -553,32 +622,56 @@ impl Runtime {
         Ok(())
     }
 
-    /// Starts a tunnel to a node, replacing any earlier one, and returns the host port on which
-    /// it reports its state.
-    pub async fn start_tunnel(
+    /// Starts a node's helper, unless it is running already. Restarting one keeps its host port.
+    ///
+    /// Returns whether it was already running.
+    pub async fn start_helper(
         &self,
         network: &str,
         node: &str,
-        image: &str,
-        cmd: Vec<String>,
-        status_port: u16,
-    ) -> Result<u16> {
-        let name = tunnel_name(network, node);
-        self.ensure_image(image).await?;
-        self.remove_container(&name).await?;
-        let host_port = free_ports(1)?[0];
+        helper: Helper,
+        spec: HelperSpec<'_>,
+    ) -> Result<bool> {
+        let name = helper.container(network, node);
+        let mut host_port = None;
+        if let Some(info) = self.inspect(&name).await? {
+            if is_running(&info) {
+                return Ok(true);
+            }
+            host_port = published_ports(&info).get(&spec.port).copied();
+            self.remove_container(&name).await?;
+        }
+        self.ensure_image(spec.image).await?;
+        let host_port = match host_port {
+            Some(port) => port,
+            None => free_ports(1)?[0],
+        };
         let mut labels = labels(network);
-        labels.insert(LABEL_TUNNEL.into(), node.into());
+        labels.insert(helper.label(), node.into());
+        let mut mounts = Vec::new();
+        if let Some((volume, target)) = spec.volume {
+            // The helper may start before the node ever did.
+            let volume = object_name(network, volume);
+            self.ensure_volume(network, &volume).await?;
+            mounts.push(Mount {
+                typ: Some(MountType::VOLUME),
+                source: Some(volume),
+                target: Some(target.into()),
+                ..Default::default()
+            });
+        }
         let body = ContainerCreateBody {
-            image: Some(image.into()),
-            cmd: Some(cmd),
+            image: Some(spec.image.into()),
+            cmd: Some(spec.cmd),
+            env: Some(spec.env),
             labels: Some(labels),
-            exposed_ports: Some(vec![format!("{status_port}/tcp")]),
+            exposed_ports: Some(vec![format!("{}/tcp", spec.port)]),
             host_config: Some(HostConfig {
-                port_bindings: Some(port_bindings(&Ports::from([(status_port, host_port)]))),
-                network_mode: Some(network_name(network)),
+                port_bindings: Some(port_bindings(&Ports::from([(spec.port, host_port)]))),
+                mounts: Some(mounts),
                 ..Default::default()
             }),
+            networking_config: Some(endpoint(network, helper.host(node))),
             ..Default::default()
         };
         let options = CreateContainerOptionsBuilder::new().name(&name).build();
@@ -587,33 +680,55 @@ impl Runtime {
             .await
             .map_err(docker_err)?;
         self.start(&name).await?;
-        Ok(host_port)
+        Ok(false)
     }
 
-    /// The host port on which a node's tunnel reports its state, or `None` without a tunnel.
-    pub async fn tunnel_port(&self, network: &str, node: &str) -> Result<Option<u16>> {
-        let info = self.inspect(&tunnel_name(network, node)).await?;
+    /// The host port of a node's helper, or `None` if it is not running.
+    pub async fn helper_port(
+        &self,
+        network: &str,
+        node: &str,
+        helper: Helper,
+    ) -> Result<Option<u16>> {
+        let info = self.inspect(&helper.container(network, node)).await?;
         let port = |i| published_ports(&i).into_values().next();
         Ok(info.filter(is_running).and_then(port))
     }
 
-    pub async fn remove_tunnel(&self, network: &str, node: &str) -> Result<()> {
-        self.remove_container(&tunnel_name(network, node)).await
+    pub async fn stop_helper(&self, network: &str, node: &str, helper: Helper) -> Result<()> {
+        self.stop_container(&helper.container(network, node)).await
     }
 
-    pub fn tunnel_logs(
+    pub async fn remove_helper(&self, network: &str, node: &str, helper: Helper) -> Result<()> {
+        self.remove_container(&helper.container(network, node))
+            .await
+    }
+
+    pub async fn helper_exec(
         &self,
         network: &str,
         node: &str,
-        tail: u32,
-    ) -> impl Stream<Item = Result<String>> + Send + 'static {
-        self.container_logs(tunnel_name(network, node), tail, false)
+        helper: Helper,
+        command: &[&str],
+    ) -> Result<String> {
+        self.exec(network, &helper.host(node), command).await
     }
 
-    /// Names of a network's nodes that have a tunnel.
-    pub async fn tunnels(&self, network: &str) -> Result<Vec<String>> {
+    pub fn helper_logs(
+        &self,
+        network: &str,
+        node: &str,
+        helper: Helper,
+        tail: u32,
+    ) -> impl Stream<Item = Result<String>> + Send + 'static {
+        self.container_logs(helper.container(network, node), tail, false)
+    }
+
+    /// Names of a network's nodes for which this helper is running.
+    pub async fn helped(&self, network: &str, helper: Helper) -> Result<Vec<String>> {
+        let label = helper.label();
         let filter = format!("{LABEL_NETWORK}={network}");
-        let filters = HashMap::from([("label", vec![LABEL_TUNNEL, &filter])]);
+        let filters = HashMap::from([("label", vec![label.as_str(), &filter])]);
         let options = ListContainersOptionsBuilder::new()
             .filters(&filters)
             .build();
@@ -624,8 +739,21 @@ impl Runtime {
             .map_err(docker_err)?;
         Ok(containers
             .into_iter()
-            .filter_map(|c| c.labels?.remove(LABEL_TUNNEL))
+            .filter_map(|c| c.labels?.remove(&label))
             .collect())
+    }
+
+    /// A running node's address inside its network, or `None` if it is not running.
+    pub async fn ip(&self, network: &str, node: &str) -> Result<Option<String>> {
+        let info = self.inspect(&object_name(network, node)).await?;
+        let ip = |i: ContainerInspectResponse| {
+            let endpoint = i
+                .network_settings?
+                .networks?
+                .remove(&network_name(network))?;
+            endpoint.ip_address.map(|ip| ip.to_string())
+        };
+        Ok(info.and_then(ip).filter(|ip| !ip.is_empty()))
     }
 
     pub async fn remove_network(&self, network: &str) -> Result<()> {

@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { X } from "lucide-react";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { api, onEvent } from "./api";
 import type { NodeKind } from "./bindings/NodeKind";
@@ -31,15 +32,18 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <div role="status" className="fixed right-4 bottom-4 z-50 flex w-90 flex-col gap-2">
         {toasts.map((t) => (
-          <button
-            type="button"
-            key={t.id}
-            title="Dismiss"
-            onClick={() => dismiss(t.id)}
-            className={`max-h-48 text-[13px] overflow-auto rounded-lg border bg-raised px-3.5 py-2.5 text-left break-words whitespace-pre-wrap shadow-lg select-text ${t.error ? "border-danger/60" : "border-line"}`}
-          >
-            {t.text}
-          </button>
+          <div key={t.id} className={`flex items-start gap-1 rounded-lg border bg-raised py-1.5 pr-1.5 pl-3.5 text-[13px] shadow-lg ${t.error ? "border-danger/60" : "border-line"}`}>
+            <p className="max-h-48 min-w-0 flex-1 overflow-auto py-1 break-words whitespace-pre-wrap select-text">{t.text}</p>
+            <button
+              type="button"
+              aria-label="Dismiss"
+              title="Dismiss"
+              onClick={() => dismiss(t.id)}
+              className="grid size-7 shrink-0 place-items-center rounded-md text-muted hover:bg-hover hover:text-text"
+            >
+              <X size={15} aria-hidden />
+            </button>
+          </div>
         ))}
       </div>
     </ToastContext>
@@ -63,6 +67,15 @@ export const useTunnel = (network: string, node: string, enabled: boolean) =>
   useQuery({
     queryKey: ["tunnel", network, node],
     queryFn: () => api.tunnel(network, node),
+    enabled,
+    refetchInterval: (query) => (query.state.data ? false : 2000),
+  });
+
+/** Polls while the address is being published, which takes Tor a while. */
+export const useTor = (network: string, node: string, enabled: boolean) =>
+  useQuery({
+    queryKey: ["tor", network, node],
+    queryFn: () => api.tor(network, node),
     enabled,
     refetchInterval: (query) => (query.state.data ? false : 2000),
   });

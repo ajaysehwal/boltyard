@@ -5,6 +5,7 @@
 mod settings;
 mod state;
 mod store;
+mod tor;
 mod tunnel;
 
 use std::{
@@ -20,7 +21,7 @@ use boltyard_core::{
     Channel, ChannelState, Credential, Driver, Error, Invoice, LightningNode, NetworkSpec,
     NodeAccess, NodeContext, NodeKind, NodeSpec, Payment, Result, next_name, validate_tag,
 };
-use boltyard_runtime::{Ports, Runtime};
+use boltyard_runtime::{Helper, HelperSpec, Ports, Runtime};
 pub use boltyard_runtime::{Terminal, TerminalInput};
 use futures_util::{Stream, StreamExt, future::try_join_all};
 use tokio::{
@@ -32,6 +33,7 @@ pub use settings::ImageSettings;
 use settings::SettingsFile;
 pub use state::{Event, NetworkState, NetworkSummary, NodeState, NodeStatus};
 use store::Store;
+pub use tor::Tor;
 pub use tunnel::Tunnel;
 
 /// Coinbase outputs mature after 100 blocks, so this leaves one spendable reward.
@@ -40,6 +42,7 @@ const MATURE_HEIGHT: u32 = 101;
 const CONFIRMATIONS: u32 = 6;
 const START_TIMEOUT: Duration = Duration::from_secs(120);
 const TUNNEL_TIMEOUT: Duration = Duration::from_secs(120);
+const TOR_TIMEOUT: Duration = Duration::from_secs(180);
 const SETTLE_TIMEOUT: Duration = Duration::from_secs(60);
 const RETRY_INTERVAL: Duration = Duration::from_millis(150);
 
@@ -86,6 +89,14 @@ impl NodeAccess for Access<'_> {
 fn lightning_driver(spec: &NodeSpec) -> Result<&'static dyn Driver> {
     driver(spec.kind)
         .ok_or_else(|| Error::invalid(format!("`{}` is not a Lightning node", spec.name)))
+}
+
+/// The port of the API that can be used from outside this computer.
+fn remote_port(spec: &NodeSpec) -> Result<u16> {
+    lightning_driver(spec)?
+        .capabilities()
+        .remote_port
+        .ok_or_else(|| Error::invalid(format!("`{}` cannot be reached from outside", spec.name)))
 }
 
 /// Where Boltyard keeps its files: `$BOLTYARD_HOME`, or `~/.boltyard`.
@@ -238,7 +249,7 @@ impl Engine {
                 "the network cannot work without `{node}`"
             )));
         }
-        self.runtime.remove_tunnel(network, node).await?;
+        self.remove_helpers(network, node).await?;
         self.runtime
             .remove_node(network, node, target.volume())
             .await?;
@@ -264,9 +275,9 @@ impl Engine {
             .lock()
             .await
             .remove(&(network.into(), node.into()));
-        // It leads to the old name.
-        self.runtime.remove_tunnel(network, node).await?;
         self.runtime.rename_node(network, node, name).await?;
+        // They lead to the old name. The onion address is kept with the node's data.
+        self.remove_helpers(network, node).await?;
         self.store.save(&spec)?;
         self.emit(network, name, NodeStatus::Stopped);
         Ok(())
@@ -369,8 +380,8 @@ impl Engine {
     pub async fn stop_node(&self, network: &str, node: &str) -> Result<()> {
         let _guard = self.change(network).await;
         self.store.load(network)?.node(node)?;
-        self.runtime.remove_tunnel(network, node).await?;
-        self.halt(network, node).await
+        self.halt(network, node).await?;
+        self.stop_helpers(network, node).await
     }
 
     /// Restarts one node. Its tunnel stays open and keeps its address.
@@ -398,6 +409,11 @@ impl Engine {
     async fn start(&self, spec: &NetworkSpec, nodes: &[&NodeSpec]) -> Result<()> {
         let network = &spec.name;
         self.runtime.ensure_network(network).await?;
+        if nodes.iter().any(|n| n.tor) {
+            self.runtime
+                .ensure_built(tor::IMAGE, tor::DOCKERFILE)
+                .await?;
+        }
 
         let bitcoind = spec.bitcoind()?;
         self.emit(network, &bitcoind.name, NodeStatus::Starting);
@@ -438,11 +454,11 @@ impl Engine {
         for node in started {
             let connection = self.connect(network, node).await?;
             let pubkey = connection.info().await?.pubkey;
-            nodes.insert(pubkey, (&node.name, connection));
+            nodes.insert(pubkey, (*node, connection));
         }
         let nodes = &nodes;
-        try_join_all(nodes.values().map(|(name, node)| async move {
-            let what = format!("{name} to reconnect its channels");
+        try_join_all(nodes.values().map(|(spec, node)| async move {
+            let what = format!("{} to reconnect its channels", spec.name);
             wait_for(&what, SETTLE_TIMEOUT, || async {
                 let mut settled = true;
                 for channel in node.channels().await? {
@@ -456,7 +472,7 @@ impl Engine {
                     settled = false;
                     if channel.opened_by_us {
                         // The peer may be mid-handshake from its own attempt; the next round tells.
-                        let address = format!("{peer}:{P2P_PORT}");
+                        let address = self.peer_address(network, spec, &peer.name).await?;
                         let _ = node.connect_peer(&channel.peer_pubkey, &address).await;
                     }
                 }
@@ -468,6 +484,16 @@ impl Engine {
         Ok(())
     }
 
+    /// Where one node finds another inside their network.
+    async fn peer_address(&self, network: &str, from: &NodeSpec, to: &str) -> Result<String> {
+        // With Tor, LND looks names up there, where this one does not exist.
+        let host = match from.tor {
+            true => self.runtime.ip(network, to).await?,
+            false => None,
+        };
+        Ok(format!("{}:{P2P_PORT}", host.as_deref().unwrap_or(to)))
+    }
+
     async fn start_lightning(
         &self,
         network: &str,
@@ -476,14 +502,33 @@ impl Engine {
         height: u32,
     ) -> Result<()> {
         self.emit(network, &node.name, NodeStatus::Starting);
+        // Nodes give up when they cannot register with Tor, so it has to be there first.
+        if node.tor && !self.start_tor(network, node).await? {
+            self.halt(network, &node.name).await?;
+        }
+        let tor_host = Helper::Tor.host(&node.name);
         let context = NodeContext {
             spec: node,
             bitcoind_host,
+            tor: node.tor.then(|| tor::access(&tor_host)),
         };
         let container = lightning_driver(node)?.container(&context);
-        self.runtime
+        let kept = self
+            .runtime
             .start_node(network, &node.name, node.volume(), &container)
             .await?;
+        if !kept {
+            // A connection made before says misleading things while the node is starting.
+            self.connections
+                .lock()
+                .await
+                .remove(&(network.into(), node.name.clone()));
+        }
+        if !node.tor {
+            self.runtime
+                .remove_helper(network, &node.name, Helper::Tor)
+                .await?;
+        }
         wait_for(
             &format!("{} to start", node.name),
             START_TIMEOUT,
@@ -514,44 +559,184 @@ impl Engine {
     pub async fn down(&self, network: &str) -> Result<()> {
         let _guard = self.change(network).await;
         let spec = self.store.load(network)?;
-        self.remove_tunnels(&spec).await?;
         // Lightning nodes go first, because some hang on shutdown without their chain source.
-        try_join_all(spec.lightning_nodes().map(|n| self.halt(network, &n.name))).await?;
+        try_join_all(spec.lightning_nodes().map(|n| async {
+            self.halt(network, &n.name).await?;
+            self.stop_helpers(network, &n.name).await
+        }))
+        .await?;
         self.halt(network, &spec.bitcoind()?.name).await
     }
 
-    async fn remove_tunnels(&self, spec: &NetworkSpec) -> Result<()> {
-        let nodes = spec.lightning_nodes();
-        try_join_all(nodes.map(|n| self.runtime.remove_tunnel(&spec.name, &n.name))).await?;
+    /// Closes a stopped node's tunnel, and stops its Tor process, which then keeps its port.
+    async fn stop_helpers(&self, network: &str, node: &str) -> Result<()> {
+        tokio::try_join!(
+            self.runtime.remove_helper(network, node, Helper::Tunnel),
+            self.runtime.stop_helper(network, node, Helper::Tor),
+        )?;
         Ok(())
+    }
+
+    async fn remove_helpers(&self, network: &str, node: &str) -> Result<()> {
+        tokio::try_join!(
+            self.runtime.remove_helper(network, node, Helper::Tunnel),
+            self.runtime.remove_helper(network, node, Helper::Tor),
+        )?;
+        Ok(())
+    }
+
+    /// Fails with a helper's own last words when it is not running.
+    async fn ensure_helper(&self, network: &str, node: &str, helper: Helper) -> Result<()> {
+        let port = self.runtime.helper_port(network, node, helper).await?;
+        if port.is_some() {
+            return Ok(());
+        }
+        let logs = self.runtime.helper_logs(network, node, helper, 5);
+        let logs: String = logs
+            .collect::<Vec<_>>()
+            .await
+            .into_iter()
+            .flatten()
+            .collect();
+        Err(Error::node(helper.host(node), logs.trim_end()))
+    }
+
+    /// Starts a node's Tor process and waits until the node can use it. Returns whether it was
+    /// running before.
+    async fn start_tor(&self, network: &str, node: &NodeSpec) -> Result<bool> {
+        let api_port = remote_port(node)?;
+        let helper = HelperSpec {
+            image: tor::IMAGE,
+            cmd: tor::command(),
+            env: tor::env(&node.name, P2P_PORT, api_port),
+            port: tor::SOCKS_PORT,
+            volume: Some((node.volume(), tor::NODE_DIR)),
+        };
+        let kept = self
+            .runtime
+            .start_helper(network, &node.name, Helper::Tor, helper)
+            .await?;
+        wait_for("Tor to start", START_TIMEOUT, || async {
+            self.ensure_helper(network, &node.name, Helper::Tor).await?;
+            Ok(self.onion_host(network, &node.name).await)
+        })
+        .await?;
+        Ok(kept)
+    }
+
+    /// The onion address of a node's API, or `None` while Tor is not running or still starting.
+    async fn onion_host(&self, network: &str, node: &str) -> Option<String> {
+        let output = self
+            .runtime
+            .helper_exec(network, node, Helper::Tor, tor::ADDRESS)
+            .await;
+        output.ok().map(|host| host.trim().to_owned())
+    }
+
+    /// Turns Tor on or off for a node. A running node is restarted, a stopped one stays stopped.
+    pub async fn set_tor(&self, network: &str, node: &str, on: bool) -> Result<()> {
+        let _guard = self.change(network).await;
+        let mut spec = self.store.load(network)?;
+        spec.node(node)?;
+        for existing in spec.nodes.iter_mut().filter(|n| n.name == node) {
+            existing.tor = on;
+        }
+        self.store.save(&spec)?;
+        if self.runtime.running_ports(network, node).await?.is_some() {
+            self.start_one(network, node).await?;
+        }
+        Ok(())
+    }
+
+    /// How to reach a running node over Tor. `None` without Tor, and until its address works.
+    pub async fn tor(&self, network: &str, node: &str) -> Result<Option<Tor>> {
+        let spec = self.store.load(network)?;
+        let node = spec.node(node)?;
+        let name = &node.name;
+        let Some(proxy) = self.runtime.helper_port(network, name, Helper::Tor).await? else {
+            return Ok(None);
+        };
+        let Some(host) = self.onion_host(network, name).await else {
+            return Ok(None);
+        };
+        let port = remote_port(node)?;
+        let info = self.connect(network, node).await?.info().await?;
+        let ports = self.ports(network, name).await?;
+        let access = Access {
+            runtime: &self.runtime,
+            network,
+            node: name,
+            ports: &ports,
+        };
+        let address = format!("{host}:{port}");
+        for address in [Some(&address), info.onion.as_ref()].into_iter().flatten() {
+            let command = tor::is_published(address);
+            let command = command.each_ref().map(String::as_str);
+            let published = self
+                .runtime
+                .helper_exec(network, name, Helper::Tor, &command)
+                .await;
+            if published.is_err() {
+                return Ok(None);
+            }
+        }
+        let (link, secret) = lightning_driver(node)?
+            .wallet_link(&access, &address)
+            .await?;
+        Ok(Some(Tor {
+            url: format!("https://{address}"),
+            link,
+            secret,
+            peer: info.onion.map(|onion| format!("{}@{onion}", info.pubkey)),
+            socks: format!("127.0.0.1:{proxy}"),
+        }))
+    }
+
+    /// Waits until a running node can be reached over Tor.
+    pub async fn wait_for_tor(&self, network: &str, node: &str) -> Result<Tor> {
+        if !self.store.load(network)?.node(node)?.tor {
+            return Err(Error::invalid(format!("`{node}` does not use Tor")));
+        }
+        self.ports(network, node).await?;
+        wait_for("the onion address to work", TOR_TIMEOUT, || async {
+            self.ensure_helper(network, node, Helper::Tor).await?;
+            self.tor(network, node).await
+        })
+        .await
     }
 
     /// Gives a running node a public address. It lasts until the node or the network is stopped.
     pub async fn open_tunnel(&self, network: &str, node: &str) -> Result<Tunnel> {
         let _guard = self.change(network).await;
         let spec = self.store.load(network)?;
-        let port = driver(spec.node(node)?.kind)
-            .and_then(|d| d.capabilities().tunnel_port)
-            .ok_or_else(|| Error::invalid(format!("`{node}` cannot be used through a tunnel")))?;
+        let port = remote_port(spec.node(node)?)?;
         self.ports(network, node).await?;
         if let Some(tunnel) = self.tunnel(network, node).await? {
             return Ok(tunnel);
         }
-        let command = tunnel::command(node, port);
+        // One that is still running never became reachable, for instance after an interruption.
         self.runtime
-            .start_tunnel(network, node, tunnel::IMAGE, command, tunnel::STATUS_PORT)
+            .remove_helper(network, node, Helper::Tunnel)
+            .await?;
+        let helper = HelperSpec {
+            image: tunnel::IMAGE,
+            cmd: tunnel::command(node, port),
+            env: Vec::new(),
+            port: tunnel::STATUS_PORT,
+            volume: None,
+        };
+        self.runtime
+            .start_helper(network, node, Helper::Tunnel, helper)
             .await?;
         let opened = wait_for("the tunnel to become reachable", TUNNEL_TIMEOUT, || async {
-            if self.runtime.tunnel_port(network, node).await?.is_none() {
-                let logs: Vec<_> = self.runtime.tunnel_logs(network, node, 5).collect().await;
-                let logs: String = logs.into_iter().flatten().collect();
-                return Err(Error::node("tunnel", logs.trim_end()));
-            }
+            self.ensure_helper(network, node, Helper::Tunnel).await?;
             self.tunnel(network, node).await
         })
         .await;
         if opened.is_err() {
-            self.runtime.remove_tunnel(network, node).await?;
+            self.runtime
+                .remove_helper(network, node, Helper::Tunnel)
+                .await?;
         }
         opened
     }
@@ -559,14 +744,20 @@ impl Engine {
     pub async fn close_tunnel(&self, network: &str, node: &str) -> Result<()> {
         let _guard = self.change(network).await;
         self.store.load(network)?.node(node)?;
-        self.runtime.remove_tunnel(network, node).await
+        self.runtime
+            .remove_helper(network, node, Helper::Tunnel)
+            .await
     }
 
     /// A node's open tunnel, with what is needed to use it. `None` until its address works.
     pub async fn tunnel(&self, network: &str, node: &str) -> Result<Option<Tunnel>> {
         let spec = self.store.load(network)?;
         let node = spec.node(node)?;
-        let Some(port) = self.runtime.tunnel_port(network, &node.name).await? else {
+        let Some(port) = self
+            .runtime
+            .helper_port(network, &node.name, Helper::Tunnel)
+            .await?
+        else {
             return Ok(None);
         };
         let Some(host) = tunnel::host(port).await? else {
@@ -585,7 +776,9 @@ impl Engine {
             node: &node.name,
             ports: &ports,
         };
-        let (link, secret) = lightning_driver(node)?.wallet_link(&access, &host).await?;
+        let (link, secret) = lightning_driver(node)?
+            .wallet_link(&access, &format!("{host}:443"))
+            .await?;
         Ok(Some(Tunnel {
             url: format!("https://{host}"),
             link,
@@ -607,7 +800,11 @@ impl Engine {
     pub async fn remove(&self, network: &str) -> Result<()> {
         let _guard = self.change(network).await;
         let spec = self.store.load(network)?;
-        self.remove_tunnels(&spec).await?;
+        try_join_all(
+            spec.lightning_nodes()
+                .map(|n| self.remove_helpers(network, &n.name)),
+        )
+        .await?;
         try_join_all(
             spec.nodes
                 .iter()
@@ -669,12 +866,14 @@ impl Engine {
     /// A live view of a network. A node that does not answer is reported, not treated as an error.
     pub async fn state(&self, network: &str) -> Result<NetworkState> {
         let spec = self.store.load(network)?;
-        let (mut nodes, tunnels) = tokio::try_join!(
+        let (mut nodes, tunnels, tor) = tokio::try_join!(
             try_join_all(spec.nodes.iter().map(|n| self.node_state(&spec, n))),
-            self.runtime.tunnels(network),
+            self.runtime.helped(network, Helper::Tunnel),
+            self.runtime.helped(network, Helper::Tor),
         )?;
         for node in &mut nodes {
             node.tunnel = tunnels.contains(&node.name);
+            node.tor = tor.contains(&node.name);
         }
         Ok(NetworkState {
             name: spec.name,
@@ -779,9 +978,8 @@ impl Engine {
         .await?;
         let pubkey = target.info().await?.pubkey;
         let known = source.channels().await?;
-        source
-            .open_channel(&pubkey, &format!("{to}:{P2P_PORT}"), capacity_sat)
-            .await?;
+        let address = self.peer_address(network, spec.node(from)?, to).await?;
+        source.open_channel(&pubkey, &address, capacity_sat).await?;
 
         // Mining before the funding transaction is broadcast would confirm nothing.
         let outpoint = wait_for("the funding transaction", SETTLE_TIMEOUT, || async {

@@ -53,6 +53,8 @@ pub struct NodeState {
     pub ports: BTreeMap<u16, u16>,
     /// Whether the node can be reached from outside this computer.
     pub tunnel: bool,
+    /// Whether the node uses Tor right now.
+    pub tor: bool,
     pub capabilities: Option<Capabilities>,
     pub info: Option<NodeInfo>,
     pub block_height: Option<u32>,
@@ -74,6 +76,7 @@ impl NodeState {
             error: None,
             ports: BTreeMap::new(),
             tunnel: false,
+            tor: false,
             capabilities,
             info: None,
             block_height: None,

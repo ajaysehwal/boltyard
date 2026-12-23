@@ -23,6 +23,17 @@ pub struct NodeContext<'a> {
     pub spec: &'a NodeSpec,
     /// Hostname of the network's bitcoind, resolvable from inside the network.
     pub bitcoind_host: &'a str,
+    /// The Tor process that belongs to this node, if it uses Tor.
+    pub tor: Option<TorAccess<'a>>,
+}
+
+/// How a node reaches its own Tor process.
+#[derive(Debug, Clone, Copy)]
+pub struct TorAccess<'a> {
+    pub host: &'a str,
+    pub socks_port: u16,
+    pub control_port: u16,
+    pub password: &'a str,
 }
 
 /// How a driver reaches a running container.
@@ -45,11 +56,12 @@ pub trait Driver: Send + Sync {
     async fn connect(&self, name: &str, access: &dyn NodeAccess) -> Result<Arc<dyn LightningNode>>;
     /// What a developer needs to use this node from their own code.
     async fn credentials(&self, access: &dyn NodeAccess) -> Result<Vec<Credential>>;
-    /// The link that mobile wallets scan to use this node at a public `host`, and the secret in it.
+    /// The link that mobile wallets scan to use this node at `address`, a `host:port` that can be
+    /// reached from outside, and the secret in it.
     async fn wallet_link(
         &self,
         _access: &dyn NodeAccess,
-        _host: &str,
+        _address: &str,
     ) -> Result<(String, Credential)> {
         Err(Error::invalid("this implementation has no wallet link"))
     }

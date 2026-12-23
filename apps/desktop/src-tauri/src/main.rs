@@ -6,7 +6,7 @@ use std::{collections::HashMap, sync::Mutex};
 
 use boltyard_core::{Channel, Credential, Invoice, NetworkSpec, NodeKind, NodeSpec, Payment};
 use boltyard_engine::{
-    Engine, ImageSettings, NetworkState, NetworkSummary, Terminal, TerminalInput, Tunnel,
+    Engine, ImageSettings, NetworkState, NetworkSummary, Terminal, TerminalInput, Tor, Tunnel,
     default_home,
 };
 use futures_util::StreamExt;
@@ -214,6 +214,35 @@ async fn close_tunnel(
     app.engine(&handle)
         .await?
         .close_tunnel(&network, &node)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn tor(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+) -> CommandResult<Option<Tor>> {
+    app.engine(&handle)
+        .await?
+        .tor(&network, &node)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn set_tor(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+    on: bool,
+) -> CommandResult<()> {
+    app.engine(&handle)
+        .await?
+        .set_tor(&network, &node, on)
         .await
         .map_err(message)
 }
@@ -559,6 +588,8 @@ fn main() {
             tunnel,
             open_tunnel,
             close_tunnel,
+            tor,
+            set_tor,
             pull,
             credentials,
             open_terminal,

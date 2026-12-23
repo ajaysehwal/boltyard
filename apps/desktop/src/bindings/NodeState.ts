@@ -22,4 +22,8 @@ ports: { [key in number]: number },
 /**
  * Whether the node can be reached from outside this computer.
  */
-tunnel: boolean, capabilities: Capabilities | null, info: NodeInfo | null, block_height: number | null, balance: Balance, channels: Array<Channel>, };
+tunnel: boolean, 
+/**
+ * Whether the node uses Tor right now.
+ */
+tor: boolean, capabilities: Capabilities | null, info: NodeInfo | null, block_height: number | null, balance: Balance, channels: Array<Channel>, };
