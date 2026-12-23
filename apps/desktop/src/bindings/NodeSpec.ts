@@ -19,6 +19,10 @@ volume?: string,
  */
 tor?: boolean, 
 /**
+ * Lets apps connect with a pairing phrase, through Lightning Node Connect.
+ */
+lnc?: boolean, 
+/**
  * Extra command-line arguments, appended after the generated ones.
  */
 args?: Array<string>, env?: { [key in string]: string }, };

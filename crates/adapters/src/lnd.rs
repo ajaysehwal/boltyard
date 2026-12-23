@@ -35,6 +35,7 @@ impl Driver for Lnd {
             splicing: false,
             hold_invoices: true,
             remote_port: Some(REST_PORT),
+            lnc: true,
         }
     }
 
@@ -86,6 +87,10 @@ impl Driver for Lnd {
                 format!("--tor.password={}", tor.password),
             ]),
             None => cmd.push(format!("--externalip={}:{P2P_PORT}", spec.name)),
+        }
+        if spec.lnc {
+            // Lightning Terminal needs this to limit what each app can do.
+            cmd.push("--rpcmiddleware.enable".into());
         }
         cmd.extend(spec.args.iter().cloned());
         ContainerSpec {

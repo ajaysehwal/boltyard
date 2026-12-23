@@ -1,5 +1,7 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
+import type { LncSession } from "./bindings/LncSession";
 import type { NetworkState } from "./bindings/NetworkState";
+import type { NewLncSession } from "./bindings/NewLncSession";
 import type { NodeKind } from "./bindings/NodeKind";
 import type { Route } from "./bindings/Route";
 
@@ -27,7 +29,8 @@ const node = (name: string, kind: NodeKind, lightning_sat = 0, onchain_sat = 10_
   ports: kind === "bitcoind" ? { 18443: 50001 } : { 9735: 50010, 8080: 50012, 10009: 50011 },
   tunnel: false,
   tor: false,
-  capabilities: kind === "bitcoind" ? null : { bolt12: false, splicing: false, hold_invoices: true, remote_port: 8080 },
+  lnc: false,
+  capabilities: kind === "bitcoind" ? null : { bolt12: false, splicing: false, hold_invoices: true, remote_port: 8080, lnc: kind === "lnd" },
   info: kind === "bitcoind" ? null : { pubkey: pubkey(name), alias: name, version: "0.22.0-beta", onion: null, block_height: 144, synced: true },
   block_height: 144,
   balance: { onchain_sat, onchain_spendable_sat: onchain_sat - 10_000, lightning_sat },
@@ -77,6 +80,9 @@ const payments = [
   payment(31, 500_000_000, 0, [hop("c", "carol", "bob", 500_000_000)]),
 ];
 
+const words = "blur shift amateur truly style slot length used always decorate";
+let sessions: LncSession[] = [];
+
 /** When the onion address starts to work, a few seconds after turning Tor on. */
 let published = 0;
 
@@ -90,7 +96,7 @@ mockIPC(
       const state = (n: (typeof nodes)[number], c: (typeof n.channels)[number]) => (c.state === "active" && (away.has(n.info?.pubkey) || away.has(c.peer_pubkey)) ? "inactive" : c.state);
       return { name: "demo", nodes: nodes.map((n) => ({ ...structuredClone(n), channels: n.channels.map((c) => ({ ...c, state: state(n, c) })) })) };
     }
-    const spec = (name: string, kind: NodeKind) => ({ name, kind, version: kind === "lnd" ? "v0.22.0-beta" : kind === "cln" ? "v26.12.1" : "31.3", tor: false, args: [], env: {} });
+    const spec = (name: string, kind: NodeKind) => ({ name, kind, version: kind === "lnd" ? "v0.22.0-beta" : kind === "cln" ? "v26.12.1" : "31.3", tor: false, lnc: false, args: [], env: {} });
     if (cmd === "add_node") {
       const { node: added } = args as { node: { name: string; kind: NodeKind } };
       nodes.push(node(added.name, added.kind));
@@ -116,6 +122,17 @@ mockIPC(
       if (Date.now() < published) return null;
       const host = `${random(target.name, "abcdefghijklmnopqrstuvwxyz234567", 55)}d.onion`;
       return { url: `https://${host}:8080`, link: walletLink(`${host}:8080`), secret: macaroon, peer: `${pubkey(target.name)}@${host}:9735`, socks: "127.0.0.1:50050" };
+    }
+    if (target && cmd === "set_lnc") target.lnc = (args as { on: boolean }).on;
+    if (cmd === "lnc_sessions") return sessions;
+    if (cmd === "revoke_lnc_session") sessions = sessions.filter((s) => s.id !== (args as { id: string }).id);
+    if (cmd === "add_lnc_session") {
+      const { label, access, days, mailbox } = (args as { session: NewLncSession }).session;
+      const now = Date.now() / 1000;
+      // The app before it has used its phrase by now.
+      sessions = sessions.map((s) => ({ ...s, phrase: null }));
+      sessions.unshift({ id: `${sessions.length}`, label, access, phrase: words, mailbox: mailbox!, pair_before: now + 600, expires_at: now + days * 86400 });
+      return sessions[0];
     }
     if (cmd === "draft") return { name: "draft", node: [spec("bitcoind", "bitcoind"), spec("alice", "lnd"), spec("bob", "lnd"), spec("carol", "cln")] };
     if (cmd === "draft_node") {

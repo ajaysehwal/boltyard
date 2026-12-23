@@ -37,6 +37,7 @@ impl Driver for LdkServer {
             splicing: true,
             hold_invoices: true,
             remote_port: None,
+            lnc: false,
         }
     }
 

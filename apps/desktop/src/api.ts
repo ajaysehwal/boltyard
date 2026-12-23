@@ -5,9 +5,11 @@ import type { Credential } from "./bindings/Credential";
 import type { Event } from "./bindings/Event";
 import type { ImageSettings } from "./bindings/ImageSettings";
 import type { Invoice } from "./bindings/Invoice";
+import type { LncSession } from "./bindings/LncSession";
 import type { NetworkSpec } from "./bindings/NetworkSpec";
 import type { NetworkState } from "./bindings/NetworkState";
 import type { NetworkSummary } from "./bindings/NetworkSummary";
+import type { NewLncSession } from "./bindings/NewLncSession";
 import type { NodeKind } from "./bindings/NodeKind";
 import type { NodeSpec } from "./bindings/NodeSpec";
 import type { Payment } from "./bindings/Payment";
@@ -56,6 +58,12 @@ export const api = {
   tor: (network: string, node: string) => invoke<Tor | null>("tor", { network, node }),
   /** Restarts the node if it is running. */
   setTor: (network: string, node: string, on: boolean) => invoke<void>("set_tor", { network, node, on }),
+  /** Restarts the node if it is running. */
+  setLnc: (network: string, node: string, on: boolean) => invoke<void>("set_lnc", { network, node, on }),
+  /** Apps that can use the node, newest first. */
+  lncSessions: (network: string, node: string) => invoke<LncSession[]>("lnc_sessions", { network, node }),
+  addLncSession: (network: string, node: string, session: NewLncSession) => invoke<LncSession>("add_lnc_session", { network, node, session }),
+  revokeLncSession: (network: string, node: string, id: string) => invoke<void>("revoke_lnc_session", { network, node, id }),
   credentials: (network: string, node: string) => invoke<Credential[]>("credentials", { network, node }),
   images: () => invoke<ImageSettings[]>("images"),
   availableVersions: (kind: NodeKind) => invoke<string[]>("available_versions", { kind }),

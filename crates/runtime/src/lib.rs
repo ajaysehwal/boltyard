@@ -112,6 +112,8 @@ pub enum Helper {
     /// A public address through Cloudflare.
     Tunnel,
     Tor,
+    /// Lightning Terminal, for Lightning Node Connect.
+    Lnc,
 }
 
 impl Helper {
@@ -119,6 +121,7 @@ impl Helper {
         match self {
             Self::Tunnel => "tunnel",
             Self::Tor => "tor",
+            Self::Lnc => "lnc",
         }
     }
 
@@ -140,10 +143,12 @@ impl Helper {
 /// What a helper runs.
 pub struct HelperSpec<'a> {
     pub image: &'a str,
+    /// Runs instead of the image's own entry point.
+    pub entrypoint: Option<Vec<String>>,
     pub cmd: Vec<String>,
     pub env: Vec<String>,
-    /// Container port to publish on the host's loopback interface.
-    pub port: u16,
+    /// Container port to publish on the host's loopback interface, if any.
+    pub port: Option<u16>,
     /// The node's volume and where to mount it, for helpers that keep something.
     pub volume: Option<(&'a str, &'a str)>,
 }
@@ -496,7 +501,7 @@ impl Runtime {
     }
 
     /// Makes sure an image is available locally and returns its id.
-    async fn ensure_image(&self, image: &str) -> Result<Option<String>> {
+    pub async fn ensure_image(&self, image: &str) -> Result<Option<String>> {
         if let Some(id) = self.image_id(image).await? {
             return Ok(Some(id));
         }
@@ -788,6 +793,7 @@ impl Runtime {
         }
         let body = ContainerCreateBody {
             image: Some(spec.image.into()),
+            entrypoint: spec.entrypoint,
             cmd: Some(spec.cmd),
             env: Some(spec.env),
             labels: Some(labels),
@@ -798,7 +804,7 @@ impl Runtime {
             networking_config: Some(endpoint(network, helper.host(node))),
             ..Default::default()
         };
-        self.launch(&name, body, &[spec.port], &before, false)
+        self.launch(&name, body, spec.port.as_slice(), &before, false)
             .await?;
         Ok(false)
     }
@@ -813,6 +819,16 @@ impl Runtime {
         let info = self.inspect(&helper.container(network, node)).await?;
         let port = |i| published_ports(&i).into_values().next();
         Ok(info.filter(is_running).and_then(port))
+    }
+
+    pub async fn is_helper_running(
+        &self,
+        network: &str,
+        node: &str,
+        helper: Helper,
+    ) -> Result<bool> {
+        let info = self.inspect(&helper.container(network, node)).await?;
+        Ok(info.as_ref().is_some_and(is_running))
     }
 
     pub async fn stop_helper(&self, network: &str, node: &str, helper: Helper) -> Result<()> {

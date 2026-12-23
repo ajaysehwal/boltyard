@@ -7,4 +7,8 @@ export type Capabilities = { bolt12: boolean, splicing: boolean, hold_invoices: 
 /**
  * Its HTTPS API, for nodes that can be used through a tunnel or Tor.
  */
-remote_port: number | null, };
+remote_port: number | null, 
+/**
+ * Whether apps can use it through Lightning Node Connect.
+ */
+lnc: boolean, };

@@ -28,6 +28,7 @@ built with Rust and Tauri.
 - **Terminals and logs.** `lncli`, `lightning-cli` and `bitcoin-cli` work in every node without setup.
 - **Any version.** Run any published tag of the official images, or an image of your own, per node.
 - **Remote access.** Reach a node from a phone through a Cloudflare tunnel or a Tor onion service.
+- **Lightning Node Connect.** Pair apps with an LND node by a phrase, and revoke each one on its own.
 - **Persistent.** Wallets, channels and host ports survive restarts, renames and version changes.
 - **Clean exit.** Quitting the app shuts down every network and keeps its data.
 - **Scriptable.** Networks are TOML files, and every command can print JSON.
@@ -38,7 +39,7 @@ built with Rust and Tauri.
 | LND | Yes | Yes | P2P `9735`, REST `8080`, gRPC `10009` |
 | Core Lightning | Yes | Yes | P2P `9735`, REST `3010`, gRPC `9736` |
 | LDK Server | On hold | Yes | |
-| Lightning Terminal with LNC, LNDhub | Planned | Planned | |
+| Lightning Terminal, LNDhub | Planned | Planned | |
 
 Each port is published on `127.0.0.1` under the same number, or the next free one: the first LND node
 gets `8080` for REST and the second `8081`. A node keeps its ports, also while it is stopped. If another
@@ -145,6 +146,7 @@ args = ["--debuglevel=debug"]
 | `args` | Arguments added to the node's command line |
 | `env` | Environment variables |
 | `tor` | Whether the node uses Tor. LND and Core Lightning only |
+| `lnc` | Whether apps can use Lightning Node Connect. LND only |
 
 ## Remote access
 
@@ -171,6 +173,25 @@ Zeus. **Anyone with that link controls the node.**
 addresses. The node registers its P2P address itself, as it would in production. A new address takes
 about a minute to work, and each node's Tor process uses about 60 MB of memory. Nodes of one network
 still connect to each other directly, so this tests Tor support but does not make a node anonymous.
+
+### Lightning Node Connect
+
+Apps built with [`lnc-web`](https://github.com/lightninglabs/lnc-web) connect to an LND node with a
+pairing phrase instead of an address, a certificate and a macaroon. Create one in the **Connect** tab, or:
+
+```sh
+boltyard lnc-add demo alice --label "My app" --admin
+boltyard lnc-ls demo alice
+boltyard lnc-revoke demo alice <id>
+```
+
+- Each phrase works for one app, which has to use it within 10 minutes. Without `--admin`, the app can
+  only read.
+- Apps and nodes meet at a mailbox server, which passes on encrypted messages. That is Lightning Labs'
+  `mailbox.terminal.lightning.today:443`, so both sides need internet access. To use another, add
+  `--mailbox host:port`. Browsers only accept one with a trusted certificate.
+- Lightning Terminal runs next to the node and uses about 30 MB of memory. Its image, about 300 MB, is
+  downloaded the first time. Turning this on or off restarts the node.
 
 ## Architecture
 

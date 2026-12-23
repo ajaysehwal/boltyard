@@ -2,6 +2,7 @@
 //!
 //! The CLI and the desktop app are both thin layers over [`Engine`].
 
+mod lnc;
 mod memory;
 mod routes;
 mod settings;
@@ -35,6 +36,7 @@ use tokio::{
     time::{Instant, sleep},
 };
 
+pub use lnc::{LncAccess, LncSession, MAILBOX as LNC_MAILBOX, NewLncSession};
 use memory::Memory;
 use routes::History;
 pub use routes::{Route, RouteHop};
@@ -457,6 +459,11 @@ impl Engine {
                 .await?;
         }
 
+        if nodes.iter().any(|n| n.lnc) {
+            // Before anything stops, because the first download takes a while.
+            self.runtime.ensure_image(lnc::IMAGE).await?;
+        }
+
         let bitcoind = spec.bitcoind()?;
         self.emit(network, &bitcoind.name, NodeStatus::Starting);
         let container = Bitcoind::container(bitcoind);
@@ -582,6 +589,16 @@ impl Engine {
             },
         )
         .await?;
+        // It stops working when its node restarts, and does not recover.
+        let works = node.lnc && started.kept && self.is_lnc_ready(network, &node.name).await;
+        if !works {
+            self.runtime
+                .remove_helper(network, &node.name, Helper::Lnc)
+                .await?;
+        }
+        if node.lnc && !works {
+            self.start_lnc(network, node).await?;
+        }
         self.emit(network, &node.name, NodeStatus::Running);
         Ok(())
     }
@@ -635,11 +652,12 @@ impl Engine {
         }
     }
 
-    /// Closes a stopped node's tunnel, and stops its Tor process, which then keeps its port.
+    /// Closes a stopped node's tunnel, and stops its other helpers, which then keep their ports.
     async fn stop_helpers(&self, network: &str, node: &str) -> Result<()> {
         tokio::try_join!(
             self.runtime.remove_helper(network, node, Helper::Tunnel),
             self.runtime.stop_helper(network, node, Helper::Tor),
+            self.runtime.stop_helper(network, node, Helper::Lnc),
         )?;
         Ok(())
     }
@@ -648,14 +666,18 @@ impl Engine {
         tokio::try_join!(
             self.runtime.remove_helper(network, node, Helper::Tunnel),
             self.runtime.remove_helper(network, node, Helper::Tor),
+            self.runtime.remove_helper(network, node, Helper::Lnc),
         )?;
         Ok(())
     }
 
     /// Fails with a helper's own last words when it is not running.
     async fn ensure_helper(&self, network: &str, node: &str, helper: Helper) -> Result<()> {
-        let port = self.runtime.helper_port(network, node, helper).await?;
-        if port.is_some() {
+        if self
+            .runtime
+            .is_helper_running(network, node, helper)
+            .await?
+        {
             return Ok(());
         }
         let logs = self.runtime.helper_logs(network, node, helper, 5);
@@ -674,9 +696,10 @@ impl Engine {
         let api_port = remote_port(node)?;
         let helper = HelperSpec {
             image: tor::IMAGE,
+            entrypoint: None,
             cmd: tor::command(),
             env: tor::env(&node.name, P2P_PORT, api_port),
-            port: tor::SOCKS_PORT,
+            port: Some(tor::SOCKS_PORT),
             volume: Some((node.volume(), tor::NODE_DIR)),
         };
         let kept = self
@@ -702,11 +725,21 @@ impl Engine {
 
     /// Turns Tor on or off for a node. A running node is restarted, a stopped one stays stopped.
     pub async fn set_tor(&self, network: &str, node: &str, on: bool) -> Result<()> {
+        self.change_node(network, node, |spec| spec.tor = on).await
+    }
+
+    /// Changes a node's settings, and restarts it if it is running and they make a difference.
+    async fn change_node(
+        &self,
+        network: &str,
+        node: &str,
+        change: impl Fn(&mut NodeSpec),
+    ) -> Result<()> {
         let _guard = self.change(network).await;
         let mut spec = self.store.load(network)?;
         spec.node(node)?;
         for existing in spec.nodes.iter_mut().filter(|n| n.name == node) {
-            existing.tor = on;
+            change(existing);
         }
         self.store.save(&spec)?;
         if self.runtime.running_ports(network, node).await?.is_some() {
@@ -772,6 +805,88 @@ impl Engine {
         .await
     }
 
+    /// Starts a node's Lightning Terminal and waits until it can serve apps.
+    async fn start_lnc(&self, network: &str, node: &NodeSpec) -> Result<()> {
+        let helper = HelperSpec {
+            image: lnc::IMAGE,
+            entrypoint: Some(lnc::entrypoint()),
+            cmd: Vec::new(),
+            env: lnc::env(&node.name),
+            port: None,
+            volume: Some((node.volume(), lnc::NODE_DIR)),
+        };
+        self.runtime
+            .start_helper(network, &node.name, Helper::Lnc, helper)
+            .await?;
+        wait_for("Lightning Terminal to start", START_TIMEOUT, || async {
+            self.ensure_helper(network, &node.name, Helper::Lnc).await?;
+            // The command fails until there is something that answers.
+            let Ok(status) = self.lnc_exec(network, &node.name, lnc::status()).await else {
+                return Ok(None);
+            };
+            Ok(lnc::is_ready(&status)?.then_some(()))
+        })
+        .await
+    }
+
+    async fn is_lnc_ready(&self, network: &str, node: &str) -> bool {
+        let status = self.lnc_exec(network, node, lnc::status()).await;
+        status.is_ok_and(|s| lnc::is_ready(&s).unwrap_or(false))
+    }
+
+    async fn lnc_exec(&self, network: &str, node: &str, command: Vec<String>) -> Result<String> {
+        let command: Vec<_> = command.iter().map(String::as_str).collect();
+        self.runtime
+            .helper_exec(network, node, Helper::Lnc, &command)
+            .await
+    }
+
+    /// Turns Lightning Node Connect on or off for a node. A running node is restarted, a stopped
+    /// one stays stopped. Sessions are kept, and work again when it is turned back on.
+    pub async fn set_lnc(&self, network: &str, node: &str, on: bool) -> Result<()> {
+        self.change_node(network, node, |spec| spec.lnc = on).await
+    }
+
+    async fn ensure_lnc(&self, network: &str, node: &str) -> Result<()> {
+        if !self.store.load(network)?.node(node)?.lnc {
+            return Err(Error::invalid(format!(
+                "`{node}` does not use Lightning Node Connect"
+            )));
+        }
+        self.ports(network, node).await?;
+        self.ensure_helper(network, node, Helper::Lnc).await
+    }
+
+    /// Sessions that apps can use, or already do, newest first.
+    pub async fn lnc_sessions(&self, network: &str, node: &str) -> Result<Vec<LncSession>> {
+        self.ensure_lnc(network, node).await?;
+        lnc::usable(&self.lnc_exec(network, node, lnc::list()).await?)
+    }
+
+    /// Lets one app use a node. Its phrase has to be used within ten minutes.
+    pub async fn add_lnc_session(
+        &self,
+        network: &str,
+        node: &str,
+        session: &NewLncSession,
+    ) -> Result<LncSession> {
+        let command = lnc::add(session)?;
+        self.ensure_lnc(network, node).await?;
+        lnc::added(&self.lnc_exec(network, node, command).await?)
+    }
+
+    /// Disconnects an app for good.
+    pub async fn revoke_lnc_session(&self, network: &str, node: &str, id: &str) -> Result<()> {
+        let sessions = self.lnc_sessions(network, node).await?;
+        let session = sessions.iter().find(|s| s.id == id);
+        let session = session.ok_or_else(|| Error::NotFound {
+            what: "session",
+            name: id.into(),
+        })?;
+        self.lnc_exec(network, node, lnc::revoke(session)).await?;
+        Ok(())
+    }
+
     /// Gives a running node a public address. It lasts until the node or the network is stopped.
     pub async fn open_tunnel(&self, network: &str, node: &str) -> Result<Tunnel> {
         let _guard = self.change(network).await;
@@ -787,9 +902,10 @@ impl Engine {
             .await?;
         let helper = HelperSpec {
             image: tunnel::IMAGE,
+            entrypoint: None,
             cmd: tunnel::command(node, port),
             env: Vec::new(),
-            port: tunnel::STATUS_PORT,
+            port: Some(tunnel::STATUS_PORT),
             volume: None,
         };
         let open = async {
@@ -939,14 +1055,16 @@ impl Engine {
     /// shown with what it last said about itself.
     pub async fn state(&self, network: &str) -> Result<NetworkState> {
         let spec = self.store.load(network)?;
-        let (mut nodes, tunnels, tor) = tokio::try_join!(
+        let (mut nodes, tunnels, tor, lnc) = tokio::try_join!(
             try_join_all(spec.nodes.iter().map(|n| self.node_state(&spec, n))),
             self.runtime.helped(network, Helper::Tunnel),
             self.runtime.helped(network, Helper::Tor),
+            self.runtime.helped(network, Helper::Lnc),
         )?;
         for node in &mut nodes {
             node.tunnel = tunnels.contains(&node.name);
             node.tor = tor.contains(&node.name);
+            node.lnc = lnc.contains(&node.name);
         }
         self.memory.complete(network, &mut nodes);
         Ok(NetworkState {

@@ -6,7 +6,9 @@ use std::{
 
 use anyhow::{Context, bail};
 use boltyard_core::{NetworkSpec, NodeKind};
-use boltyard_engine::{Engine, NetworkState, NodeStatus, Route, default_home};
+use boltyard_engine::{
+    Engine, LncAccess, LncSession, NetworkState, NewLncSession, NodeStatus, Route, default_home,
+};
 use clap::{Parser, Subcommand};
 use futures_util::StreamExt;
 
@@ -90,6 +92,39 @@ enum Command {
         #[arg(long)]
         off: bool,
     },
+    /// Let an app use a node through Lightning Node Connect, and print its pairing phrase.
+    ///
+    /// Turns Lightning Node Connect on first if needed, which restarts the node.
+    LncAdd {
+        network: String,
+        node: String,
+        /// Name of the app, to recognize it later.
+        #[arg(long, default_value = "app")]
+        label: String,
+        /// Let the app do everything, instead of only looking.
+        #[arg(long)]
+        admin: bool,
+        /// How long the app can use the node.
+        #[arg(long, default_value_t = 30)]
+        days: u32,
+        /// Mailbox server to use instead of the one of Lightning Labs, as `host:port`.
+        #[arg(long)]
+        mailbox: Option<String>,
+        /// Accept any certificate from that server.
+        #[arg(long, requires = "mailbox")]
+        any_certificate: bool,
+    },
+    /// List the apps that can use a node through Lightning Node Connect.
+    LncLs { network: String, node: String },
+    /// Disconnect an app from a node for good.
+    LncRevoke {
+        network: String,
+        node: String,
+        /// As shown by `lnc-ls`.
+        id: String,
+    },
+    /// Turn Lightning Node Connect off for a node. Restarts it if it is running.
+    LncOff { network: String, node: String },
     /// Delete one node and its data.
     RemoveNode {
         network: String,
@@ -362,6 +397,66 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
                     tor.peer.as_deref().unwrap_or("none"),
                     tor.socks
                 )
+            })
+        }
+        Command::LncAdd {
+            network,
+            node,
+            label,
+            admin,
+            days,
+            mailbox,
+            any_certificate,
+        } => {
+            if !engine.spec(&network)?.node(&node)?.lnc {
+                engine.set_lnc(&network, &node, true).await?;
+            }
+            let new = NewLncSession {
+                label,
+                access: match admin {
+                    true => LncAccess::Admin,
+                    false => LncAccess::ReadOnly,
+                },
+                days,
+                mailbox,
+                any_certificate,
+            };
+            let session = engine.add_lnc_session(&network, &node, &new).await?;
+            done(json, &session, || {
+                format!(
+                    "Pairing phrase: {}\nMailbox server: {}\nUse it within 10 minutes. It works for one app.",
+                    session.phrase.as_deref().unwrap_or("none"),
+                    session.mailbox
+                )
+            })
+        }
+        Command::LncLs { network, node } => {
+            let sessions = engine.lnc_sessions(&network, &node).await?;
+            let line = |s: &LncSession| {
+                let access = match s.access {
+                    LncAccess::ReadOnly => "read-only",
+                    LncAccess::Admin => "admin",
+                };
+                let phrase = s.phrase.as_deref().unwrap_or("paired");
+                format!(
+                    "{}  {:<20}{access:<11}{}  {phrase}",
+                    s.id, s.label, s.mailbox
+                )
+            };
+            done(json, &sessions, || {
+                sessions.iter().map(line).collect::<Vec<_>>().join("\n")
+            })
+        }
+        Command::LncRevoke { network, node, id } => {
+            engine.revoke_lnc_session(&network, &node, &id).await?;
+            done(json, &serde_json::json!({ "id": id }), || {
+                format!("{id} can no longer use {node}")
+            })
+        }
+        Command::LncOff { network, node } => {
+            engine.set_lnc(&network, &node, false).await?;
+            done(json, &serde_json::json!({ "node": node }), || {
+                format!("{node} no longer uses Lightning Node Connect")
             })
         }
         Command::RemoveNode { network, node, yes } => {
