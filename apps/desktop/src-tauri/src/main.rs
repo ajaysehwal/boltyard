@@ -2,7 +2,13 @@
 
 //! The desktop shell. Each command forwards to the engine; behaviour belongs there, not here.
 
-use std::{collections::HashMap, sync::Mutex};
+use std::{
+    collections::HashMap,
+    sync::{
+        Mutex,
+        atomic::{AtomicU8, Ordering},
+    },
+};
 
 use boltyard_core::{Channel, Credential, Invoice, NetworkSpec, NodeKind, NodeSpec, Payment};
 use boltyard_engine::{
@@ -10,7 +16,9 @@ use boltyard_engine::{
     default_home,
 };
 use futures_util::StreamExt;
-use tauri::{AppHandle, Emitter, State, async_runtime::JoinHandle, ipc};
+use tauri::{
+    AppHandle, Emitter, Manager, RunEvent, State, WindowEvent, async_runtime::JoinHandle, ipc,
+};
 use tokio::sync::{Mutex as AsyncMutex, OnceCell, broadcast::error::RecvError};
 
 /// Connected on first use, so the window opens even when Docker is not running and a later call
@@ -20,7 +28,13 @@ struct App {
     engine: OnceCell<Engine>,
     logs: Mutex<HashMap<u32, JoinHandle<()>>>,
     terminals: AsyncMutex<HashMap<u32, TerminalInput>>,
+    quit: AtomicU8,
 }
+
+/// Steps of [`App::quit`].
+const RUNNING: u8 = 0;
+const STOPPING: u8 = 1;
+const STOPPED: u8 = 2;
 
 type CommandResult<T> = Result<T, String>;
 
@@ -46,6 +60,14 @@ impl App {
             Ok(engine)
         };
         self.engine.get_or_try_init(connect).await.map_err(message)
+    }
+
+    /// Stops what this app shows as running. Without Docker there is nothing to stop.
+    async fn stop_networks(&self) -> CommandResult<()> {
+        match self.engine.get() {
+            Some(engine) if engine.list().await.is_ok() => engine.shutdown().await.map_err(message),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -554,8 +576,90 @@ async fn close_terminal(app: State<'_, App>, id: u32) -> CommandResult<()> {
     Ok(())
 }
 
+/// Quits once every network has stopped. The page shows the progress, and an error if one fails.
+fn quit(handle: &AppHandle) {
+    let app = handle.state::<App>();
+    let first = app
+        .quit
+        .compare_exchange(RUNNING, STOPPING, Ordering::SeqCst, Ordering::SeqCst);
+    if first.is_err() {
+        return;
+    }
+    let handle = handle.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = handle.emit("quitting", None::<String>);
+        match handle.state::<App>().stop_networks().await {
+            Ok(()) => quit_now(handle),
+            Err(e) => drop(handle.emit("quitting", e)),
+        }
+    });
+}
+
+/// Leaves nodes running that have not stopped yet.
+#[tauri::command]
+fn quit_now(handle: AppHandle) {
+    handle.state::<App>().quit.store(STOPPED, Ordering::SeqCst);
+    handle.exit(0);
+}
+
+fn on_event(handle: &AppHandle, event: RunEvent) {
+    let app = handle.state::<App>();
+    let stopped = app.quit.load(Ordering::SeqCst) == STOPPED;
+    match event {
+        // The window stays open to show the progress.
+        RunEvent::WindowEvent {
+            event: WindowEvent::CloseRequested { api, .. },
+            ..
+        } if !stopped => {
+            api.prevent_close();
+            quit(handle);
+        }
+        RunEvent::ExitRequested { api, .. } if !stopped => {
+            api.prevent_exit();
+            quit(handle);
+        }
+        // Quitting from the Dock or logging out on macOS cannot be prevented, only delayed.
+        RunEvent::Exit if !stopped => {
+            for window in handle.webview_windows().values() {
+                let _ = window.hide();
+            }
+            if let Err(e) = tauri::async_runtime::block_on(app.stop_networks()) {
+                eprintln!("could not stop every network: {e}");
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The default menu, except that Quit can wait. The one from the system ends the app at once.
+#[cfg(target_os = "macos")]
+fn menu(handle: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{Menu, MenuItem};
+
+    let menu = Menu::default(handle)?;
+    if let Some(app) = menu.items()?.first().and_then(|item| item.as_submenu()) {
+        app.remove_at(app.items()?.len() - 1)?;
+        let label = format!("Quit {}", handle.package_info().name);
+        app.append(&MenuItem::with_id(
+            handle,
+            "quit",
+            label,
+            true,
+            Some("Cmd+Q"),
+        )?)?;
+    }
+    Ok(menu)
+}
+
 fn main() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(menu).on_menu_event(|handle, event| {
+        if event.id() == "quit" {
+            quit(handle);
+        }
+    });
+    builder
         .manage(App::default())
         .invoke_handler(tauri::generate_handler![
             list,
@@ -595,10 +699,12 @@ fn main() {
             open_terminal,
             write_terminal,
             resize_terminal,
-            close_terminal
+            close_terminal,
+            quit_now
         ])
-        .run(tauri::generate_context!())
-        .expect("failed to start Boltyard");
+        .build(tauri::generate_context!())
+        .expect("failed to start Boltyard")
+        .run(on_event);
 }
 
 /// What the page sends must be what the commands above expect.

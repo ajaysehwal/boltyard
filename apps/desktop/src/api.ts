@@ -59,10 +59,16 @@ export const api = {
   setDefaultVersion: (kind: NodeKind, version: string | null) =>
     invoke<void>("set_default_version", { kind, version }),
   pull: (kind: NodeKind, version: string) => invoke<void>("pull", { kind, version }),
+  /** Leaves nodes running that have not stopped yet. */
+  quitNow: () => invoke<void>("quit_now"),
 };
 
 export const onEvent = (handler: (event: Event) => void) =>
   listen<Event>("engine", ({ payload }) => handler(payload));
+
+/** Null while the networks are stopping, then an error if some of them could not. */
+export const onQuitting = (handler: (error: string | null) => void) =>
+  listen<string | null>("quitting", ({ payload }) => handler(payload));
 
 let nextStream = 0;
 

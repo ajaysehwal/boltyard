@@ -11,6 +11,7 @@ import { ChannelInspector, type InspectorTab, NodeInspector } from "./components
 import { Menu, type MenuItem } from "./components/Menu";
 import { NodeTray } from "./components/NodeTray";
 import { type Action, Palette } from "./components/Palette";
+import { Quitting } from "./components/Quitting";
 import { Settings } from "./components/Settings";
 import { Sidebar } from "./components/Sidebar";
 import { links, type Position } from "./graph";
@@ -62,6 +63,7 @@ export function App() {
 
   return (
     <div className="flex h-full">
+      <Quitting />
       <Sidebar networks={all} selected={current?.name} settings={settings} onSelect={goTo} onCreate={() => setCreating(true)} onSettings={() => setSettings(true)} />
       {settings && <Settings />}
       {/* Hidden rather than removed behind the settings, so open terminals keep running. */}
