@@ -150,14 +150,20 @@ still connect to each other directly, so this tests Tor support but does not mak
 
 ## Architecture
 
-```mermaid
-flowchart LR
-  app["Desktop app<br/>Tauri, React"] --> engine
-  cli["Command line"] --> engine
-  engine["Engine<br/>networks, channels, payments"] --> adapters["Adapters<br/>one driver per implementation"]
-  engine --> runtime["Runtime<br/>containers, volumes, ports"]
-  runtime --> docker[("Docker")]
-  adapters -- "RPC and REST on 127.0.0.1" --> docker
+```text
+Desktop app (Tauri, React)     Command line
+            │                       │
+            └───────────┬───────────┘
+                        ▼
+      Engine: networks, channels, payments
+            │                       │
+            ▼                       ▼
+  Adapters: one driver      Runtime: containers,
+  per implementation        volumes, ports
+            │                       │
+            │ RPC, REST             │ Docker API
+            ▼                       ▼
+        Bitcoin Core and Lightning nodes
 ```
 
 - **No daemon and no database.** Container labels are the only record of what is running, so the state
