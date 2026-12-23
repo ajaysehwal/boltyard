@@ -1,0 +1,15 @@
+//! Shared vocabulary for Boltyard: what a network is, what a node can do, and how things fail.
+//!
+//! This crate knows nothing about Docker, HTTP or any UI, so everything else can depend on it.
+
+mod driver;
+mod error;
+mod model;
+mod network;
+
+pub use driver::{ContainerSpec, Driver, LightningNode, NodeAccess, NodeContext};
+pub use error::{Error, Result};
+pub use model::{
+    Balance, Capabilities, Channel, ChannelState, Credential, Invoice, NodeInfo, Payment,
+};
+pub use network::{NetworkSpec, NodeKind, NodeSpec, next_name, validate_name, validate_tag};
