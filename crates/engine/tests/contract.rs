@@ -67,6 +67,13 @@ async fn run(
         .pay_invoice(network, "alice", &invoice.bolt11)
         .await?;
     assert_eq!((payment.amount_msat, payment.fee_msat), (250_000_000, 0));
+    // The payer is done first. The receiver can spend the money a moment later.
+    for _ in 0..100 {
+        if engine.state(network).await?.nodes[2].channels[0].local_msat == 250_000_000 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
     // Paying back proves the receiver can also send.
     let invoice = engine
         .create_invoice(network, "alice", 50_000_000, "back")
