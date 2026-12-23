@@ -1,0 +1,84 @@
+use std::collections::BTreeMap;
+
+use boltyard_adapters::default_version;
+use boltyard_core::{Balance, Capabilities, Channel, NodeInfo, NodeKind, NodeSpec};
+use serde::Serialize;
+use ts_rs::TS;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum NodeStatus {
+    Stopped,
+    /// The container runs, but the node does not answer yet.
+    Starting,
+    Running,
+}
+
+/// Something changed. Clients refetch what they show, so events stay small.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct Event {
+    pub network: String,
+    pub node: String,
+    pub status: NodeStatus,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct NetworkSummary {
+    pub name: String,
+    pub nodes: usize,
+    pub running: usize,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct NetworkState {
+    pub name: String,
+    pub nodes: Vec<NodeState>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct NodeState {
+    pub name: String,
+    pub kind: NodeKind,
+    /// The image tag it runs, or the whole image when the network file overrides it.
+    pub version: String,
+    pub status: NodeStatus,
+    /// Why a running container is not answering.
+    pub error: Option<String>,
+    /// Loopback ports on the host, keyed by container port.
+    pub ports: BTreeMap<u16, u16>,
+    /// Whether the node can be reached from outside this computer.
+    pub tunnel: bool,
+    pub capabilities: Option<Capabilities>,
+    pub info: Option<NodeInfo>,
+    pub block_height: Option<u32>,
+    pub balance: Balance,
+    pub channels: Vec<Channel>,
+}
+
+impl NodeState {
+    pub(crate) fn stopped(spec: &NodeSpec, capabilities: Option<Capabilities>) -> Self {
+        Self {
+            name: spec.name.clone(),
+            kind: spec.kind,
+            version: spec
+                .image
+                .clone()
+                .or_else(|| spec.version.clone())
+                .unwrap_or_else(|| default_version(spec.kind).into()),
+            status: NodeStatus::Stopped,
+            error: None,
+            ports: BTreeMap::new(),
+            tunnel: false,
+            capabilities,
+            info: None,
+            block_height: None,
+            balance: Balance::default(),
+            channels: Vec::new(),
+        }
+    }
+}
