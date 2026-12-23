@@ -1,0 +1,732 @@
+//! Runs networks on Docker.
+//!
+//! Docker is the only record of actual state. Ownership, the network and the node are stored as
+//! labels, so there is no database that can disagree with what is really running.
+
+use std::{
+    collections::{BTreeMap, HashMap},
+    hash::{DefaultHasher, Hash, Hasher},
+    io::Read,
+    net::TcpListener,
+    pin::Pin,
+    time::Duration,
+};
+
+use bollard::{
+    Docker,
+    container::LogOutput,
+    errors::Error as DockerError,
+    exec::{StartExecOptions, StartExecResults},
+    models::{
+        ContainerCreateBody, ContainerInspectResponse, ContainerSummaryStateEnum, EndpointSettings,
+        ExecConfig, HostConfig, Mount, MountType, NetworkCreateRequest, NetworkingConfig,
+        PortBinding, VolumeCreateRequest,
+    },
+    query_parameters::{
+        CreateContainerOptionsBuilder, CreateImageOptionsBuilder,
+        DownloadFromContainerOptionsBuilder, InspectContainerOptions, InspectImageOptions,
+        ListContainersOptionsBuilder, LogsOptionsBuilder, RemoveContainerOptionsBuilder,
+        RemoveVolumeOptions, RenameContainerOptionsBuilder, ResizeExecOptionsBuilder,
+        StartContainerOptions, StopContainerOptionsBuilder,
+    },
+};
+use boltyard_core::{ContainerSpec, Error, Result};
+use futures_util::{Stream, StreamExt, TryStreamExt, stream::BoxStream};
+use tokio::io::{AsyncWrite, AsyncWriteExt};
+
+const LABEL_NETWORK: &str = "dev.boltyard.network";
+const LABEL_NODE: &str = "dev.boltyard.node";
+/// On the container of a tunnel instead of [`LABEL_NODE`], because it is not a node.
+const LABEL_TUNNEL: &str = "dev.boltyard.tunnel";
+const LABEL_SPEC: &str = "dev.boltyard.spec";
+
+/// Nodes flush their databases on SIGTERM. Killing one early can corrupt a channel.
+const STOP_TIMEOUT_SECS: i32 = 60;
+
+/// Credentials are tiny; anything bigger is a mistake worth stopping.
+const MAX_FILE_BYTES: usize = 1024 * 1024;
+
+#[derive(Clone)]
+pub struct Runtime {
+    docker: Docker,
+}
+
+/// Published ports of a container, keyed by container port.
+pub type Ports = BTreeMap<u16, u16>;
+
+fn docker_err(e: DockerError) -> Error {
+    Error::Runtime(e.to_string())
+}
+
+fn has_status(e: &DockerError, status: u16) -> bool {
+    matches!(e, DockerError::DockerResponseServerError { status_code, .. } if *status_code == status)
+}
+
+/// Treats a missing object as `None` instead of an error.
+fn optional<T>(result: Result<T, DockerError>) -> Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(e) if has_status(&e, 404) => Ok(None),
+        Err(e) => Err(docker_err(e)),
+    }
+}
+
+fn network_name(network: &str) -> String {
+    format!("boltyard-{network}")
+}
+
+/// Names never contain `--`, so `a` + `b-c` never collides with `a-b` + `c`.
+fn object_name(network: &str, node: &str) -> String {
+    format!("boltyard-{network}--{node}")
+}
+
+/// Never a node's container, because node names do not contain `--`.
+fn tunnel_name(network: &str, node: &str) -> String {
+    format!("{}--tunnel", object_name(network, node))
+}
+
+/// Published on loopback only: these nodes use well-known credentials and must not be reachable
+/// from the local network.
+fn port_bindings(ports: &Ports) -> HashMap<String, Option<Vec<PortBinding>>> {
+    ports
+        .iter()
+        .map(|(container, host)| {
+            let binding = PortBinding {
+                host_ip: Some("127.0.0.1".into()),
+                host_port: Some(host.to_string()),
+            };
+            (format!("{container}/tcp"), Some(vec![binding]))
+        })
+        .collect()
+}
+
+fn spec_hash(spec: &ContainerSpec) -> String {
+    let mut hasher = DefaultHasher::new();
+    spec.hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
+fn labels(network: &str) -> HashMap<String, String> {
+    HashMap::from([(LABEL_NETWORK.into(), network.into())])
+}
+
+fn is_running(info: &ContainerInspectResponse) -> bool {
+    info.state.as_ref().and_then(|s| s.running).unwrap_or(false)
+}
+
+fn published_ports(info: &ContainerInspectResponse) -> Ports {
+    let bindings = info
+        .host_config
+        .as_ref()
+        .and_then(|h| h.port_bindings.as_ref());
+    bindings
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, value)| {
+            let container = key.split('/').next()?.parse().ok()?;
+            let host = value.as_ref()?.first()?.host_port.as_ref()?.parse().ok()?;
+            Some((container, host))
+        })
+        .collect()
+}
+
+/// Reserves distinct free loopback ports, holding every listener until all are chosen.
+fn free_ports(count: usize) -> Result<Vec<u16>> {
+    let io = |source| Error::Io {
+        context: "finding a free port".into(),
+        source,
+    };
+    let listeners = (0..count)
+        .map(|_| TcpListener::bind(("127.0.0.1", 0)))
+        .collect::<std::io::Result<Vec<_>>>()
+        .map_err(io)?;
+    listeners
+        .iter()
+        .map(|l| l.local_addr().map(|a| a.port()).map_err(io))
+        .collect()
+}
+
+struct Attached {
+    id: String,
+    output: Pin<Box<dyn Stream<Item = Result<LogOutput, DockerError>> + Send>>,
+    input: Pin<Box<dyn AsyncWrite + Send>>,
+}
+
+/// An interactive shell inside a container.
+pub struct Terminal {
+    pub output: BoxStream<'static, Result<Vec<u8>>>,
+    pub input: TerminalInput,
+}
+
+pub struct TerminalInput {
+    docker: Docker,
+    exec: String,
+    stdin: Pin<Box<dyn AsyncWrite + Send>>,
+}
+
+impl TerminalInput {
+    pub async fn write(&mut self, data: &[u8]) -> Result<()> {
+        let io = |source| Error::Io {
+            context: "writing to the terminal".into(),
+            source,
+        };
+        self.stdin.write_all(data).await.map_err(io)?;
+        self.stdin.flush().await.map_err(io)
+    }
+
+    pub async fn resize(&mut self, columns: u16, rows: u16) -> Result<()> {
+        let options = ResizeExecOptionsBuilder::new()
+            .w(columns.into())
+            .h(rows.into())
+            .build();
+        self.docker
+            .resize_exec(&self.exec, options)
+            .await
+            .map_err(docker_err)
+    }
+
+    /// Ends the shell. Docker leaves it running when the connection merely drops.
+    pub async fn close(mut self) {
+        // Interrupt whatever is running, then send end-of-input.
+        let _ = self.write(b"\x03").await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let _ = self.write(b"\x04").await;
+    }
+}
+
+impl Runtime {
+    pub async fn connect() -> Result<Self> {
+        let docker = Docker::connect_with_defaults().map_err(docker_err)?;
+        docker
+            .ping()
+            .await
+            .map_err(|e| Error::Runtime(format!("cannot reach Docker, is it running? ({e})")))?;
+        Ok(Self { docker })
+    }
+
+    /// The name of a node's container, for use with the `docker` command.
+    pub fn container_name(network: &str, node: &str) -> String {
+        object_name(network, node)
+    }
+
+    /// Creates the network if needed, then creates and starts the node's container.
+    ///
+    /// An existing container is kept unless its spec changed. Recreating one keeps its volume and
+    /// its host ports, so a user's saved connection details stay valid.
+    ///
+    /// Returns whether the node was already running and could be left alone.
+    pub async fn start_node(
+        &self,
+        network: &str,
+        node: &str,
+        volume: &str,
+        spec: &ContainerSpec,
+    ) -> Result<bool> {
+        let name = object_name(network, node);
+        let volume = object_name(network, volume);
+        let hash = spec_hash(spec);
+        let mut kept = Ports::new();
+
+        let image = self.ensure_image(&spec.image).await?;
+        if let Some(info) = self.inspect(&name).await? {
+            kept = published_ports(&info);
+            let labels = info.config.as_ref().and_then(|c| c.labels.as_ref());
+            let label = |key| labels.and_then(|l| l.get(key)).map(String::as_str);
+            // After a rename, the container still has its old hostname.
+            let same_node = label(LABEL_NODE) == Some(node);
+            let same_data = info
+                .mounts
+                .iter()
+                .flatten()
+                .any(|m| m.name.as_ref() == Some(&volume));
+            let same_spec = label(LABEL_SPEC) == Some(&hash) && info.image == image;
+            // The image is compared by content too, because a tag like `latest` can move.
+            if same_spec && same_node && same_data {
+                self.start(&name).await?;
+                return Ok(is_running(&info));
+            }
+            self.stop_container(&name).await?;
+            self.remove_container(&name).await?;
+        }
+
+        let mut fresh = free_ports(spec.ports.len())?.into_iter();
+        let ports: Ports = spec
+            .ports
+            .iter()
+            .filter_map(|p| Some((*p, kept.get(p).copied().or_else(|| fresh.next())?)))
+            .collect();
+        self.create(network, node, &volume, spec, &hash, &ports)
+            .await?;
+        self.start(&name).await?;
+        Ok(false)
+    }
+
+    async fn create(
+        &self,
+        network: &str,
+        node: &str,
+        volume: &str,
+        spec: &ContainerSpec,
+        hash: &str,
+        ports: &Ports,
+    ) -> Result<()> {
+        let name = object_name(network, node);
+        let mut labels = labels(network);
+        self.docker
+            .create_volume(VolumeCreateRequest {
+                name: Some(volume.into()),
+                labels: Some(labels.clone()),
+                ..Default::default()
+            })
+            .await
+            .map_err(docker_err)?;
+
+        labels.insert(LABEL_NODE.into(), node.into());
+        labels.insert(LABEL_SPEC.into(), hash.into());
+        let body = ContainerCreateBody {
+            image: Some(spec.image.clone()),
+            hostname: Some(node.into()),
+            cmd: Some(spec.cmd.clone()),
+            env: Some(spec.env.iter().map(|(k, v)| format!("{k}={v}")).collect()),
+            labels: Some(labels),
+            exposed_ports: Some(ports.keys().map(|p| format!("{p}/tcp")).collect()),
+            host_config: Some(HostConfig {
+                port_bindings: Some(port_bindings(ports)),
+                mounts: Some(vec![Mount {
+                    typ: Some(MountType::VOLUME),
+                    source: Some(volume.into()),
+                    target: Some(spec.data_dir.clone()),
+                    ..Default::default()
+                }]),
+                ..Default::default()
+            }),
+            networking_config: Some(NetworkingConfig {
+                endpoints_config: Some(HashMap::from([(
+                    network_name(network),
+                    EndpointSettings {
+                        aliases: Some(vec![node.into()]),
+                        ..Default::default()
+                    },
+                )])),
+            }),
+            ..Default::default()
+        };
+        let options = CreateContainerOptionsBuilder::new().name(&name).build();
+        self.docker
+            .create_container(Some(options), body)
+            .await
+            .map_err(docker_err)?;
+        Ok(())
+    }
+
+    pub async fn ensure_network(&self, network: &str) -> Result<()> {
+        let request = NetworkCreateRequest {
+            name: network_name(network),
+            labels: Some(labels(network)),
+            ..Default::default()
+        };
+        match self.docker.create_network(request).await {
+            Ok(_) => Ok(()),
+            Err(e) if has_status(&e, 409) => Ok(()),
+            Err(e) => Err(docker_err(e)),
+        }
+    }
+
+    /// Makes sure an image is available locally and returns its id.
+    async fn ensure_image(&self, image: &str) -> Result<Option<String>> {
+        if let Some(id) = self.image_id(image).await? {
+            return Ok(Some(id));
+        }
+        self.pull(image).await?;
+        self.image_id(image).await
+    }
+
+    async fn image_id(&self, image: &str) -> Result<Option<String>> {
+        let found = self
+            .docker
+            .inspect_image(image, None::<InspectImageOptions>)
+            .await;
+        Ok(optional(found)?.and_then(|i| i.id))
+    }
+
+    /// Downloads an image, or the newest build of it when it is already here.
+    pub async fn pull(&self, image: &str) -> Result<()> {
+        tracing::info!(image, "pulling image");
+        let options = CreateImageOptionsBuilder::new().from_image(image).build();
+        let pull = self.docker.create_image(Some(options), None, None);
+        pull.try_for_each(|_| async { Ok(()) })
+            .await
+            .map_err(|e| Error::Runtime(format!("cannot get image `{image}`: {e}")))
+    }
+
+    async fn create_exec(&self, name: &str, config: ExecConfig) -> Result<Attached> {
+        let id = self
+            .docker
+            .create_exec(name, config)
+            .await
+            .map_err(docker_err)?
+            .id;
+        let options = StartExecOptions {
+            detach: false,
+            tty: true,
+            output_capacity: None,
+        };
+        match self
+            .docker
+            .start_exec(&id, Some(options))
+            .await
+            .map_err(docker_err)?
+        {
+            StartExecResults::Attached { output, input } => Ok(Attached { id, output, input }),
+            StartExecResults::Detached => Err(Error::Runtime("exec did not attach".into())),
+        }
+    }
+
+    /// Runs a command in a node's container and returns its output, or fails if the command does.
+    pub async fn exec(&self, network: &str, node: &str, command: &[&str]) -> Result<String> {
+        let config = ExecConfig {
+            attach_stdout: Some(true),
+            attach_stderr: Some(true),
+            cmd: Some(command.iter().map(|s| s.to_string()).collect()),
+            ..Default::default()
+        };
+        let name = object_name(network, node);
+        let id = self
+            .docker
+            .create_exec(&name, config)
+            .await
+            .map_err(docker_err)?
+            .id;
+        let started = self
+            .docker
+            .start_exec(&id, None)
+            .await
+            .map_err(docker_err)?;
+        let mut output = String::new();
+        if let StartExecResults::Attached {
+            output: mut chunks, ..
+        } = started
+        {
+            while let Some(chunk) = chunks.next().await {
+                output.push_str(&chunk.map_err(docker_err)?.to_string());
+            }
+        }
+        match self
+            .docker
+            .inspect_exec(&id)
+            .await
+            .map_err(docker_err)?
+            .exit_code
+        {
+            Some(0) => Ok(output),
+            _ => Err(Error::node(node, output.trim())),
+        }
+    }
+
+    /// Opens an interactive shell in a node's container.
+    ///
+    /// `setup` is shell code that runs first, for defining aliases and printing a greeting.
+    pub async fn terminal(&self, network: &str, node: &str, setup: &str) -> Result<Terminal> {
+        // Images differ in which shell they carry. Both of these read a file on startup.
+        const LAUNCH: &str = r#"
+            rc=$(mktemp) && printf '%s' "$BOLTYARD_SETUP" > "$rc" && unset BOLTYARD_SETUP
+            if command -v bash > /dev/null; then exec bash --rcfile "$rc" -i; fi
+            ENV=$rc exec sh -i
+        "#;
+        let config = ExecConfig {
+            attach_stdin: Some(true),
+            attach_stdout: Some(true),
+            attach_stderr: Some(true),
+            tty: Some(true),
+            env: Some(vec![
+                "TERM=xterm-256color".into(),
+                format!("BOLTYARD_SETUP={setup}"),
+            ]),
+            cmd: Some(["sh", "-c", LAUNCH].map(String::from).into()),
+            ..Default::default()
+        };
+        let Attached { id, output, input } = self
+            .create_exec(&object_name(network, node), config)
+            .await?;
+        let output = output
+            .map(|chunk| chunk.map(|c| c.into_bytes().to_vec()).map_err(docker_err))
+            .boxed();
+        let input = TerminalInput {
+            docker: self.docker.clone(),
+            exec: id,
+            stdin: input,
+        };
+        Ok(Terminal { output, input })
+    }
+
+    async fn inspect(&self, name: &str) -> Result<Option<ContainerInspectResponse>> {
+        optional(
+            self.docker
+                .inspect_container(name, None::<InspectContainerOptions>)
+                .await,
+        )
+    }
+
+    async fn start(&self, name: &str) -> Result<()> {
+        self.docker
+            .start_container(name, None::<StartContainerOptions>)
+            .await
+            .map_err(docker_err)?;
+        Ok(())
+    }
+
+    async fn stop_container(&self, name: &str) -> Result<()> {
+        let options = StopContainerOptionsBuilder::new()
+            .t(STOP_TIMEOUT_SECS)
+            .build();
+        optional(self.docker.stop_container(name, Some(options)).await)?;
+        Ok(())
+    }
+
+    async fn remove_container(&self, name: &str) -> Result<()> {
+        let options = RemoveContainerOptionsBuilder::new().force(true).build();
+        optional(self.docker.remove_container(name, Some(options)).await)?;
+        Ok(())
+    }
+
+    /// Stops a node, letting it shut down cleanly. A missing container is not an error.
+    pub async fn stop_node(&self, network: &str, node: &str) -> Result<()> {
+        self.stop_container(&object_name(network, node)).await
+    }
+
+    /// Stops a node and gives its container a new name, which keeps its host ports.
+    ///
+    /// The next [`Runtime::start_node`] recreates it under that name on the inside too.
+    pub async fn rename_node(&self, network: &str, from: &str, to: &str) -> Result<()> {
+        let (from, to) = (object_name(network, from), object_name(network, to));
+        self.stop_container(&from).await?;
+        // No node has this name, so a container that does is left over from an interrupted rename.
+        self.remove_container(&to).await?;
+        let options = RenameContainerOptionsBuilder::new().name(&to).build();
+        optional(self.docker.rename_container(&from, options).await)?;
+        Ok(())
+    }
+
+    /// Published ports of a running node, or `None` if it is not running.
+    pub async fn running_ports(&self, network: &str, node: &str) -> Result<Option<Ports>> {
+        let info = self.inspect(&object_name(network, node)).await?;
+        Ok(info.filter(is_running).map(|i| published_ports(&i)))
+    }
+
+    /// Names of the running nodes of every network, keyed by network.
+    pub async fn running(&self) -> Result<HashMap<String, Vec<String>>> {
+        let filters = HashMap::from([("label", vec![LABEL_NODE])]);
+        let options = ListContainersOptionsBuilder::new()
+            .filters(&filters)
+            .build();
+        let containers = self
+            .docker
+            .list_containers(Some(options))
+            .await
+            .map_err(docker_err)?;
+        let mut running: HashMap<String, Vec<String>> = HashMap::new();
+        for container in containers {
+            if container.state != Some(ContainerSummaryStateEnum::RUNNING) {
+                continue;
+            }
+            let labels = container.labels.unwrap_or_default();
+            if let (Some(network), Some(node)) = (labels.get(LABEL_NETWORK), labels.get(LABEL_NODE))
+            {
+                running
+                    .entry(network.clone())
+                    .or_default()
+                    .push(node.clone());
+            }
+        }
+        Ok(running)
+    }
+
+    /// Permanently deletes a node's container and all of its data.
+    pub async fn remove_node(&self, network: &str, node: &str, volume: &str) -> Result<()> {
+        self.remove_container(&object_name(network, node)).await?;
+        let volume = object_name(network, volume);
+        optional(
+            self.docker
+                .remove_volume(&volume, None::<RemoveVolumeOptions>)
+                .await,
+        )?;
+        Ok(())
+    }
+
+    /// Starts a tunnel to a node, replacing any earlier one, and returns the host port on which
+    /// it reports its state.
+    pub async fn start_tunnel(
+        &self,
+        network: &str,
+        node: &str,
+        image: &str,
+        cmd: Vec<String>,
+        status_port: u16,
+    ) -> Result<u16> {
+        let name = tunnel_name(network, node);
+        self.ensure_image(image).await?;
+        self.remove_container(&name).await?;
+        let host_port = free_ports(1)?[0];
+        let mut labels = labels(network);
+        labels.insert(LABEL_TUNNEL.into(), node.into());
+        let body = ContainerCreateBody {
+            image: Some(image.into()),
+            cmd: Some(cmd),
+            labels: Some(labels),
+            exposed_ports: Some(vec![format!("{status_port}/tcp")]),
+            host_config: Some(HostConfig {
+                port_bindings: Some(port_bindings(&Ports::from([(status_port, host_port)]))),
+                network_mode: Some(network_name(network)),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let options = CreateContainerOptionsBuilder::new().name(&name).build();
+        self.docker
+            .create_container(Some(options), body)
+            .await
+            .map_err(docker_err)?;
+        self.start(&name).await?;
+        Ok(host_port)
+    }
+
+    /// The host port on which a node's tunnel reports its state, or `None` without a tunnel.
+    pub async fn tunnel_port(&self, network: &str, node: &str) -> Result<Option<u16>> {
+        let info = self.inspect(&tunnel_name(network, node)).await?;
+        let port = |i| published_ports(&i).into_values().next();
+        Ok(info.filter(is_running).and_then(port))
+    }
+
+    pub async fn remove_tunnel(&self, network: &str, node: &str) -> Result<()> {
+        self.remove_container(&tunnel_name(network, node)).await
+    }
+
+    pub fn tunnel_logs(
+        &self,
+        network: &str,
+        node: &str,
+        tail: u32,
+    ) -> impl Stream<Item = Result<String>> + Send + 'static {
+        self.container_logs(tunnel_name(network, node), tail, false)
+    }
+
+    /// Names of a network's nodes that have a tunnel.
+    pub async fn tunnels(&self, network: &str) -> Result<Vec<String>> {
+        let filter = format!("{LABEL_NETWORK}={network}");
+        let filters = HashMap::from([("label", vec![LABEL_TUNNEL, &filter])]);
+        let options = ListContainersOptionsBuilder::new()
+            .filters(&filters)
+            .build();
+        let containers = self
+            .docker
+            .list_containers(Some(options))
+            .await
+            .map_err(docker_err)?;
+        Ok(containers
+            .into_iter()
+            .filter_map(|c| c.labels?.remove(LABEL_TUNNEL))
+            .collect())
+    }
+
+    pub async fn remove_network(&self, network: &str) -> Result<()> {
+        optional(self.docker.remove_network(&network_name(network)).await)?;
+        Ok(())
+    }
+
+    pub async fn read_file(&self, network: &str, node: &str, path: &str) -> Result<Vec<u8>> {
+        let options = DownloadFromContainerOptionsBuilder::new()
+            .path(path)
+            .build();
+        let mut stream = self
+            .docker
+            .download_from_container(&object_name(network, node), Some(options))
+            .boxed();
+        let mut archive = Vec::new();
+        while let Some(chunk) = stream.next().await {
+            archive.extend_from_slice(&chunk.map_err(docker_err)?);
+            if archive.len() > MAX_FILE_BYTES {
+                return Err(Error::Runtime(format!("{path} is unexpectedly large")));
+            }
+        }
+        let read = || -> std::io::Result<Vec<u8>> {
+            let mut archive = tar::Archive::new(archive.as_slice());
+            let mut entry = archive
+                .entries()?
+                .next()
+                .ok_or(std::io::ErrorKind::NotFound)??;
+            let mut contents = Vec::new();
+            entry.read_to_end(&mut contents)?;
+            Ok(contents)
+        };
+        read().map_err(|source| Error::Io {
+            context: format!("reading {path}"),
+            source,
+        })
+    }
+
+    /// Streams a node's log lines, starting with the last `tail` of them.
+    pub fn logs(
+        &self,
+        network: &str,
+        node: &str,
+        tail: u32,
+        follow: bool,
+    ) -> impl Stream<Item = Result<String>> + Send + 'static {
+        self.container_logs(object_name(network, node), tail, follow)
+    }
+
+    fn container_logs(
+        &self,
+        name: String,
+        tail: u32,
+        follow: bool,
+    ) -> impl Stream<Item = Result<String>> + Send + 'static {
+        let options = LogsOptionsBuilder::new()
+            .stdout(true)
+            .stderr(true)
+            .follow(follow)
+            .tail(&tail.to_string())
+            .build();
+        let docker = self.docker.clone();
+        docker
+            .logs(&name, Some(options))
+            .map(|line| line.map(|l| l.to_string()).map_err(docker_err))
+            .boxed()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn object_names_do_not_collide_across_networks() {
+        assert_ne!(object_name("a", "b-c"), object_name("a-b", "c"));
+    }
+
+    #[test]
+    fn free_ports_are_distinct() {
+        let ports = free_ports(8).unwrap();
+        assert_eq!(
+            ports.iter().collect::<std::collections::HashSet<_>>().len(),
+            8
+        );
+    }
+
+    #[test]
+    fn spec_hash_tracks_every_field() {
+        let base = ContainerSpec {
+            image: "a".into(),
+            cmd: vec![],
+            env: BTreeMap::new(),
+            ports: vec![1],
+            data_dir: "/d".into(),
+        };
+        let changed = ContainerSpec {
+            cmd: vec!["--x".into()],
+            ..base.clone()
+        };
+        assert_eq!(spec_hash(&base), spec_hash(&base.clone()));
+        assert_ne!(spec_hash(&base), spec_hash(&changed));
+    }
+}
