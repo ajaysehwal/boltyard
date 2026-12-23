@@ -85,7 +85,11 @@ mockIPC(
     if (cmd === "list") return [{ name: "demo", nodes: nodes.length, running: nodes.length }, { name: "staging", nodes: 4, running: 0 }];
     if (cmd === "payments") return payments;
     if (cmd === "pay_invoice") return payments[0];
-    if (cmd === "network_state") return { name: "demo", nodes: structuredClone(nodes) };
+    if (cmd === "network_state") {
+      const away = new Set(nodes.filter((n) => n.status !== "running").map((n) => n.info?.pubkey));
+      const state = (n: (typeof nodes)[number], c: (typeof n.channels)[number]) => (c.state === "active" && (away.has(n.info?.pubkey) || away.has(c.peer_pubkey)) ? "inactive" : c.state);
+      return { name: "demo", nodes: nodes.map((n) => ({ ...structuredClone(n), channels: n.channels.map((c) => ({ ...c, state: state(n, c) })) })) };
+    }
     const spec = (name: string, kind: NodeKind) => ({ name, kind, version: kind === "lnd" ? "v0.22.0-beta" : kind === "cln" ? "v26.12.1" : "31.3", tor: false, args: [], env: {} });
     if (cmd === "add_node") {
       const { node: added } = args as { node: { name: string; kind: NodeKind } };
@@ -132,6 +136,12 @@ mockIPC(
         { label: "TLS certificate (base64)", value: `LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0t${base64("certificate", 288)}` },
         { label: "Shell command", value: "docker exec -it boltyard-demo--alice lncli --network=regtest" },
       ];
+    if (cmd === "open_channel") {
+      const { from, to, sats } = args as { from: string; to: string; sats: number };
+      const channel = open(`new-${from}-${to}-${nodes.flatMap((n) => n.channels).length}`, nodes.find((n) => n.name === to)!.info!.alias, sats, sats);
+      nodes.find((n) => n.name === from)!.channels.push(channel);
+      return channel;
+    }
     if (cmd === "create_invoice") return { bolt11: `lnbcrt500u1p4jkmk${random("invoice", "qpzry9x8gf2tvdw0s3jn54khce6mua7l", 224)}`, payment_hash: "" };
     if (cmd === "open_terminal") {
       const { output } = args as { output: { onmessage: (chunk: Uint8Array) => void } };

@@ -7,6 +7,7 @@ import type { NodeSpec } from "../bindings/NodeSpec";
 import { usePreferences } from "../preferences";
 import { useAction, useSpec, useToast } from "../store";
 import { Amount, Button, Field, FormDialog, IconButton, invalid, KindMark, kinds, offered, Segmented } from "../ui";
+import { forgetCanvas } from "./Canvas";
 import { VersionDialog } from "./VersionDialog";
 
 const NAME = "[a-z0-9]+(-[a-z0-9]+)*";
@@ -119,7 +120,7 @@ export function ChannelDialog({ network, from, to, onClose }: { network: string;
 export function DeleteDialog({ network, onClose }: { network: string; onClose: () => void }) {
   const remove = useAction(api.remove, `${network} deleted`);
   return (
-    <FormDialog title={`Delete ${network}?`} submit="Delete network" danger busy={remove.pending} onClose={onClose} onSubmit={() => remove.run([network], onClose)}>
+    <FormDialog title={`Delete ${network}?`} submit="Delete network" danger busy={remove.pending} onClose={onClose} onSubmit={() => remove.run([network], () => (forgetCanvas(network), onClose()))}>
       <p className="text-muted">This removes its containers, channels and balances. It cannot be undone.</p>
     </FormDialog>
   );

@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import type { Channel } from "./bindings/Channel";
 import type { NetworkState } from "./bindings/NetworkState";
 import type { NodeState } from "./bindings/NodeState";
-import { defaultPosition, flow, links, stops } from "./graph";
+import { curve, defaultPosition, flow, links, nearestEnds, stops } from "./graph";
 
 const channel = (id: string, peer: string, opened_by_us: boolean): Channel => ({
   id,
@@ -62,6 +62,24 @@ test("a payment flows through its own channels only, in its own direction", () =
   const route = { payment_hash: "", from: "a", to: "c", created_at: 0, amount_msat: 100, fee_msat: 1, paths: [path], complete: true };
   expect(stops(path)).toEqual(["a", "b", "c"]);
   expect(all.map((l) => flow(route, l))).toEqual([{ forward: true, amount_msat: 101 }, { forward: false, amount_msat: 100 }, undefined]);
+});
+
+test("channels start on the sides that face each other", () => {
+  expect(nearestEnds({ x: 0, y: 0 }, { x: 400, y: 0 })).toEqual({ from: "right", to: "left" });
+  expect(nearestEnds({ x: 400, y: 0 }, { x: 0, y: 0 })).toEqual({ from: "left", to: "right" });
+  expect(nearestEnds({ x: 0, y: 0 }, { x: 0, y: 200 })).toEqual({ from: "right", to: "right" });
+});
+
+test("a line leaves each card on its own side, wherever the other card is", () => {
+  for (const x of [-500, -50, 0, 50, 500]) {
+    for (const from of ["left", "right"] as const) {
+      for (const to of ["left", "right"] as const) {
+        const { path } = curve({ x: 0, y: 0 }, { x, y: 10 }, { from, to }, 0);
+        const [startX, , endX] = path.split("C")[1]!.split(/[ ,]/).map(Number);
+        expect([Math.sign(startX!), Math.sign(endX! - x)]).toEqual([from, to].map((side) => (side === "right" ? 1 : -1)));
+      }
+    }
+  }
 });
 
 test("default positions never overlap", () => {

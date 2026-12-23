@@ -243,10 +243,12 @@ function Miner({ network }: { network: string }) {
 interface ChannelProps extends RouteProps {
   network: string;
   link: Link;
+  /** Whether the node that opened the channel, and closes it, is running. */
+  running: boolean;
   onClose: () => void;
 }
 
-export function ChannelInspector({ network, link, payments, route, onRoute, onClose }: ChannelProps) {
+export function ChannelInspector({ network, link, running, payments, route, onRoute, onClose }: ChannelProps) {
   const { channel, from, to } = link;
   const close = useAction(api.closeChannel, "Channel closed");
   const closeWith = (force: boolean) =>
@@ -271,12 +273,12 @@ export function ChannelInspector({ network, link, payments, route, onRoute, onCl
       </Section>
       <Section title="Details">{channel.funding_outpoint ? <CopyRow label="Funding output" value={channel.funding_outpoint} /> : <p className="text-muted">Not broadcast yet.</p>}</Section>
       <Section title="Close channel">
-        <p className="text-muted">Force closing publishes the latest state without asking {to}.</p>
+        <p className="text-muted">{running ? `Force closing publishes the latest state without asking ${to}.` : `Start ${from} to close this channel.`}</p>
         <div className="grid grid-cols-2 gap-2">
-          <Button busy={close.pending} disabled={channel.state !== "active"} onClick={() => closeWith(false)}>
+          <Button busy={close.pending} disabled={!running || channel.state !== "active"} onClick={() => closeWith(false)}>
             Close
           </Button>
-          <Button variant="danger" disabled={close.pending || channel.state === "pending"} onClick={() => closeWith(true)}>
+          <Button variant="danger" disabled={!running || close.pending || channel.state === "pending"} onClick={() => closeWith(true)}>
             Force close
           </Button>
         </div>

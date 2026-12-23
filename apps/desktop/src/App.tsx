@@ -305,7 +305,7 @@ function Workspace({ name, onActions, onPalette }: WorkspaceProps) {
                 onClose={() => setSelection(undefined)}
               />
             )}
-            {link && <ChannelInspector network={name} link={link} {...routes} onClose={() => setSelection(undefined)} />}
+            {link && <ChannelInspector network={name} link={link} running={nodes.some((n) => n.name === link.from && n.status === "running")} {...routes} onClose={() => setSelection(undefined)} />}
           </aside>
         )}
       </div>
