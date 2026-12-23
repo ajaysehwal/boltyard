@@ -60,6 +60,7 @@ These tests start real nodes and need Docker. They clean up after themselves.
 | --- | --- | --- |
 | `cargo test -p boltyard-engine --test contract -- --ignored` | Every implementation, and pairs of them | Every pull request, without LDK Server |
 | `cargo test -p boltyard-engine --test memory -- --ignored` | Keeping channels visible through renames and restarts | Every pull request |
+| `cargo test -p boltyard-engine --test ports -- --ignored` | Choosing host ports, and moving from busy ones | Every pull request |
 | `cargo test -p boltyard-engine --test routes -- --ignored` | Following payments through LND and Core Lightning | Every pull request |
 | `cargo test -p boltyard-engine --test shutdown -- --ignored` | Stopping everything on quit | Every pull request |
 | `cargo test -p boltyard-engine --test tunnel -- --ignored` | Public Cloudflare tunnels | Weekly |

@@ -22,6 +22,27 @@ pub struct Event {
     pub network: String,
     pub node: String,
     pub status: NodeStatus,
+    /// Host ports the node had to give up, because something else uses them now.
+    pub moved_ports: Vec<MovedPort>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct MovedPort {
+    /// The port inside the container, which tells what it is for.
+    pub container: u16,
+    pub from: u16,
+    pub to: u16,
+}
+
+impl From<&boltyard_runtime::MovedPort> for MovedPort {
+    fn from(port: &boltyard_runtime::MovedPort) -> Self {
+        Self {
+            container: port.container,
+            from: port.from,
+            to: port.to,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, TS)]

@@ -3,12 +3,14 @@
 //! Docker is the only record of actual state. Ownership, the network and the node are stored as
 //! labels, so there is no database that can disagree with what is really running.
 
+mod ports;
+
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
     io::Read,
-    net::TcpListener,
     pin::Pin,
+    sync::Arc,
     time::Duration,
 };
 
@@ -31,8 +33,15 @@ use bollard::{
     },
 };
 use boltyard_core::{ContainerSpec, Error, Result};
-use futures_util::{Stream, StreamExt, TryStreamExt, stream::BoxStream};
-use tokio::io::{AsyncWrite, AsyncWriteExt};
+use futures_util::{Stream, StreamExt, TryStreamExt, future::try_join_all, stream::BoxStream};
+use tokio::{
+    io::{AsyncWrite, AsyncWriteExt},
+    sync::Mutex,
+    time::{Instant, sleep},
+};
+
+pub use ports::Ports;
+use ports::{Claims, choose, is_free, mentioned};
 
 const LABEL_NETWORK: &str = "dev.boltyard.network";
 const LABEL_NODE: &str = "dev.boltyard.node";
@@ -44,13 +53,32 @@ const STOP_TIMEOUT_SECS: i32 = 60;
 /// Credentials are tiny; anything bigger is a mistake worth stopping.
 const MAX_FILE_BYTES: usize = 1024 * 1024;
 
+/// How long a stopped container can take to let go of its ports.
+const PORT_GRACE: Duration = Duration::from_secs(2);
+/// How often to try other ports when Docker refuses some.
+const PORT_ATTEMPTS: usize = 5;
+
 #[derive(Clone)]
 pub struct Runtime {
     docker: Docker,
+    /// Held while ports are chosen, so that nodes starting together never get the same ones.
+    claims: Arc<Mutex<Claims>>,
 }
 
-/// Published ports of a container, keyed by container port.
-pub type Ports = BTreeMap<u16, u16>;
+/// What happened when a node was started.
+pub struct Started {
+    /// It was running already and could be left alone.
+    pub kept: bool,
+    /// Its earlier host ports that something else uses now, with their replacements.
+    pub moved: Vec<MovedPort>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MovedPort {
+    pub container: u16,
+    pub from: u16,
+    pub to: u16,
+}
 
 fn docker_err(e: DockerError) -> Error {
     Error::Runtime(e.to_string())
@@ -152,6 +180,37 @@ fn spec_hash(spec: &ContainerSpec) -> String {
     format!("{:016x}", hasher.finish())
 }
 
+/// Everything about a node's container except its host ports.
+fn node_body(
+    network: &str,
+    node: &str,
+    volume: &str,
+    spec: &ContainerSpec,
+    hash: String,
+) -> ContainerCreateBody {
+    let mut labels = labels(network);
+    labels.insert(LABEL_NODE.into(), node.into());
+    labels.insert(LABEL_SPEC.into(), hash);
+    ContainerCreateBody {
+        image: Some(spec.image.clone()),
+        hostname: Some(node.into()),
+        cmd: Some(spec.cmd.clone()),
+        env: Some(spec.env.iter().map(|(k, v)| format!("{k}={v}")).collect()),
+        labels: Some(labels),
+        host_config: Some(HostConfig {
+            mounts: Some(vec![Mount {
+                typ: Some(MountType::VOLUME),
+                source: Some(volume.into()),
+                target: Some(spec.data_dir.clone()),
+                ..Default::default()
+            }]),
+            ..Default::default()
+        }),
+        networking_config: Some(endpoint(network, node.into())),
+        ..Default::default()
+    }
+}
+
 fn labels(network: &str) -> HashMap<String, String> {
     HashMap::from([(LABEL_NETWORK.into(), network.into())])
 }
@@ -173,22 +232,6 @@ fn published_ports(info: &ContainerInspectResponse) -> Ports {
             let host = value.as_ref()?.first()?.host_port.as_ref()?.parse().ok()?;
             Some((container, host))
         })
-        .collect()
-}
-
-/// Reserves distinct free loopback ports, holding every listener until all are chosen.
-fn free_ports(count: usize) -> Result<Vec<u16>> {
-    let io = |source| Error::Io {
-        context: "finding a free port".into(),
-        source,
-    };
-    let listeners = (0..count)
-        .map(|_| TcpListener::bind(("127.0.0.1", 0)))
-        .collect::<std::io::Result<Vec<_>>>()
-        .map_err(io)?;
-    listeners
-        .iter()
-        .map(|l| l.local_addr().map(|a| a.port()).map_err(io))
         .collect()
 }
 
@@ -247,7 +290,10 @@ impl Runtime {
             .ping()
             .await
             .map_err(|e| Error::Runtime(format!("cannot reach Docker, is it running? ({e})")))?;
-        Ok(Self { docker })
+        Ok(Self {
+            docker,
+            claims: Arc::default(),
+        })
     }
 
     /// The name of a node's container, for use with the `docker` command.
@@ -258,24 +304,24 @@ impl Runtime {
     /// Creates the network if needed, then creates and starts the node's container.
     ///
     /// An existing container is kept unless its spec changed. Recreating one keeps its volume and
-    /// its host ports, so a user's saved connection details stay valid.
-    ///
-    /// Returns whether the node was already running and could be left alone.
+    /// its host ports, so a user's saved connection details stay valid. Only a port that something
+    /// else uses by now is replaced.
     pub async fn start_node(
         &self,
         network: &str,
         node: &str,
         volume: &str,
         spec: &ContainerSpec,
-    ) -> Result<bool> {
+    ) -> Result<Started> {
         let name = object_name(network, node);
         let volume = object_name(network, volume);
         let hash = spec_hash(spec);
-        let mut kept = Ports::new();
+        let mut before = Ports::new();
+        let mut reuse = false;
 
         let image = self.ensure_image(&spec.image).await?;
         if let Some(info) = self.inspect(&name).await? {
-            kept = published_ports(&info);
+            before = published_ports(&info);
             let labels = info.config.as_ref().and_then(|c| c.labels.as_ref());
             let label = |key| labels.and_then(|l| l.get(key)).map(String::as_str);
             // After a rename, the container still has its old hostname.
@@ -287,66 +333,140 @@ impl Runtime {
                 .any(|m| m.name.as_ref() == Some(&volume));
             let same_spec = label(LABEL_SPEC) == Some(&hash) && info.image == image;
             // The image is compared by content too, because a tag like `latest` can move.
-            if same_spec && same_node && same_data {
-                self.start(&name).await?;
-                return Ok(is_running(&info));
+            reuse = same_spec && same_node && same_data;
+            if reuse && is_running(&info) {
+                return Ok(Started {
+                    kept: true,
+                    moved: Vec::new(),
+                });
             }
-            self.stop_container(&name).await?;
-            self.remove_container(&name).await?;
+            if !reuse {
+                self.stop_container(&name).await?;
+            }
         }
 
-        let mut fresh = free_ports(spec.ports.len())?.into_iter();
-        let ports: Ports = spec
-            .ports
-            .iter()
-            .filter_map(|p| Some((*p, kept.get(p).copied().or_else(|| fresh.next())?)))
-            .collect();
-        self.create(network, node, &volume, spec, &hash, &ports)
+        self.ensure_volume(network, &volume).await?;
+        let body = node_body(network, node, &volume, spec, hash);
+        let ports = self
+            .launch(&name, body, &spec.ports, &before, reuse)
             .await?;
-        self.start(&name).await?;
-        Ok(false)
+        let moved = before.iter().filter_map(|(container, from)| {
+            let to = *ports.get(container)?;
+            (to != *from).then_some(MovedPort {
+                container: *container,
+                from: *from,
+                to,
+            })
+        });
+        Ok(Started {
+            kept: false,
+            moved: moved.collect(),
+        })
     }
 
-    async fn create(
+    /// Starts a stopped container, on other host ports if it has to. Returns the ones it got.
+    ///
+    /// Unless `reuse` is set, a container that exists is replaced.
+    async fn launch(
         &self,
-        network: &str,
-        node: &str,
-        volume: &str,
-        spec: &ContainerSpec,
-        hash: &str,
-        ports: &Ports,
-    ) -> Result<()> {
-        let name = object_name(network, node);
-        let mut labels = labels(network);
-        self.ensure_volume(network, volume).await?;
-        labels.insert(LABEL_NODE.into(), node.into());
-        labels.insert(LABEL_SPEC.into(), hash.into());
-        let body = ContainerCreateBody {
-            image: Some(spec.image.clone()),
-            hostname: Some(node.into()),
-            cmd: Some(spec.cmd.clone()),
-            env: Some(spec.env.iter().map(|(k, v)| format!("{k}={v}")).collect()),
-            labels: Some(labels),
-            exposed_ports: Some(ports.keys().map(|p| format!("{p}/tcp")).collect()),
-            host_config: Some(HostConfig {
-                port_bindings: Some(port_bindings(ports)),
-                mounts: Some(vec![Mount {
-                    typ: Some(MountType::VOLUME),
-                    source: Some(volume.into()),
-                    target: Some(spec.data_dir.clone()),
-                    ..Default::default()
-                }]),
-                ..Default::default()
-            }),
-            networking_config: Some(endpoint(network, node.into())),
-            ..Default::default()
+        name: &str,
+        mut body: ContainerCreateBody,
+        container_ports: &[u16],
+        before: &Ports,
+        mut reuse: bool,
+    ) -> Result<Ports> {
+        let mut refused = HashSet::new();
+        loop {
+            let ports = self.claim(name, container_ports, before, &refused).await?;
+            if !reuse || ports != *before {
+                self.remove_container(name).await?;
+                let bindings = port_bindings(&ports);
+                body.exposed_ports = Some(bindings.keys().cloned().collect());
+                body.host_config.get_or_insert_default().port_bindings = Some(bindings);
+                let options = CreateContainerOptionsBuilder::new().name(name).build();
+                self.docker
+                    .create_container(Some(options), body.clone())
+                    .await
+                    .map_err(docker_err)?;
+            }
+            let Err(error) = self.start(name).await else {
+                return Ok(ports);
+            };
+            // Another program can be quicker, and some systems reserve ports without using them.
+            let busy = mentioned(&error.to_string(), &ports);
+            if busy.is_empty() || refused.len() >= PORT_ATTEMPTS {
+                return Err(error);
+            }
+            refused.extend(busy);
+            reuse = false;
+        }
+    }
+
+    /// Chooses host ports for nodes that have none yet, in this order.
+    ///
+    /// Not needed before starting nodes, but when several start together, it gives the first ones
+    /// the most familiar ports.
+    pub async fn claim_ports(&self, network: &str, nodes: &[(&str, Vec<u16>)]) -> Result<()> {
+        for (node, container_ports) in nodes {
+            let name = object_name(network, node);
+            if self.inspect(&name).await?.is_none() {
+                self.claim(&name, container_ports, &Ports::new(), &HashSet::new())
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn claim(
+        &self,
+        name: &str,
+        container_ports: &[u16],
+        before: &Ports,
+        refused: &HashSet<u16>,
+    ) -> Result<Ports> {
+        // The container may have stopped just now.
+        let deadline = Instant::now() + PORT_GRACE;
+        for port in before.values().filter(|p| !refused.contains(p)) {
+            while !is_free(*port) && Instant::now() < deadline {
+                sleep(Duration::from_millis(50)).await;
+            }
+        }
+        let mut claims = self.claims.lock().await;
+        let mut taken = self.assigned_ports(name).await?;
+        let others = claims.iter().filter(|(other, _)| *other != name);
+        taken.extend(others.flat_map(|(_, ports)| ports.values()));
+        let current = match before.is_empty() {
+            true => claims.get(name).cloned().unwrap_or_default(),
+            false => before.clone(),
         };
-        let options = CreateContainerOptionsBuilder::new().name(&name).build();
-        self.docker
-            .create_container(Some(options), body)
+        let is_usable = |port| !refused.contains(&port) && is_free(port);
+        let ports = choose(container_ports, &current, &taken, is_usable)
+            .ok_or_else(|| Error::Runtime("no free port is left on this computer".into()))?;
+        claims.insert(name.into(), ports.clone());
+        Ok(ports)
+    }
+
+    /// Host ports of every other container of Boltyard, including those that are stopped.
+    async fn assigned_ports(&self, except: &str) -> Result<HashSet<u16>> {
+        let filters = HashMap::from([("label", vec![LABEL_NETWORK])]);
+        let options = ListContainersOptionsBuilder::new()
+            .all(true)
+            .filters(&filters)
+            .build();
+        let containers = self
+            .docker
+            .list_containers(Some(options))
             .await
             .map_err(docker_err)?;
-        Ok(())
+        let names = containers.into_iter().filter_map(|c| c.names?.pop());
+        let names: Vec<_> = names
+            .map(|n| n.trim_start_matches('/').to_owned())
+            .filter(|n| n != except)
+            .collect();
+        // The list leaves out the ports of stopped containers.
+        let found = try_join_all(names.iter().map(|n| self.inspect(n))).await?;
+        let ports = found.iter().flatten().flat_map(published_ports);
+        Ok(ports.map(|(_, host)| host).collect())
     }
 
     async fn ensure_volume(&self, network: &str, volume: &str) -> Result<()> {
@@ -561,6 +681,11 @@ impl Runtime {
         Ok(())
     }
 
+    /// Lets others use the ports that were chosen for a container.
+    async fn release_ports(&self, name: &str) {
+        self.claims.lock().await.remove(name);
+    }
+
     /// Stops a node, letting it shut down cleanly. A missing container is not an error.
     pub async fn stop_node(&self, network: &str, node: &str) -> Result<()> {
         self.stop_container(&object_name(network, node)).await
@@ -576,6 +701,7 @@ impl Runtime {
         self.remove_container(&to).await?;
         let options = RenameContainerOptionsBuilder::new().name(&to).build();
         optional(self.docker.rename_container(&from, options).await)?;
+        self.release_ports(&from).await;
         Ok(())
     }
 
@@ -615,7 +741,9 @@ impl Runtime {
 
     /// Permanently deletes a node's container and all of its data.
     pub async fn remove_node(&self, network: &str, node: &str, volume: &str) -> Result<()> {
-        self.remove_container(&object_name(network, node)).await?;
+        let name = object_name(network, node);
+        self.remove_container(&name).await?;
+        self.release_ports(&name).await;
         let volume = object_name(network, volume);
         optional(
             self.docker
@@ -636,19 +764,14 @@ impl Runtime {
         spec: HelperSpec<'_>,
     ) -> Result<bool> {
         let name = helper.container(network, node);
-        let mut host_port = None;
+        let mut before = Ports::new();
         if let Some(info) = self.inspect(&name).await? {
             if is_running(&info) {
                 return Ok(true);
             }
-            host_port = published_ports(&info).get(&spec.port).copied();
-            self.remove_container(&name).await?;
+            before = published_ports(&info);
         }
         self.ensure_image(spec.image).await?;
-        let host_port = match host_port {
-            Some(port) => port,
-            None => free_ports(1)?[0],
-        };
         let mut labels = labels(network);
         labels.insert(helper.label(), node.into());
         let mut mounts = Vec::new();
@@ -668,21 +791,15 @@ impl Runtime {
             cmd: Some(spec.cmd),
             env: Some(spec.env),
             labels: Some(labels),
-            exposed_ports: Some(vec![format!("{}/tcp", spec.port)]),
             host_config: Some(HostConfig {
-                port_bindings: Some(port_bindings(&Ports::from([(spec.port, host_port)]))),
                 mounts: Some(mounts),
                 ..Default::default()
             }),
             networking_config: Some(endpoint(network, helper.host(node))),
             ..Default::default()
         };
-        let options = CreateContainerOptionsBuilder::new().name(&name).build();
-        self.docker
-            .create_container(Some(options), body)
-            .await
-            .map_err(docker_err)?;
-        self.start(&name).await?;
+        self.launch(&name, body, &[spec.port], &before, false)
+            .await?;
         Ok(false)
     }
 
@@ -703,8 +820,9 @@ impl Runtime {
     }
 
     pub async fn remove_helper(&self, network: &str, node: &str, helper: Helper) -> Result<()> {
-        self.remove_container(&helper.container(network, node))
-            .await
+        let name = helper.container(network, node);
+        self.release_ports(&name).await;
+        self.remove_container(&name).await
     }
 
     pub async fn helper_exec(
@@ -828,20 +946,13 @@ impl Runtime {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
 
     #[test]
     fn object_names_do_not_collide_across_networks() {
         assert_ne!(object_name("a", "b-c"), object_name("a-b", "c"));
-    }
-
-    #[test]
-    fn free_ports_are_distinct() {
-        let ports = free_ports(8).unwrap();
-        assert_eq!(
-            ports.iter().collect::<std::collections::HashSet<_>>().len(),
-            8
-        );
     }
 
     #[test]
