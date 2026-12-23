@@ -481,9 +481,17 @@ impl Engine {
             bitcoind_host,
         };
         let container = lightning_driver(node)?.container(&context);
-        self.runtime
+        let kept = self
+            .runtime
             .start_node(network, &node.name, node.volume(), &container)
             .await?;
+        if !kept {
+            // A connection made before says misleading things while the node is starting.
+            self.connections
+                .lock()
+                .await
+                .remove(&(network.into(), node.name.clone()));
+        }
         wait_for(
             &format!("{} to start", node.name),
             START_TIMEOUT,
