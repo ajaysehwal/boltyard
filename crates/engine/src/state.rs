@@ -56,6 +56,7 @@ pub struct NodeState {
     /// Whether the node uses Tor right now.
     pub tor: bool,
     pub capabilities: Option<Capabilities>,
+    /// While the node is not running, this, the balance and the channels are the last known ones.
     pub info: Option<NodeInfo>,
     pub block_height: Option<u32>,
     pub balance: Balance,

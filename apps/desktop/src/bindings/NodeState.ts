@@ -26,4 +26,8 @@ tunnel: boolean,
 /**
  * Whether the node uses Tor right now.
  */
-tor: boolean, capabilities: Capabilities | null, info: NodeInfo | null, block_height: number | null, balance: Balance, channels: Array<Channel>, };
+tor: boolean, capabilities: Capabilities | null, 
+/**
+ * While the node is not running, this, the balance and the channels are the last known ones.
+ */
+info: NodeInfo | null, block_height: number | null, balance: Balance, channels: Array<Channel>, };

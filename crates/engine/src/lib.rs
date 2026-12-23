@@ -2,6 +2,7 @@
 //!
 //! The CLI and the desktop app are both thin layers over [`Engine`].
 
+mod memory;
 mod routes;
 mod settings;
 mod state;
@@ -33,6 +34,7 @@ use tokio::{
     time::{Instant, sleep},
 };
 
+use memory::Memory;
 use routes::History;
 pub use routes::{Route, RouteHop};
 pub use settings::ImageSettings;
@@ -59,6 +61,7 @@ type Connection = (Ports, Arc<dyn LightningNode>);
 pub struct Engine {
     runtime: Runtime,
     store: Store,
+    memory: Memory,
     settings: SettingsFile,
     events: broadcast::Sender<Event>,
     connections: Mutex<HashMap<NodeKey, Connection>>,
@@ -149,6 +152,7 @@ impl Engine {
         Ok(Self {
             runtime: Runtime::connect().await?,
             store: Store::open(home)?,
+            memory: Memory::new(home),
             settings: SettingsFile::new(home),
             events: broadcast::channel(256).0,
             connections: Mutex::default(),
@@ -185,7 +189,9 @@ impl Engine {
     }
 
     pub fn create(&self, spec: &NetworkSpec) -> Result<()> {
-        self.store.create(spec)
+        self.store.create(spec)?;
+        self.memory.forget_network(&spec.name);
+        Ok(())
     }
 
     /// Plans a network from node counts without creating it, using the versions chosen in
@@ -213,7 +219,9 @@ impl Engine {
     /// Adds a node to a network. It starts the next time the network is brought up.
     pub fn add_node(&self, network: &str, node: NodeSpec) -> Result<()> {
         let mut spec = self.store.load(network)?;
+        let name = node.name.clone();
         spec.add(node)?;
+        self.memory.forget(network, &name);
         self.store.save(&spec)
     }
 
@@ -267,6 +275,7 @@ impl Engine {
             .remove(&(network.into(), node.into()));
         spec.nodes.retain(|n| n.name != node);
         self.store.save(&spec)?;
+        self.memory.forget(network, node);
         self.emit(network, node, NodeStatus::Stopped);
         Ok(())
     }
@@ -286,6 +295,8 @@ impl Engine {
         self.runtime.rename_node(network, node, name).await?;
         // They lead to the old name. The onion address is kept with the node's data.
         self.remove_helpers(network, node).await?;
+        // First, so that the new name is never shown without its channels.
+        self.memory.rename(network, node, name);
         self.store.save(&spec)?;
         self.emit(network, name, NodeStatus::Stopped);
         Ok(())
@@ -850,7 +861,9 @@ impl Engine {
             .lock()
             .await
             .retain(|(n, _), _| n != network);
-        self.store.delete(network)
+        self.store.delete(network)?;
+        self.memory.forget_network(network);
+        Ok(())
     }
 
     async fn ports(&self, network: &str, node: &str) -> Result<Ports> {
@@ -897,7 +910,8 @@ impl Engine {
         self.connect(&spec.name, spec.node(name)?).await
     }
 
-    /// A live view of a network. A node that does not answer is reported, not treated as an error.
+    /// A view of a network. A node that does not answer is reported, not treated as an error, and
+    /// shown with what it last said about itself.
     pub async fn state(&self, network: &str) -> Result<NetworkState> {
         let spec = self.store.load(network)?;
         let (mut nodes, tunnels, tor) = tokio::try_join!(
@@ -909,6 +923,7 @@ impl Engine {
             node.tunnel = tunnels.contains(&node.name);
             node.tor = tor.contains(&node.name);
         }
+        self.memory.complete(network, &mut nodes);
         Ok(NetworkState {
             name: spec.name,
             nodes,
