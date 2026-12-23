@@ -11,6 +11,7 @@ boltyard-runtime.workspace = true
 boltyard-adapters.workspace = true
 futures-util.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 tokio.workspace = true
 toml.workspace = true
 tracing.workspace = true

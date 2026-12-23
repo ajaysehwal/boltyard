@@ -12,8 +12,8 @@ use std::{
 
 use boltyard_core::{Channel, Credential, Invoice, NetworkSpec, NodeKind, NodeSpec, Payment};
 use boltyard_engine::{
-    Engine, ImageSettings, NetworkState, NetworkSummary, Route, Terminal, TerminalInput, Tor,
-    Tunnel, default_home,
+    Engine, ImageSettings, LncSession, NetworkState, NetworkSummary, NewLncSession, Route,
+    Terminal, TerminalInput, Tor, Tunnel, default_home,
 };
 use futures_util::StreamExt;
 use tauri::{
@@ -265,6 +265,65 @@ async fn set_tor(
     app.engine(&handle)
         .await?
         .set_tor(&network, &node, on)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn set_lnc(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+    on: bool,
+) -> CommandResult<()> {
+    app.engine(&handle)
+        .await?
+        .set_lnc(&network, &node, on)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn lnc_sessions(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+) -> CommandResult<Vec<LncSession>> {
+    app.engine(&handle)
+        .await?
+        .lnc_sessions(&network, &node)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn add_lnc_session(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+    session: NewLncSession,
+) -> CommandResult<LncSession> {
+    app.engine(&handle)
+        .await?
+        .add_lnc_session(&network, &node, &session)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn revoke_lnc_session(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+    id: String,
+) -> CommandResult<()> {
+    app.engine(&handle)
+        .await?
+        .revoke_lnc_session(&network, &node, &id)
         .await
         .map_err(message)
 }
@@ -708,6 +767,10 @@ fn main() {
             close_tunnel,
             tor,
             set_tor,
+            set_lnc,
+            lnc_sessions,
+            add_lnc_session,
+            revoke_lnc_session,
             pull,
             credentials,
             open_terminal,

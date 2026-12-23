@@ -52,6 +52,9 @@ pub struct NodeSpec {
     /// Gives the node an onion address, and lets it reach others.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tor: bool,
+    /// Lets apps connect with a pairing phrase, through Lightning Node Connect.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lnc: bool,
     /// Extra command-line arguments, appended after the generated ones.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub args: Vec<String>,
@@ -68,6 +71,7 @@ impl NodeSpec {
             image: None,
             volume: None,
             tor: false,
+            lnc: false,
             args: Vec::new(),
             env: BTreeMap::new(),
         }
@@ -126,6 +130,12 @@ impl NetworkSpec {
             if node.tor && !matches!(node.kind, NodeKind::Lnd | NodeKind::Cln) {
                 return Err(Error::invalid(format!(
                     "`{}` cannot use Tor, only LND and Core Lightning can",
+                    node.name
+                )));
+            }
+            if node.lnc && node.kind != NodeKind::Lnd {
+                return Err(Error::invalid(format!(
+                    "`{}` cannot use Lightning Node Connect, only LND can",
                     node.name
                 )));
             }
@@ -269,6 +279,7 @@ mod tests {
     fn toml_round_trips() {
         let mut lnd = NodeSpec::new("alice", NodeKind::Lnd);
         lnd.tor = true;
+        lnd.lnc = true;
         lnd.args.push("--debuglevel=debug".into());
         lnd.env.insert("A".into(), "b".into());
         let spec = spec(vec![NodeSpec::new("bitcoind", NodeKind::Bitcoind), lnd]);
@@ -370,14 +381,18 @@ mod tests {
     }
 
     #[test]
-    fn only_nodes_that_support_tor_can_use_it() {
-        let valid = |kind| {
+    fn extras_need_a_node_that_supports_them() {
+        let valid = |kind, turn_on: fn(&mut NodeSpec)| {
             let mut node = NodeSpec::new("a", kind);
-            node.tor = true;
+            turn_on(&mut node);
             let bitcoind = NodeSpec::new("b", NodeKind::Bitcoind);
             spec(vec![bitcoind, node]).validate().is_ok()
         };
-        assert!(valid(NodeKind::Lnd) && valid(NodeKind::Cln));
-        assert!(!valid(NodeKind::LdkServer));
+        let tor = |kind| valid(kind, |n| n.tor = true);
+        assert!(tor(NodeKind::Lnd) && tor(NodeKind::Cln));
+        assert!(!tor(NodeKind::LdkServer));
+        let lnc = |kind| valid(kind, |n| n.lnc = true);
+        assert!(lnc(NodeKind::Lnd));
+        assert!(!lnc(NodeKind::Cln) && !lnc(NodeKind::LdkServer));
     }
 }

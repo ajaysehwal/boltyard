@@ -65,6 +65,7 @@ These tests start real nodes and need Docker. They clean up after themselves.
 | `cargo test -p boltyard-engine --test shutdown -- --ignored` | Stopping everything on quit | Every pull request |
 | `cargo test -p boltyard-engine --test tunnel -- --ignored` | Public Cloudflare tunnels | Weekly |
 | `cargo test -p boltyard-engine --test tor -- --ignored` | The real Tor network. Needs `curl` | Weekly |
+| `cargo test -p boltyard-engine --test lnc -- --ignored` | Pairing phrases from Lightning Terminal | Weekly |
 
 The LDK Server tests need its image, which you build with
 `docker build -t boltyard/ldk-server:e355309 images/ldk-server`. To skip them, add `--skip ldk`.

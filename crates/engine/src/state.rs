@@ -76,6 +76,8 @@ pub struct NodeState {
     pub tunnel: bool,
     /// Whether the node uses Tor right now.
     pub tor: bool,
+    /// Whether apps can use the node through Lightning Node Connect right now.
+    pub lnc: bool,
     pub capabilities: Option<Capabilities>,
     /// While the node is not running, this, the balance and the channels are the last known ones.
     pub info: Option<NodeInfo>,
@@ -99,6 +101,7 @@ impl NodeState {
             ports: BTreeMap::new(),
             tunnel: false,
             tor: false,
+            lnc: false,
             capabilities,
             info: None,
             block_height: None,

@@ -10,6 +10,8 @@ pub struct Capabilities {
     pub hold_invoices: bool,
     /// Its HTTPS API, for nodes that can be used through a tunnel or Tor.
     pub remote_port: Option<u16>,
+    /// Whether apps can use it through Lightning Node Connect.
+    pub lnc: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

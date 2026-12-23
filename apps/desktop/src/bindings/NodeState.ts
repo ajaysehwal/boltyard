@@ -26,7 +26,11 @@ tunnel: boolean,
 /**
  * Whether the node uses Tor right now.
  */
-tor: boolean, capabilities: Capabilities | null, 
+tor: boolean, 
+/**
+ * Whether apps can use the node through Lightning Node Connect right now.
+ */
+lnc: boolean, capabilities: Capabilities | null, 
 /**
  * While the node is not running, this, the balance and the channels are the last known ones.
  */

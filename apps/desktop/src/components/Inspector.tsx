@@ -10,6 +10,7 @@ import { Amount, Button, CopyRow, IconButton, KindMark, kinds, Row, Section, Sta
 import { ActionForm, Actions } from "./Actions";
 import { Config } from "./Config";
 import type { DockTab } from "./Dock";
+import { LightningNodeConnect } from "./Lnc";
 import { PaymentList } from "./Payments";
 import { QrToggle } from "./Qr";
 import { TorIcon } from "./TorIcon";
@@ -199,6 +200,7 @@ function Connect({ network, node }: NodeProps) {
           <TorAccess network={network} node={node} />
         </>
       )}
+      {node.capabilities?.lnc && <LightningNodeConnect network={network} node={node} />}
       <Section title="Addresses on this computer">
         {Object.entries(node.ports).map(([inside, outside]) =>
           Number(inside) === 9735 && peer ? (

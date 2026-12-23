@@ -87,6 +87,10 @@ export const useTor = (network: string, node: string, enabled: boolean) =>
     refetchInterval: (query) => (query.state.data ? false : 2000),
   });
 
+/** Polls, because nothing else tells when an app has used its phrase. */
+export const useLncSessions = (network: string, node: string, enabled: boolean) =>
+  useQuery({ queryKey: ["lnc", network, node], queryFn: () => api.lncSessions(network, node), enabled, refetchInterval: 3000 });
+
 export const useVersions = (kind: NodeKind) =>
   useQuery({ queryKey: ["versions", kind], queryFn: () => api.availableVersions(kind), staleTime: 600_000, retry: false });
 
