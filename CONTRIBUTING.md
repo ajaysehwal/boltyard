@@ -1,0 +1,78 @@
+# Contributing to Boltyard
+
+Bug reports, ideas and pull requests are welcome. For a larger change, please open an
+[issue](https://github.com/ajaysehwal/boltyard/issues) first, so that we can agree on the approach.
+
+## Setup
+
+You need [Docker](https://docs.docker.com/get-docker/), [Rust](https://rustup.rs) 1.90 or newer,
+Node.js and [pnpm](https://pnpm.io).
+
+```bash
+pnpm install
+pnpm --dir apps/desktop tauri dev   # the app, reloading as you edit
+pnpm --dir apps/desktop dev         # only the interface, in a browser with sample data
+cargo run -p boltyard-cli -- help   # the command line
+```
+
+Set `BOLTYARD_HOME` to a temporary folder to keep your own networks out of the way. In the browser,
+add `?nodes=100` to the address to see a large network.
+
+## Structure
+
+| Path | Responsibility |
+| --- | --- |
+| `crates/core` | Network files, node traits and errors. Knows nothing about Docker or HTTP |
+| `crates/runtime` | Docker containers, volumes and ports |
+| `crates/adapters` | One driver per implementation |
+| `crates/engine` | Everything a client can do |
+| `crates/cli`, `apps/desktop/src-tauri` | Thin clients |
+| `apps/desktop/src` | The interface. Only `api.ts` talks to Rust |
+
+Three rules keep it simple:
+
+1. **Behaviour belongs in the engine**, so that the app and the command line both get it.
+2. **Docker is the source of truth.** Do not store what is running anywhere else.
+3. **Types are generated.** `cargo test` writes `apps/desktop/src/bindings`. Commit the result and never
+   edit it by hand.
+
+### Adding an implementation
+
+1. Add a `NodeKind` in `crates/core`.
+2. Write a `Driver` and a `LightningNode` in `crates/adapters`.
+3. Add it to `crates/engine/tests/contract.rs`. It is done when the contract passes.
+
+## Checks
+
+Run these before opening a pull request:
+
+```bash
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+pnpm --dir apps/desktop check
+pnpm --dir apps/desktop test
+```
+
+These tests start real nodes and need Docker. They clean up after themselves.
+
+| Command | Covers | In CI |
+| --- | --- | --- |
+| `cargo test -p boltyard-engine --test contract -- --ignored` | Every implementation, and pairs of them | Every pull request, without LDK Server |
+| `cargo test -p boltyard-engine --test shutdown -- --ignored` | Stopping everything on quit | Every pull request |
+| `cargo test -p boltyard-engine --test tunnel -- --ignored` | Public Cloudflare tunnels | Weekly |
+| `cargo test -p boltyard-engine --test tor -- --ignored` | The real Tor network. Needs `curl` | Weekly |
+
+The LDK Server tests need its image, which you build with
+`docker build -t boltyard/ldk-server:e355309 images/ldk-server`. To skip them, add `--skip ldk`.
+
+## Pull requests
+
+- Keep each one to a single topic, and add a test for what it changes.
+- Use [Conventional Commits](https://www.conventionalcommits.org) for titles, such as
+  `fix(engine): wait for channels to reconnect`.
+- For changes to the interface, add screenshots in dark and light.
+- Update the README when behaviour changes.
+
+`main` is protected. A pull request can be merged once CI passes, it is up to date with `main` and its
+conversations are resolved. It is squashed or rebased, so there are no merge commits.
