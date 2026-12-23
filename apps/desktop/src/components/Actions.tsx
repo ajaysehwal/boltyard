@@ -1,9 +1,9 @@
-import { ArrowDownToLine, ArrowUpRight, Cable, type LucideIcon, QrCode } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { ArrowDownToLine, ArrowUpRight, Cable, Check, Copy, type LucideIcon, QrCode } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
 import { api } from "../api";
 import { usePreferences } from "../preferences";
-import { useAction, useStored } from "../store";
-import { Amount, Button, CopyRow, Dialog, Field, Fold, Select, sats } from "../ui";
+import { useAction, useStored, useToast } from "../store";
+import { Amount, Button, Dialog, Field, Fold, Select, sats } from "../ui";
 import { QrToggle } from "./Qr";
 
 interface FormProps {
@@ -87,7 +87,29 @@ function Pay({ network, node, onPaid, onDone }: ActionProps) {
   );
 }
 
-function Receive({ network, node }: ActionProps) {
+/** How long to show that something was copied before closing what it was copied from. */
+const COPIED_MS = 800;
+
+/** Copies the invoice and says so. Has the focus, so Enter creates an invoice and Enter again copies it. */
+function CopyInvoice({ bolt11, onDone }: { bolt11: string; onDone?: () => void }) {
+  const toast = useToast();
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => (setCopied(false), onDone?.()), COPIED_MS);
+    return () => clearTimeout(timer);
+    // Renders of the parent must not restart the timer.
+  }, [copied]);
+  const copy = () =>
+    navigator.clipboard.writeText(bolt11).then(() => setCopied(true), (e) => toast(String(e), true));
+  return (
+    <Button variant="primary" icon={copied ? Check : Copy} aria-live="polite" autoFocus onClick={copy}>
+      {copied ? "Copied" : "Copy invoice"}
+    </Button>
+  );
+}
+
+function Receive({ network, node, onDone }: ActionProps) {
   const [{ invoiceSat }] = usePreferences();
   const [amount, setAmount] = useState(invoiceSat);
   const [memo, setMemo] = useState("");
@@ -100,7 +122,8 @@ function Receive({ network, node }: ActionProps) {
           <span className="font-semibold tabular-nums">{sats(amount)} sat</span> to {node}
           {memo && <span className="block break-words text-muted">{memo}</span>}
         </p>
-        <CopyRow label="Invoice" value={created} />
+        <p className="truncate rounded-md border border-line bg-canvas px-3 py-2 font-mono text-[12px] select-text">{created}</p>
+        <CopyInvoice bolt11={created} onDone={onDone} />
         {/* Uppercase makes a coarser code that scans more easily. Invoices ignore case. */}
         <QrToggle label={`QR code of an invoice for ${sats(amount)} sat`} value={created.toUpperCase()} />
         <Button onClick={() => setCreated(undefined)}>New invoice</Button>

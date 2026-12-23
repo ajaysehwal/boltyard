@@ -19,7 +19,7 @@ import { Sidebar } from "./components/Sidebar";
 import { links, type Position } from "./graph";
 import { themes, usePreferences } from "./preferences";
 import { useAction, useEngineEvents, useNetwork, useNetworks, usePayments, useStored } from "./store";
-import { Button, IconButton, kinds, ResizeHandle, sats, Toolbar } from "./ui";
+import { Button, IconButton, ResizeHandle, sats, Toolbar } from "./ui";
 
 export function App() {
   useEngineEvents();
@@ -206,7 +206,7 @@ function Workspace({ name, onActions, onPalette }: WorkspaceProps) {
           ? actionNames.map((type) => ({ label: `${type}…`, icon: nodeActions[type].icon, run: () => setDialog({ type, node }) }))
           : [{ label: blocks === 1 ? "Mine block" : `Mine ${sats(blocks)} blocks`, icon: Pickaxe, tone: "bitcoin", run: () => mine.run([name, blocks]) }],
       [
-        ...(on ? [{ label: `Open ${kinds[kind].cli} terminal`, icon: SquareTerminal, run: () => openDock("terminal", node) }] : []),
+        ...(on ? [{ label: "Open terminal", icon: SquareTerminal, run: () => openDock("terminal", node) }] : []),
         ...(status === "running" && capabilities?.remote_port
           ? [
               tunnel
