@@ -9,10 +9,10 @@
 
 </div>
 
-**Local Lightning networks for development and testing.** Boltyard runs real Bitcoin Core, LND and
-Core Lightning nodes in Docker on regtest, and controls them from a desktop app or a scriptable
-command line. It is a small, fast alternative to [Polar](https://github.com/jamaljsr/polar), built
-with Rust and Tauri.
+**Lightweight, fast Lightning networks for local development and testing.** Boltyard runs real Bitcoin
+Core, LND and Core Lightning nodes in Docker on regtest, and controls them from a desktop app or a
+scriptable command line. It is a modern alternative to [Polar](https://github.com/jamaljsr/polar),
+built with Rust and Tauri.
 
 <img alt="A network of three Lightning nodes and Bitcoin Core, next to the ways to connect to one of the nodes" src="docs/overview.webp">
 
