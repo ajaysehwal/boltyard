@@ -52,6 +52,42 @@ export function flow(route: Route, { from, channel }: Link): Flow | undefined {
   return { forward: hops[0].from === from, amount_msat: hops.reduce((sum, h) => sum + h.amount_msat, 0) };
 }
 
+export type Side = "left" | "right";
+
+/** The sides of the two cards that a channel is attached to. */
+export interface Ends {
+  from: Side;
+  to: Side;
+}
+
+/** The ends that suit two cards best where they are now. */
+export function nearestEnds(from: Position, to: Position): Ends {
+  const distance = to.x - from.x;
+  // One above the other, the line looks best going round on one side.
+  if (Math.abs(distance) < 120) return distance >= 0 ? { from: "right", to: "right" } : { from: "left", to: "left" };
+  return distance > 0 ? { from: "right", to: "left" } : { from: "left", to: "right" };
+}
+
+/** The line of a channel. It leaves each card straight, wherever the other card is. */
+export function curve(from: Position, to: Position, ends: Ends, index: number) {
+  const outward = (side: Side) => (side === "right" ? 1 : -1);
+  const reach = (side: Side, distance: number) => {
+    const ahead = distance * outward(side);
+    return outward(side) * Math.max(60, ahead > 0 ? ahead / 2 : 6 * Math.sqrt(-ahead));
+  };
+  const start = reach(ends.from, to.x - from.x);
+  const end = reach(ends.to, from.x - to.x);
+  // Two ends that point away from each other would hide the line behind the cards, so go below them.
+  const away = start * (to.x - from.x) < 0 && end * (from.x - to.x) < 0;
+  const below = away ? Math.max(0, 160 - Math.abs(to.y - from.y)) : 0;
+  // Parallel channels fan out: 0, +1, -1, +2, ...
+  const bend = below + (index % 2 ? 1 : -1) * Math.ceil(index / 2) * 56;
+  return {
+    path: `M${from.x},${from.y} C${from.x + start},${from.y + bend} ${to.x + end},${to.y + bend} ${to.x},${to.y}`,
+    middle: { x: (from.x + to.x) / 2 + (3 * (start + end)) / 8, y: (from.y + to.y) / 2 + bend * 0.75 },
+  };
+}
+
 /** Lightning nodes in a staggered, roughly square grid, with bitcoind centred below them. */
 export function defaultPosition(network: NetworkState, name: string): Position {
   const lightning = network.nodes.filter((n) => n.kind !== "bitcoind");
