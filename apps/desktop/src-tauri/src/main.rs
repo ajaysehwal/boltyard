@@ -1,0 +1,591 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+//! The desktop shell. Each command forwards to the engine; behaviour belongs there, not here.
+
+use std::{collections::HashMap, sync::Mutex};
+
+use boltyard_core::{Channel, Credential, Invoice, NetworkSpec, NodeKind, NodeSpec, Payment};
+use boltyard_engine::{
+    Engine, ImageSettings, NetworkState, NetworkSummary, Terminal, TerminalInput, Tunnel,
+    default_home,
+};
+use futures_util::StreamExt;
+use tauri::{AppHandle, Emitter, State, async_runtime::JoinHandle, ipc};
+use tokio::sync::{Mutex as AsyncMutex, OnceCell, broadcast::error::RecvError};
+
+/// Connected on first use, so the window opens even when Docker is not running and a later call
+/// succeeds once it is.
+#[derive(Default)]
+struct App {
+    engine: OnceCell<Engine>,
+    logs: Mutex<HashMap<u32, JoinHandle<()>>>,
+    terminals: AsyncMutex<HashMap<u32, TerminalInput>>,
+}
+
+type CommandResult<T> = Result<T, String>;
+
+fn message(e: boltyard_core::Error) -> String {
+    e.to_string()
+}
+
+impl App {
+    async fn engine(&self, handle: &AppHandle) -> CommandResult<&Engine> {
+        let connect = async || {
+            let engine = Engine::new(&default_home()?).await?;
+            let mut events = engine.subscribe();
+            let handle = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    match events.recv().await {
+                        Ok(event) => drop(handle.emit("engine", event)),
+                        Err(RecvError::Lagged(_)) => {}
+                        Err(RecvError::Closed) => break,
+                    }
+                }
+            });
+            Ok(engine)
+        };
+        self.engine.get_or_try_init(connect).await.map_err(message)
+    }
+}
+
+#[tauri::command]
+async fn list(app: State<'_, App>, handle: AppHandle) -> CommandResult<Vec<NetworkSummary>> {
+    app.engine(&handle).await?.list().await.map_err(message)
+}
+
+#[tauri::command]
+async fn create(app: State<'_, App>, handle: AppHandle, spec: NetworkSpec) -> CommandResult<()> {
+    app.engine(&handle).await?.create(&spec).map_err(message)
+}
+
+#[tauri::command]
+async fn spec(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+) -> CommandResult<NetworkSpec> {
+    app.engine(&handle).await?.spec(&network).map_err(message)
+}
+
+#[tauri::command]
+async fn draft(
+    app: State<'_, App>,
+    handle: AppHandle,
+    name: String,
+    counts: Vec<(NodeKind, usize)>,
+) -> CommandResult<NetworkSpec> {
+    app.engine(&handle)
+        .await?
+        .draft(&name, &counts)
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn draft_node(
+    app: State<'_, App>,
+    handle: AppHandle,
+    kind: NodeKind,
+    taken: Vec<String>,
+) -> CommandResult<NodeSpec> {
+    app.engine(&handle)
+        .await?
+        .draft_node(kind, &taken)
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn add_node(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: NodeSpec,
+) -> CommandResult<()> {
+    app.engine(&handle)
+        .await?
+        .add_node(&network, node)
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn configure_node(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: NodeSpec,
+) -> CommandResult<()> {
+    app.engine(&handle)
+        .await?
+        .configure_node(&network, node)
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn remove_node(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+) -> CommandResult<()> {
+    app.engine(&handle)
+        .await?
+        .remove_node(&network, &node)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn start_node(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+) -> CommandResult<()> {
+    app.engine(&handle)
+        .await?
+        .start_node(&network, &node)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn stop_node(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+) -> CommandResult<()> {
+    app.engine(&handle)
+        .await?
+        .stop_node(&network, &node)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn restart_node(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+) -> CommandResult<()> {
+    app.engine(&handle)
+        .await?
+        .restart_node(&network, &node)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn tunnel(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+) -> CommandResult<Option<Tunnel>> {
+    app.engine(&handle)
+        .await?
+        .tunnel(&network, &node)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn open_tunnel(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+) -> CommandResult<Tunnel> {
+    app.engine(&handle)
+        .await?
+        .open_tunnel(&network, &node)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn close_tunnel(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+) -> CommandResult<()> {
+    app.engine(&handle)
+        .await?
+        .close_tunnel(&network, &node)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn rename_node(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+    name: String,
+) -> CommandResult<()> {
+    app.engine(&handle)
+        .await?
+        .rename_node(&network, &node, &name)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn images(app: State<'_, App>, handle: AppHandle) -> CommandResult<Vec<ImageSettings>> {
+    app.engine(&handle).await?.images().map_err(message)
+}
+
+#[tauri::command]
+async fn available_versions(
+    app: State<'_, App>,
+    handle: AppHandle,
+    kind: NodeKind,
+) -> CommandResult<Vec<String>> {
+    app.engine(&handle)
+        .await?
+        .available_versions(kind)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn set_default_version(
+    app: State<'_, App>,
+    handle: AppHandle,
+    kind: NodeKind,
+    version: Option<String>,
+) -> CommandResult<()> {
+    app.engine(&handle)
+        .await?
+        .set_default_version(kind, version)
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn pull(
+    app: State<'_, App>,
+    handle: AppHandle,
+    kind: NodeKind,
+    version: String,
+) -> CommandResult<()> {
+    app.engine(&handle)
+        .await?
+        .pull(kind, &version)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn credentials(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+) -> CommandResult<Vec<Credential>> {
+    app.engine(&handle)
+        .await?
+        .credentials(&network, &node)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn network_state(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+) -> CommandResult<NetworkState> {
+    app.engine(&handle)
+        .await?
+        .state(&network)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn up(app: State<'_, App>, handle: AppHandle, network: String) -> CommandResult<()> {
+    app.engine(&handle)
+        .await?
+        .up(&network)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn down(app: State<'_, App>, handle: AppHandle, network: String) -> CommandResult<()> {
+    app.engine(&handle)
+        .await?
+        .down(&network)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn remove(app: State<'_, App>, handle: AppHandle, network: String) -> CommandResult<()> {
+    app.engine(&handle)
+        .await?
+        .remove(&network)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn mine(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    blocks: u32,
+) -> CommandResult<u32> {
+    app.engine(&handle)
+        .await?
+        .mine(&network, blocks)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn fund(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+    sats: u64,
+) -> CommandResult<()> {
+    app.engine(&handle)
+        .await?
+        .fund(&network, &node, sats)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn open_channel(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    from: String,
+    to: String,
+    sats: u64,
+) -> CommandResult<Channel> {
+    app.engine(&handle)
+        .await?
+        .open_channel(&network, &from, &to, sats)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn close_channel(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+    outpoint: String,
+    force: bool,
+) -> CommandResult<()> {
+    let engine = app.engine(&handle).await?;
+    engine
+        .close_channel(&network, &node, &outpoint, force)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn create_invoice(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+    sats: u64,
+    memo: String,
+) -> CommandResult<Invoice> {
+    let msat = sats.checked_mul(1000).ok_or("amount is too large")?;
+    app.engine(&handle)
+        .await?
+        .create_invoice(&network, &node, msat, &memo)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn pay_invoice(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+    bolt11: String,
+) -> CommandResult<Payment> {
+    app.engine(&handle)
+        .await?
+        .pay_invoice(&network, &node, &bolt11)
+        .await
+        .map_err(message)
+}
+
+/// Streams logs in batches, because one message per line would flood the webview.
+#[tauri::command]
+async fn start_logs(
+    app: State<'_, App>,
+    handle: AppHandle,
+    id: u32,
+    network: String,
+    node: String,
+    lines: ipc::Channel<Vec<String>>,
+) -> CommandResult<()> {
+    let stream = app
+        .engine(&handle)
+        .await?
+        .logs(&network, &node, 500, true)
+        .map_err(message)?;
+    let task = tauri::async_runtime::spawn(async move {
+        let mut batches = stream.ready_chunks(500);
+        while let Some(batch) = batches.next().await {
+            let text = batch
+                .into_iter()
+                .map(|l| l.unwrap_or_else(message))
+                .collect();
+            if lines.send(text).is_err() {
+                break;
+            }
+        }
+    });
+    app.logs.lock().expect("log map poisoned").insert(id, task);
+    Ok(())
+}
+
+#[tauri::command]
+fn stop_logs(app: State<'_, App>, id: u32) {
+    if let Some(task) = app.logs.lock().expect("log map poisoned").remove(&id) {
+        task.abort();
+    }
+}
+
+/// Opens a shell in a node's container. An empty message tells the page that it has ended.
+#[tauri::command]
+async fn open_terminal(
+    app: State<'_, App>,
+    handle: AppHandle,
+    id: u32,
+    network: String,
+    node: String,
+    output: ipc::Channel<ipc::InvokeResponseBody>,
+) -> CommandResult<()> {
+    let terminal = app
+        .engine(&handle)
+        .await?
+        .terminal(&network, &node)
+        .await
+        .map_err(message)?;
+    let Terminal {
+        output: mut chunks,
+        input,
+    } = terminal;
+    app.terminals.lock().await.insert(id, input);
+    tauri::async_runtime::spawn(async move {
+        while let Some(Ok(chunk)) = chunks.next().await {
+            if output.send(ipc::InvokeResponseBody::Raw(chunk)).is_err() {
+                return;
+            }
+        }
+        let _ = output.send(ipc::InvokeResponseBody::Raw(Vec::new()));
+    });
+    Ok(())
+}
+
+#[tauri::command]
+async fn write_terminal(app: State<'_, App>, id: u32, data: String) -> CommandResult<()> {
+    match app.terminals.lock().await.get_mut(&id) {
+        Some(terminal) => terminal.write(data.as_bytes()).await.map_err(message),
+        None => Ok(()),
+    }
+}
+
+#[tauri::command]
+async fn resize_terminal(
+    app: State<'_, App>,
+    id: u32,
+    columns: u16,
+    rows: u16,
+) -> CommandResult<()> {
+    match app.terminals.lock().await.get_mut(&id) {
+        Some(terminal) => terminal.resize(columns, rows).await.map_err(message),
+        None => Ok(()),
+    }
+}
+
+#[tauri::command]
+async fn close_terminal(app: State<'_, App>, id: u32) -> CommandResult<()> {
+    let terminal = app.terminals.lock().await.remove(&id);
+    if let Some(terminal) = terminal {
+        terminal.close().await;
+    }
+    Ok(())
+}
+
+fn main() {
+    tauri::Builder::default()
+        .manage(App::default())
+        .invoke_handler(tauri::generate_handler![
+            list,
+            create,
+            network_state,
+            up,
+            down,
+            remove,
+            mine,
+            fund,
+            open_channel,
+            close_channel,
+            create_invoice,
+            pay_invoice,
+            start_logs,
+            stop_logs,
+            images,
+            available_versions,
+            set_default_version,
+            spec,
+            draft,
+            draft_node,
+            add_node,
+            configure_node,
+            remove_node,
+            start_node,
+            stop_node,
+            restart_node,
+            rename_node,
+            tunnel,
+            open_tunnel,
+            close_tunnel,
+            pull,
+            credentials,
+            open_terminal,
+            write_terminal,
+            resize_terminal,
+            close_terminal
+        ])
+        .run(tauri::generate_context!())
+        .expect("failed to start Boltyard");
+}
+
+/// What the page sends must be what the commands above expect.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_what_the_page_sends() {
+        let counts = r#"[["lnd",2],["cln",1]]"#;
+        let counts: Vec<(NodeKind, usize)> = serde_json::from_str(counts).unwrap();
+        assert_eq!(counts, [(NodeKind::Lnd, 2), (NodeKind::Cln, 1)]);
+
+        let spec = r#"{"name":"demo","node":[
+            {"name":"bitcoind","kind":"bitcoind","version":"31.3"},
+            {"name":"alice","kind":"lnd","args":["--alias=a b"],"env":{"A":"1"}}]}"#;
+        let spec: NetworkSpec = serde_json::from_str(spec).unwrap();
+        spec.validate().unwrap();
+        assert_eq!(spec.nodes[1].args, ["--alias=a b"]);
+    }
+}
