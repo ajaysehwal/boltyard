@@ -11,6 +11,7 @@ import type { NetworkSummary } from "./bindings/NetworkSummary";
 import type { NodeKind } from "./bindings/NodeKind";
 import type { NodeSpec } from "./bindings/NodeSpec";
 import type { Payment } from "./bindings/Payment";
+import type { Route } from "./bindings/Route";
 import type { Tor } from "./bindings/Tor";
 import type { Tunnel } from "./bindings/Tunnel";
 
@@ -45,6 +46,8 @@ export const api = {
     invoke<Invoice>("create_invoice", { network, node, sats, memo }),
   payInvoice: (network: string, node: string, bolt11: string) =>
     invoke<Payment>("pay_invoice", { network, node, bolt11 }),
+  /** The latest payments, and the way they went. */
+  payments: (network: string) => invoke<Route[]>("payments", { network }),
   /** Null without a tunnel, and until its address works. */
   tunnel: (network: string, node: string) => invoke<Tunnel | null>("tunnel", { network, node }),
   openTunnel: (network: string, node: string) => invoke<Tunnel>("open_tunnel", { network, node }),

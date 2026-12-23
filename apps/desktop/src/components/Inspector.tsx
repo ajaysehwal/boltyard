@@ -2,12 +2,14 @@ import { Globe, LoaderCircle, ScrollText, SquareTerminal, X } from "lucide-react
 import { useState } from "react";
 import { api } from "../api";
 import type { NodeState } from "../bindings/NodeState";
-import type { Link } from "../graph";
+import type { Route } from "../bindings/Route";
+import { flow, type Link } from "../graph";
 import { useAction, useCredentials, useTor, useTunnel } from "../store";
 import { Amount, Button, CopyRow, IconButton, KindMark, kinds, Row, Section, StatusDot, sats, Tabs } from "../ui";
 import { ActionForm, Actions } from "./Actions";
 import { Config } from "./Config";
 import type { DockTab } from "./Dock";
+import { PaymentList } from "./Payments";
 import { QrToggle } from "./Qr";
 import { TorIcon } from "./TorIcon";
 
@@ -23,27 +25,38 @@ const portNames: Partial<Record<number, string>> = {
   28335: "ZMQ transactions",
 };
 
-const tabs = ["info", "connect", "actions", "config"] as const;
+const tabs = ["info", "connect", "actions", "payments", "config"] as const;
 export type InspectorTab = (typeof tabs)[number];
+
+interface RouteProps {
+  /** Payments of the whole network, once loaded. */
+  payments?: Route[];
+  route?: Route;
+  onRoute: (route?: Route) => void;
+}
 
 interface NodeProps {
   network: string;
   node: NodeState;
 }
 
-interface InspectorProps extends NodeProps {
+interface InspectorProps extends NodeProps, RouteProps {
   /** Other Lightning nodes of the network. */
   peers: string[];
   links: Link[];
   tab: InspectorTab;
   onTab: (tab: InspectorTab) => void;
   onChannel: (id: string) => void;
+  onPaid: (hash: string) => void;
   onDock: (type: DockTab["type"], node: string) => void;
   onClose: () => void;
 }
 
-export function NodeInspector({ network, node, peers, links, tab, onTab, onChannel, onDock, onClose }: InspectorProps) {
+export function NodeInspector({ network, node, peers, links, tab: picked, onTab, onChannel, onPaid, onDock, onClose, payments, route, onRoute }: InspectorProps) {
   const running = node.status === "running";
+  const available: readonly InspectorTab[] = node.kind === "bitcoind" ? tabs.filter((t) => t !== "payments") : tabs;
+  const tab = available.includes(picked) ? picked : "info";
+  const own = payments?.filter((p) => p.paths.flat().some((h) => h.from === node.name || h.to === node.name));
   return (
     <>
       <header className="flex items-center gap-2.5 pt-3.5 pr-2.5 pb-1.5 pl-4">
@@ -55,14 +68,19 @@ export function NodeInspector({ network, node, peers, links, tab, onTab, onChann
         <IconButton icon={ScrollText} label="Show logs" onClick={() => onDock("logs", node.name)} />
         <IconButton icon={X} label="Close panel" onClick={onClose} />
       </header>
-      <Tabs label={node.name} tabs={tabs} value={tab} onChange={onTab} />
+      <Tabs label={node.name} tabs={available} value={tab} onChange={onTab} />
       <div role="tabpanel" aria-label={tab} className="min-h-0 flex-1 overflow-y-auto">
         {node.error && <p className="border-b border-line px-4 py-3 break-words text-warn select-text">{node.error}</p>}
         {tab === "info" && <Info node={node} links={links} onChannel={onChannel} />}
         {tab === "config" && <Config network={network} node={node.name} running={node.status !== "stopped"} />}
-        {(tab === "connect" || tab === "actions") && !running && <p className="p-4 text-muted">Start this node to use it.</p>}
+        {(tab === "connect" || tab === "actions" || tab === "payments") && !running && <p className="p-4 text-muted">Start this node to use it.</p>}
         {tab === "connect" && running && <Connect network={network} node={node} />}
-        {tab === "actions" && running && (node.kind === "bitcoind" ? <Miner network={network} /> : <Actions network={network} node={node.name} peers={peers} />)}
+        {tab === "actions" && running && (node.kind === "bitcoind" ? <Miner network={network} /> : <Actions network={network} node={node.name} peers={peers} onPaid={onPaid} />)}
+        {tab === "payments" && running && (
+          <Section title="Latest payments">
+            <PaymentList payments={own} node={node.name} shown={route} onShow={onRoute} />
+          </Section>
+        )}
       </div>
     </>
   );
@@ -222,7 +240,13 @@ function Miner({ network }: { network: string }) {
   );
 }
 
-export function ChannelInspector({ network, link, onClose }: { network: string; link: Link; onClose: () => void }) {
+interface ChannelProps extends RouteProps {
+  network: string;
+  link: Link;
+  onClose: () => void;
+}
+
+export function ChannelInspector({ network, link, payments, route, onRoute, onClose }: ChannelProps) {
   const { channel, from, to } = link;
   const close = useAction(api.closeChannel, "Channel closed");
   const closeWith = (force: boolean) =>
@@ -256,6 +280,9 @@ export function ChannelInspector({ network, link, onClose }: { network: string; 
             Force close
           </Button>
         </div>
+      </Section>
+      <Section title="Payments through this channel">
+        <PaymentList payments={payments?.filter((p) => flow(p, link))} shown={route} onShow={onRoute} />
       </Section>
     </div>
   );

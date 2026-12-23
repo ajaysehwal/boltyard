@@ -3,7 +3,8 @@ use std::{collections::BTreeMap, sync::Arc};
 use async_trait::async_trait;
 
 use crate::{
-    Balance, Capabilities, Channel, Credential, Error, Invoice, NodeInfo, NodeSpec, Payment, Result,
+    Balance, Capabilities, Channel, Credential, Error, Forward, Invoice, NodeInfo, NodeSpec,
+    Payment, Result, SentPayment,
 };
 
 /// A container to run, described without reference to any container engine.
@@ -81,4 +82,12 @@ pub trait LightningNode: Send + Sync {
     async fn create_invoice(&self, amount_msat: u64, memo: &str) -> Result<Invoice>;
     /// Pays an invoice and waits for the final outcome.
     async fn pay_invoice(&self, bolt11: &str) -> Result<Payment>;
+    /// Successful payments this node sent. Empty if the implementation does not say how they went.
+    async fn sent_payments(&self) -> Result<Vec<SentPayment>> {
+        Ok(Vec::new())
+    }
+    /// Payments this node passed on. A recent one can be missing for some seconds.
+    async fn forwards(&self) -> Result<Vec<Forward>> {
+        Ok(Vec::new())
+    }
 }

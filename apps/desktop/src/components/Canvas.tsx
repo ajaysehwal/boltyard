@@ -19,20 +19,21 @@ import { Globe, LayoutGrid } from "lucide-react";
 import { memo, type Ref, useEffect, useImperativeHandle, useMemo, useRef } from "react";
 import type { NetworkState } from "../bindings/NetworkState";
 import type { NodeState } from "../bindings/NodeState";
-import { defaultPosition, type Link, links, type Position } from "../graph";
+import type { Route } from "../bindings/Route";
+import { defaultPosition, type Flow, flow as flowOf, type Link, links, type Position } from "../graph";
 import { usePreferences } from "../preferences";
 import { useStored } from "../store";
 import { KindMark, StatusDot, sats } from "../ui";
 import { TorIcon } from "./TorIcon";
 
-type NodeCardType = Node<{ state: NodeState }, "card">;
-type ChannelEdgeType = Edge<{ link: Link }, "channel">;
+type NodeCardType = Node<{ state: NodeState; faded: boolean }, "card">;
+type ChannelEdgeType = Edge<{ link: Link; flow?: Flow; faded: boolean }, "channel">;
 
-const NodeCard = memo(({ data: { state }, selected }: NodeProps<NodeCardType>) => {
+const NodeCard = memo(({ data: { state, faded }, selected }: NodeProps<NodeCardType>) => {
   const lightning = state.kind !== "bitcoind";
   return (
     <div
-      className={`w-56 rounded-xl border bg-surface transition-shadow ${selected ? "border-accent ring-3 ring-accent/20" : "border-line-strong shadow-sm hover:shadow-md"} ${state.status === "stopped" ? "text-muted" : ""}`}
+      className={`w-56 rounded-xl border bg-surface transition ${faded ? "opacity-40" : ""} ${selected ? "border-accent ring-3 ring-accent/20" : "border-line-strong shadow-sm hover:shadow-md"} ${state.status === "stopped" ? "text-muted" : ""}`}
     >
       <div className="flex h-11 items-center gap-2.5 px-3.5">
         <StatusDot status={state.status} />
@@ -64,6 +65,7 @@ const NodeCard = memo(({ data: { state }, selected }: NodeProps<NodeCardType>) =
 /** A channel drawn as its own balance: the bright part is what the opener can still send. */
 const ChannelEdge = memo(({ sourceX, sourceY, targetX, targetY, sourcePosition, data, selected }: EdgeProps<ChannelEdgeType>) => {
   if (!data) return null;
+  const { flow, faded } = data;
   const { channel, index } = data.link;
   // Fan parallel channels out: 0, +1, -1, +2, ...
   const bend = (index % 2 ? 1 : -1) * Math.ceil(index / 2) * 56;
@@ -81,17 +83,32 @@ const ChannelEdge = memo(({ sourceX, sourceY, targetX, targetY, sourcePosition, 
   return (
     <>
       <path d={path} className="react-flow__edge-interaction" fill="none" strokeOpacity={0} strokeWidth={18} />
-      <path d={path} fill="none" stroke="var(--muted)" strokeOpacity={0.45} strokeWidth={selected ? 5 : 3} strokeDasharray={active ? undefined : "5 5"} />
-      {active && (
-        <path d={path} fill="none" stroke="var(--accent)" strokeWidth={selected ? 5 : 3} pathLength={1} strokeDasharray={`${share} 1`} />
+      <g opacity={faded ? 0.25 : 1}>
+        <path d={path} fill="none" stroke="var(--muted)" strokeOpacity={0.45} strokeWidth={selected ? 5 : 3} strokeDasharray={active ? undefined : "5 5"} />
+        {active && !flow && (
+          <path d={path} fill="none" stroke="var(--accent)" strokeWidth={selected ? 5 : 3} pathLength={1} strokeDasharray={`${share} 1`} />
+        )}
+      </g>
+      {flow && (
+        <path
+          d={path}
+          fill="none"
+          stroke="var(--ok)"
+          strokeWidth={4}
+          strokeLinecap="round"
+          strokeDasharray="6 8"
+          className="route-flow"
+          // The path is drawn from the opener, so a payment to them runs backwards.
+          style={{ animationDirection: flow.forward ? "normal" : "reverse" }}
+        />
       )}
       <EdgeLabelRenderer>
         <div
           // Above the edges, which React Flow raises to 1000 when an attached node is selected.
           style={{ zIndex: 1001, transform: `translate(-50%, -50%) translate(${middle.x}px, ${middle.y}px)` }}
-          className={`absolute rounded-full border bg-surface px-2 py-0.5 text-[11px] tabular-nums ${selected ? "border-accent" : "border-line-strong"}`}
+          className={`absolute rounded-full border bg-surface px-2 py-0.5 text-[11px] tabular-nums ${flow ? "border-ok font-semibold text-ok" : selected ? "border-accent" : "border-line-strong"} ${faded ? "opacity-40" : ""}`}
         >
-          {active ? sats(channel.capacity_sat) : channel.state}
+          {flow ? `${sats(flow.amount_msat / 1000)} sat` : active ? sats(channel.capacity_sat) : channel.state}
         </div>
       </EdgeLabelRenderer>
     </>
@@ -124,18 +141,21 @@ interface Props {
   ref: Ref<CanvasHandle>;
   network: NetworkState;
   selection?: Selection;
+  /** A payment to show. Everything it did not touch fades. */
+  route?: Route;
   onSelect: (selection?: Selection) => void;
   onConnect: (from: string, to: string) => void;
   onMenu: (node: string, at: Position) => void;
 }
 
-export function Canvas({ ref, network, selection, onSelect, onConnect, onMenu }: Props) {
+export function Canvas({ ref, network, selection, route, onSelect, onConnect, onMenu }: Props) {
   const [layout, setLayout] = useStored<Record<string, Position>>(`layout/${network.name}`, {});
   const [{ grid }] = usePreferences();
   const flow = useRef<ReactFlowInstance<NodeCardType, ChannelEdgeType>>(null);
   const [nodes, setNodes, onNodesChange] = useNodesState<NodeCardType>([]);
 
   useEffect(() => {
+    const touched = route && new Set([route.from, route.to, ...route.paths.flat().map((h) => h.to)]);
     setNodes((current) => {
       const previous = new Map(current.map((n) => [n.id, n]));
       return network.nodes.map((state) => ({
@@ -144,10 +164,10 @@ export function Canvas({ ref, network, selection, onSelect, onConnect, onMenu }:
         type: "card",
         position: previous.get(state.name)?.position ?? layout[state.name] ?? defaultPosition(network, state.name),
         selected: selection?.type === "node" && selection.id === state.name,
-        data: { state },
+        data: { state, faded: !!touched && !touched.has(state.name) },
       }));
     });
-  }, [network, layout, selection, setNodes]);
+  }, [network, layout, selection, route, setNodes]);
 
   useImperativeHandle(ref, () => ({
     locate: (screen) => flow.current?.screenToFlowPosition(screen) ?? screen,
@@ -175,6 +195,7 @@ export function Canvas({ ref, network, selection, onSelect, onConnect, onMenu }:
     const x = new Map(nodes.map((n) => [n.id, n.position.x]));
     return links(network).map((link) => {
       const rightward = (x.get(link.to) ?? 0) >= (x.get(link.from) ?? 0);
+      const flow = route && flowOf(route, link);
       const stacked = Math.abs((x.get(link.to) ?? 0) - (x.get(link.from) ?? 0)) < 120;
       return {
         id: link.id,
@@ -184,10 +205,10 @@ export function Canvas({ ref, network, selection, onSelect, onConnect, onMenu }:
         sourceHandle: rightward ? "right" : "left",
         targetHandle: rightward !== stacked ? "left" : "right",
         selected: selection?.type === "channel" && selection.id === link.id,
-        data: { link },
+        data: { link, flow, faded: !!route && !flow },
       };
     });
-  }, [network, nodes, selection]);
+  }, [network, nodes, selection, route]);
 
   return (
     <ReactFlow

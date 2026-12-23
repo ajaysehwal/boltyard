@@ -215,6 +215,7 @@ impl LightningNode for LdkNode {
                 };
                 Channel {
                     id: c.user_channel_id,
+                    short_id: None,
                     funding_outpoint: c.funding_txo.map(|o| format!("{}:{}", o.txid, o.vout)),
                     peer_pubkey: c.counterparty_node_id,
                     capacity_sat: c.channel_value_sats,
@@ -294,6 +295,8 @@ impl LightningNode for LdkNode {
             if let Some(payment) = reply.payment {
                 if payment.status == PaymentStatus::Succeeded as i32 {
                     return Ok(Payment {
+                        // For BOLT11 payments, these are the same.
+                        payment_hash: id,
                         amount_msat: payment.amount_msat.unwrap_or(0),
                         fee_msat: payment.fee_paid_msat.unwrap_or(0),
                     });

@@ -12,8 +12,8 @@ use std::{
 
 use boltyard_core::{Channel, Credential, Invoice, NetworkSpec, NodeKind, NodeSpec, Payment};
 use boltyard_engine::{
-    Engine, ImageSettings, NetworkState, NetworkSummary, Terminal, TerminalInput, Tor, Tunnel,
-    default_home,
+    Engine, ImageSettings, NetworkState, NetworkSummary, Route, Terminal, TerminalInput, Tor,
+    Tunnel, default_home,
 };
 use futures_util::StreamExt;
 use tauri::{
@@ -478,6 +478,19 @@ async fn pay_invoice(
 
 /// Streams logs in batches, because one message per line would flood the webview.
 #[tauri::command]
+async fn payments(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+) -> CommandResult<Vec<Route>> {
+    app.engine(&handle)
+        .await?
+        .payments(&network)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
 async fn start_logs(
     app: State<'_, App>,
     handle: AppHandle,
@@ -674,6 +687,7 @@ fn main() {
             close_channel,
             create_invoice,
             pay_invoice,
+            payments,
             start_logs,
             stop_logs,
             images,

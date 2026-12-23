@@ -6,7 +6,7 @@ use std::{
 
 use anyhow::{Context, bail};
 use boltyard_core::{NetworkSpec, NodeKind};
-use boltyard_engine::{Engine, NetworkState, NodeStatus, default_home};
+use boltyard_engine::{Engine, NetworkState, NodeStatus, Route, default_home};
 use clap::{Parser, Subcommand};
 use futures_util::StreamExt;
 
@@ -153,6 +153,8 @@ enum Command {
         node: String,
         invoice: String,
     },
+    /// Show the latest payments and the way they went
+    Payments { network: String },
     /// Print a node's logs.
     Logs {
         network: String,
@@ -429,6 +431,16 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
                 )
             })
         }
+        Command::Payments { network } => {
+            let payments = engine.payments(&network).await?;
+            done(json, &payments, || {
+                if payments.is_empty() {
+                    return "no payments yet".into();
+                }
+                let lines: Vec<_> = payments.iter().map(render_route).collect();
+                lines.join("\n")
+            })
+        }
         Command::Logs {
             network,
             node,
@@ -469,6 +481,24 @@ fn confirm(question: &str) -> anyhow::Result<bool> {
     let mut answer = String::new();
     std::io::stdin().read_line(&mut answer)?;
     Ok(answer.trim().eq_ignore_ascii_case("y"))
+}
+
+fn render_route(route: &Route) -> String {
+    let mut lines = vec![format!(
+        "{} -> {}: {} msat, fee {} msat",
+        route.from, route.to, route.amount_msat, route.fee_msat
+    )];
+    for path in &route.paths {
+        let mut line = format!("  {}", route.from);
+        for hop in path {
+            line += &format!(" -[{}]-> {}", hop.channel, hop.to);
+        }
+        if !route.complete && path.last().is_none_or(|h| h.to != route.to) {
+            line += " -> (not reported yet)";
+        }
+        lines.push(line);
+    }
+    lines.join("\n")
 }
 
 fn render(state: &NetworkState) -> String {

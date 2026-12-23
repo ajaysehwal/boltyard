@@ -1,5 +1,7 @@
 import type { Channel } from "./bindings/Channel";
 import type { NetworkState } from "./bindings/NetworkState";
+import type { Route } from "./bindings/Route";
+import type { RouteHop } from "./bindings/RouteHop";
 
 export interface Link {
   id: string;
@@ -32,6 +34,22 @@ export function links({ nodes }: NetworkState): Link[] {
     }
   }
   return result;
+}
+
+/** The nodes on a path, from the sender on. */
+export const stops = (path: RouteHop[]) => [...path.slice(0, 1).map((h) => h.from), ...path.map((h) => h.to)];
+
+export interface Flow {
+  /** Whether the payment went from the node that opened the channel to the other one. */
+  forward: boolean;
+  amount_msat: number;
+}
+
+/** What a payment moved through one channel, or nothing if it went elsewhere. */
+export function flow(route: Route, { from, channel }: Link): Flow | undefined {
+  const hops = route.paths.flat().filter((h) => h.channel === channel.short_id);
+  if (!hops[0]) return undefined;
+  return { forward: hops[0].from === from, amount_msat: hops.reduce((sum, h) => sum + h.amount_msat, 0) };
 }
 
 /** Lightning nodes in a staggered, roughly square grid, with bitcoind centred below them. */

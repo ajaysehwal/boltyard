@@ -37,6 +37,8 @@ interface ActionProps {
   node: string;
   /** Other Lightning nodes of the network. */
   peers: string[];
+  /** Called with the payment hash of a paid invoice. */
+  onPaid?: (hash: string) => void;
   /** Called when there is nothing left to do or to show. */
   onDone?: () => void;
 }
@@ -75,11 +77,11 @@ export function ActionDialog({ action, onClose, ...props }: ActionProps & { acti
   );
 }
 
-function Pay({ network, node, onDone }: ActionProps) {
+function Pay({ network, node, onPaid, onDone }: ActionProps) {
   const [bolt11, setBolt11] = useState("");
   const pay = useAction(api.payInvoice, (p) => `Paid ${sats(p.amount_msat / 1000)} sat, fee ${sats(p.fee_msat)} msat`);
   return (
-    <ActionForm submit="Pay" busy={pay.pending} disabled={!bolt11.trim()} onSubmit={() => pay.run([network, node, bolt11.trim()], () => (setBolt11(""), onDone?.()))}>
+    <ActionForm submit="Pay" busy={pay.pending} disabled={!bolt11.trim()} onSubmit={() => pay.run([network, node, bolt11.trim()], (p) => (setBolt11(""), onPaid?.(p.payment_hash), onDone?.()))}>
       <Field label="Invoice" placeholder="lnbcrt…" value={bolt11} onChange={(e) => setBolt11(e.target.value)} />
     </ActionForm>
   );

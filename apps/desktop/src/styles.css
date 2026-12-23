@@ -134,6 +134,19 @@
   color: var(--text);
 }
 
+/* Runs along a channel in the direction of a payment. The offset is one period of the dashes. */
+.route-flow {
+  animation: route-flow 700ms linear infinite;
+}
+@keyframes route-flow {
+  from {
+    stroke-dashoffset: 14;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
 .accent-swatch {
   background: var(--accent);
 }

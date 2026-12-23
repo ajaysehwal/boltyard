@@ -6,7 +6,8 @@ use std::{
 use async_trait::async_trait;
 use boltyard_core::{
     Balance, Capabilities, Channel, ChannelState, ContainerSpec, Credential, Driver, Error,
-    Invoice, LightningNode, NodeAccess, NodeContext, NodeInfo, Payment, Result,
+    Forward, Hop, Invoice, LightningNode, NodeAccess, NodeContext, NodeInfo, Payment, Result,
+    SentPayment,
 };
 use serde_json::{Value, json};
 
@@ -158,6 +159,44 @@ fn msat(value: &Value) -> u64 {
     value.as_u64().unwrap_or(0)
 }
 
+/// CLN does not remember routes, only what it handed to its own channels.
+fn sent(parts: &[Value], htlcs: &[Value]) -> Vec<SentPayment> {
+    let mut htlcs: Vec<_> = htlcs.iter().filter(|h| h["direction"] == "out").collect();
+    let mut payments: Vec<SentPayment> = Vec::new();
+    // Failed attempts look the same but come before the successful one, so start with the latest.
+    for part in parts.iter().rev() {
+        let (hash, sent_msat) = (text(&part["payment_hash"]), msat(&part["amount_sent_msat"]));
+        let found = htlcs.iter().rposition(|h| {
+            h["payment_hash"] == part["payment_hash"] && msat(&h["amount_msat"]) == sent_msat
+        });
+        let path = found.map(|at| htlcs.remove(at)).map(|htlc| Hop {
+            channel: text(&htlc["short_channel_id"]),
+            htlc: htlc["id"].as_u64(),
+            amount_msat: sent_msat,
+            to: None,
+        });
+        let amount_msat = msat(&part["amount_msat"]);
+        let payment = match payments.iter().position(|p| p.payment_hash == hash) {
+            Some(at) => &mut payments[at],
+            None => {
+                payments.push(SentPayment {
+                    payment_hash: hash,
+                    destination: text(&part["destination"]),
+                    created_at: part["created_at"].as_u64().unwrap_or(0),
+                    amount_msat: 0,
+                    fee_msat: 0,
+                    paths: Vec::new(),
+                });
+                payments.last_mut().expect("just added")
+            }
+        };
+        payment.amount_msat += amount_msat;
+        payment.fee_msat += sent_msat.saturating_sub(amount_msat);
+        payment.paths.extend(path.map(|hop| vec![hop]));
+    }
+    payments
+}
+
 impl ClnNode {
     async fn call(&self, method: &str, params: Value) -> Result<Value> {
         let request = self
@@ -266,6 +305,7 @@ impl LightningNode for ClnNode {
                 Channel {
                     id: text(&c["channel_id"]),
                     funding_outpoint: funding.map(|(txid, index)| format!("{txid}:{index}")),
+                    short_id: c["short_channel_id"].as_str().map(String::from),
                     peer_pubkey: text(&c["peer_id"]),
                     capacity_sat: total / 1000,
                     local_msat: local,
@@ -309,13 +349,41 @@ impl LightningNode for ClnNode {
     }
 
     async fn pay_invoice(&self, bolt11: &str) -> Result<Payment> {
+        let invoice = self.call("decode", json!({ "string": bolt11 })).await?;
         let params = json!({ "invstring": bolt11, "retry_for": PAYMENT_TIMEOUT_SECS });
         let paid = self.call("xpay", params).await?;
         let amount_msat = msat(&paid["amount_msat"]);
         let sent = msat(&paid["amount_sent_msat"]);
         Ok(Payment {
+            payment_hash: text(&invoice["payment_hash"]),
             amount_msat,
             fee_msat: sent.saturating_sub(amount_msat),
         })
+    }
+
+    async fn sent_payments(&self) -> Result<Vec<SentPayment>> {
+        let (parts, htlcs) = tokio::try_join!(
+            self.call("listsendpays", json!({ "status": "complete" })),
+            self.call("listhtlcs", json!({})),
+        )?;
+        Ok(sent(array(&parts["payments"]), array(&htlcs["htlcs"])))
+    }
+
+    async fn forwards(&self) -> Result<Vec<Forward>> {
+        let params = json!({ "status": "settled" });
+        let reply = self.call("listforwards", params).await?;
+        let hop = |forward: &Value, channel: &str, htlc: &str, amount: &str| Hop {
+            channel: text(&forward[channel]),
+            htlc: forward[htlc].as_u64(),
+            amount_msat: msat(&forward[amount]),
+            to: None,
+        };
+        Ok(array(&reply["forwards"])
+            .iter()
+            .map(|f| Forward {
+                incoming: hop(f, "in_channel", "in_htlc_id", "in_msat"),
+                outgoing: hop(f, "out_channel", "out_htlc_id", "out_msat"),
+            })
+            .collect())
     }
 }
