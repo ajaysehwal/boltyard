@@ -1,0 +1,310 @@
+use std::{sync::Arc, time::Duration};
+
+use async_trait::async_trait;
+use boltyard_core::{
+    Balance, Capabilities, Channel, ChannelState, ContainerSpec, Credential, Driver, Error,
+    Invoice, LightningNode, NodeAccess, NodeContext, NodeInfo, Payment, Result,
+};
+use ldk_server_client::{
+    client::LdkServerClient,
+    error::{LdkServerError, LdkServerErrorCode},
+    ldk_server_grpc::{
+        api::{
+            Bolt11ReceiveRequest, Bolt11SendRequest, CloseChannelRequest, ConnectPeerRequest,
+            ForceCloseChannelRequest, GetBalancesRequest, GetNodeInfoRequest,
+            GetPaymentDetailsRequest, ListChannelsRequest, OnchainReceiveRequest,
+            OpenChannelRequest, open_channel_request,
+        },
+        types::{Bolt11InvoiceDescription, PaymentStatus, bolt11_invoice_description},
+    },
+};
+use tokio::time::{Instant, sleep};
+
+use crate::{P2P_PORT, bitcoind};
+
+const GRPC_PORT: u16 = 3536;
+const DATA_DIR: &str = "/data";
+const PAYMENT_TIMEOUT: Duration = Duration::from_secs(60);
+const INVOICE_EXPIRY_SECS: u32 = 3600;
+
+pub struct LdkServer;
+
+#[async_trait]
+impl Driver for LdkServer {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            bolt12: true,
+            splicing: true,
+            hold_invoices: true,
+            tunnel_port: None,
+        }
+    }
+
+    fn container(&self, ctx: &NodeContext<'_>) -> ContainerSpec {
+        let NodeContext {
+            spec,
+            bitcoind_host,
+        } = ctx;
+        let mut env = [
+            ("NODE_NETWORK", "regtest".into()),
+            ("NODE_ALIAS", spec.name.clone()),
+            ("NODE_LISTENING_ADDRESSES", format!("0.0.0.0:{P2P_PORT}")),
+            (
+                "NODE_ANNOUNCEMENT_ADDRESSES",
+                format!("{}:{P2P_PORT}", spec.name),
+            ),
+            ("NODE_GRPC_SERVICE_ADDRESS", format!("0.0.0.0:{GRPC_PORT}")),
+            (
+                "BITCOIND_RPC_ADDRESS",
+                format!("{bitcoind_host}:{}", bitcoind::RPC_PORT),
+            ),
+            ("BITCOIND_RPC_USER", bitcoind::RPC_USER.into()),
+            ("BITCOIND_RPC_PASSWORD", bitcoind::RPC_PASSWORD.into()),
+            ("STORAGE_DIR_PATH", DATA_DIR.into()),
+            ("LOG_TO_FILE", "false".into()),
+            // Otherwise an unfunded node rejects every inbound anchor channel. Override it in the
+            // network file to test realistic force-close fee bumping.
+            ("NODE_ANCHOR_PER_CHANNEL_RESERVE_SATS", "0".into()),
+        ]
+        .into_iter()
+        .map(|(key, value)| (format!("LDK_SERVER_{key}"), value))
+        .collect::<std::collections::BTreeMap<_, _>>();
+        env.extend(spec.env.clone());
+        ContainerSpec {
+            image: crate::image(spec),
+            cmd: spec.args.clone(),
+            env,
+            ports: vec![P2P_PORT, GRPC_PORT],
+            data_dir: DATA_DIR.into(),
+        }
+    }
+
+    async fn connect(&self, name: &str, access: &dyn NodeAccess) -> Result<Arc<dyn LightningNode>> {
+        let starting = |e| Error::unreachable(name, e);
+        let cert = access
+            .read_file(&format!("{DATA_DIR}/tls.crt"))
+            .await
+            .map_err(starting)?;
+        let macaroon = access
+            .read_file(&format!("{DATA_DIR}/regtest/macaroons/admin.macaroon"))
+            .await
+            .map_err(starting)?;
+        let macaroon = String::from_utf8(macaroon).map_err(|e| Error::node(name, e))?;
+        let address = format!("127.0.0.1:{}", access.host_port(GRPC_PORT)?);
+        let client = LdkServerClient::new(address, macaroon.trim().to_owned(), &cert)
+            .map_err(|e| Error::node(name, e))?;
+        let node = LdkNode {
+            name: name.into(),
+            client,
+        };
+        node.info().await.map_err(starting)?;
+        Ok(Arc::new(node))
+    }
+
+    async fn credentials(&self, access: &dyn NodeAccess) -> Result<Vec<Credential>> {
+        let cert = access.read_file(&format!("{DATA_DIR}/tls.crt")).await?;
+        let macaroon = access
+            .read_file(&format!("{DATA_DIR}/regtest/macaroons/admin.macaroon"))
+            .await?;
+        Ok(vec![
+            Credential::new("Admin macaroon", String::from_utf8_lossy(&macaroon).trim()),
+            Credential::new("TLS certificate", String::from_utf8_lossy(&cert).trim()),
+        ])
+    }
+}
+
+struct LdkNode {
+    name: String,
+    client: LdkServerClient,
+}
+
+impl LdkNode {
+    fn err(&self, e: LdkServerError) -> Error {
+        match e.error_code {
+            // The client reports transport failures this way.
+            LdkServerErrorCode::InternalError => Error::unreachable(&self.name, e.message),
+            _ => Error::node(&self.name, e.message),
+        }
+    }
+}
+
+#[async_trait]
+impl LightningNode for LdkNode {
+    async fn info(&self) -> Result<NodeInfo> {
+        let info = self
+            .client
+            .get_node_info(GetNodeInfoRequest {})
+            .await
+            .map_err(|e| self.err(e))?;
+        Ok(NodeInfo {
+            pubkey: info.node_id,
+            alias: info.node_alias.unwrap_or_default(),
+            version: info.version,
+            block_height: info.current_best_block.map_or(0, |b| b.height),
+            // Channel and wallet state advance together with the reported block.
+            synced: true,
+        })
+    }
+
+    async fn balance(&self) -> Result<Balance> {
+        let b = self
+            .client
+            .get_balances(GetBalancesRequest {})
+            .await
+            .map_err(|e| self.err(e))?;
+        Ok(Balance {
+            onchain_sat: b.total_onchain_balance_sats,
+            onchain_spendable_sat: b.spendable_onchain_balance_sats,
+            lightning_sat: b.total_lightning_balance_sats,
+        })
+    }
+
+    async fn new_address(&self) -> Result<String> {
+        let reply = self.client.onchain_receive(OnchainReceiveRequest {}).await;
+        Ok(reply.map_err(|e| self.err(e))?.address)
+    }
+
+    async fn connect_peer(&self, pubkey: &str, address: &str) -> Result<()> {
+        let request = ConnectPeerRequest {
+            node_pubkey: pubkey.into(),
+            address: address.into(),
+            persist: true,
+        };
+        self.client
+            .connect_peer(request)
+            .await
+            .map_err(|e| self.err(e))?;
+        Ok(())
+    }
+
+    async fn open_channel(&self, pubkey: &str, address: &str, capacity_sat: u64) -> Result<()> {
+        let request = OpenChannelRequest {
+            node_pubkey: pubkey.into(),
+            address: address.into(),
+            amount: Some(open_channel_request::Amount::ChannelAmountSats(
+                capacity_sat,
+            )),
+            announce_channel: true,
+            ..Default::default()
+        };
+        self.client
+            .open_channel(request)
+            .await
+            .map_err(|e| self.err(e))?;
+        Ok(())
+    }
+
+    async fn channels(&self) -> Result<Vec<Channel>> {
+        let reply = self.client.list_channels(ListChannelsRequest {}).await;
+        let channels = reply.map_err(|e| self.err(e))?.channels;
+        Ok(channels
+            .into_iter()
+            .map(|c| {
+                // LDK reports spendable capacity, which excludes each side's reserve. Add it back
+                // so balances mean the same thing for every implementation.
+                let reserve = c.unspendable_punishment_reserve.unwrap_or(0) * 1000;
+                let capacity_msat = c.channel_value_sats * 1000;
+                let local_msat = match c.outbound_capacity_msat {
+                    0 => capacity_msat.saturating_sub(
+                        c.inbound_capacity_msat
+                            + c.counterparty_unspendable_punishment_reserve * 1000,
+                    ),
+                    outbound => outbound + reserve,
+                };
+                Channel {
+                    id: c.user_channel_id,
+                    funding_outpoint: c.funding_txo.map(|o| format!("{}:{}", o.txid, o.vout)),
+                    peer_pubkey: c.counterparty_node_id,
+                    capacity_sat: c.channel_value_sats,
+                    local_msat,
+                    remote_msat: capacity_msat.saturating_sub(local_msat),
+                    state: match (c.is_channel_ready, c.is_usable) {
+                        (false, _) => ChannelState::Pending,
+                        (true, true) => ChannelState::Active,
+                        (true, false) => ChannelState::Inactive,
+                    },
+                    opened_by_us: c.is_outbound,
+                }
+            })
+            .collect())
+    }
+
+    async fn close_channel(&self, channel: &Channel, force: bool) -> Result<()> {
+        let user_channel_id = channel.id.clone();
+        let counterparty_node_id = channel.peer_pubkey.clone();
+        let result = if force {
+            let request = ForceCloseChannelRequest {
+                user_channel_id,
+                counterparty_node_id,
+                force_close_reason: None,
+            };
+            self.client.force_close_channel(request).await.map(drop)
+        } else {
+            let request = CloseChannelRequest {
+                user_channel_id,
+                counterparty_node_id,
+            };
+            self.client.close_channel(request).await.map(drop)
+        };
+        result.map_err(|e| self.err(e))
+    }
+
+    async fn create_invoice(&self, amount_msat: u64, memo: &str) -> Result<Invoice> {
+        let request = Bolt11ReceiveRequest {
+            amount_msat: Some(amount_msat),
+            description: Some(Bolt11InvoiceDescription {
+                kind: Some(bolt11_invoice_description::Kind::Direct(memo.into())),
+            }),
+            expiry_secs: INVOICE_EXPIRY_SECS,
+        };
+        let reply = self
+            .client
+            .bolt11_receive(request)
+            .await
+            .map_err(|e| self.err(e))?;
+        Ok(Invoice {
+            bolt11: reply.invoice,
+            payment_hash: reply.payment_hash,
+        })
+    }
+
+    async fn pay_invoice(&self, bolt11: &str) -> Result<Payment> {
+        let request = Bolt11SendRequest {
+            invoice: bolt11.into(),
+            ..Default::default()
+        };
+        let id = self
+            .client
+            .bolt11_send(request)
+            .await
+            .map_err(|e| self.err(e))?
+            .payment_id;
+        let deadline = Instant::now() + PAYMENT_TIMEOUT;
+        while Instant::now() < deadline {
+            let request = GetPaymentDetailsRequest {
+                payment_id: id.clone(),
+            };
+            let reply = self
+                .client
+                .get_payment_details(request)
+                .await
+                .map_err(|e| self.err(e))?;
+            if let Some(payment) = reply.payment {
+                if payment.status == PaymentStatus::Succeeded as i32 {
+                    return Ok(Payment {
+                        amount_msat: payment.amount_msat.unwrap_or(0),
+                        fee_msat: payment.fee_paid_msat.unwrap_or(0),
+                    });
+                }
+                if payment.status == PaymentStatus::Failed as i32 {
+                    return Err(Error::node(&self.name, "payment failed"));
+                }
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+        Err(Error::Timeout(format!(
+            "{} to complete the payment",
+            self.name
+        )))
+    }
+}

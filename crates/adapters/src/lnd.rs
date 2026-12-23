@@ -1,0 +1,371 @@
+use std::{collections::HashSet, sync::Arc};
+
+use async_trait::async_trait;
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD as BASE64, URL_SAFE_NO_PAD},
+};
+use boltyard_core::{
+    Balance, Capabilities, Channel, ChannelState, ContainerSpec, Credential, Driver, Error,
+    Invoice, LightningNode, NodeAccess, NodeContext, NodeInfo, Payment, Result,
+};
+use reqwest::Method;
+use serde_json::{Value, json};
+use tokio::sync::Mutex;
+
+use crate::{P2P_PORT, bitcoind, http};
+
+const REST_PORT: u16 = 8080;
+const GRPC_PORT: u16 = 10009;
+const DATA_DIR: &str = "/root/.lnd";
+const CERT_PATH: &str = "/root/.lnd/tls.cert";
+const MACAROON_PATH: &str = "/root/.lnd/data/chain/bitcoin/regtest/admin.macaroon";
+const PAYMENT_TIMEOUT_SECS: u32 = 60;
+
+pub struct Lnd;
+
+#[async_trait]
+impl Driver for Lnd {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            bolt12: false,
+            splicing: false,
+            hold_invoices: true,
+            tunnel_port: Some(REST_PORT),
+        }
+    }
+
+    fn container(&self, ctx: &NodeContext<'_>) -> ContainerSpec {
+        let NodeContext {
+            spec,
+            bitcoind_host,
+        } = ctx;
+        let mut cmd: Vec<String> = [
+            "--bitcoin.regtest",
+            "--bitcoin.node=bitcoind",
+            // Creates and unlocks a wallet automatically. Only acceptable because this is regtest.
+            "--noseedbackup",
+            "--accept-keysend",
+            "--debuglevel=info",
+            // Announce channels right away instead of batching for 90 seconds.
+            "--trickledelay=500",
+        ]
+        .map(String::from)
+        .into();
+        cmd.extend([
+            format!("--alias={}", spec.name),
+            format!("--tlsextradomain={}", spec.name),
+            format!("--listen=0.0.0.0:{P2P_PORT}"),
+            format!("--externalip={}:{P2P_PORT}", spec.name),
+            format!("--rpclisten=0.0.0.0:{GRPC_PORT}"),
+            format!("--restlisten=0.0.0.0:{REST_PORT}"),
+            format!("--bitcoind.rpchost={bitcoind_host}:{}", bitcoind::RPC_PORT),
+            format!("--bitcoind.rpcuser={}", bitcoind::RPC_USER),
+            format!("--bitcoind.rpcpass={}", bitcoind::RPC_PASSWORD),
+            format!(
+                "--bitcoind.zmqpubrawblock=tcp://{bitcoind_host}:{}",
+                bitcoind::ZMQ_BLOCK_PORT
+            ),
+            format!(
+                "--bitcoind.zmqpubrawtx=tcp://{bitcoind_host}:{}",
+                bitcoind::ZMQ_TX_PORT
+            ),
+        ]);
+        cmd.extend(spec.args.iter().cloned());
+        ContainerSpec {
+            image: crate::image(spec),
+            cmd,
+            env: spec.env.clone(),
+            ports: vec![P2P_PORT, REST_PORT, GRPC_PORT],
+            data_dir: DATA_DIR.into(),
+        }
+    }
+
+    async fn connect(&self, name: &str, access: &dyn NodeAccess) -> Result<Arc<dyn LightningNode>> {
+        // Both files appear partway through startup.
+        let starting = |e| Error::unreachable(name, e);
+        let cert = access.read_file(CERT_PATH).await.map_err(starting)?;
+        let macaroon = access.read_file(MACAROON_PATH).await.map_err(starting)?;
+        let node = LndNode {
+            name: name.into(),
+            url: format!("https://127.0.0.1:{}", access.host_port(REST_PORT)?),
+            macaroon: hex::encode(macaroon),
+            http: http::pinned_client(name, &cert)?,
+            routable: Mutex::default(),
+        };
+        node.info().await.map_err(starting)?;
+        Ok(Arc::new(node))
+    }
+
+    async fn credentials(&self, access: &dyn NodeAccess) -> Result<Vec<Credential>> {
+        let cert = access.read_file(CERT_PATH).await?;
+        let macaroon = access.read_file(MACAROON_PATH).await?;
+        let query = format!(
+            "cert={}&macaroon={}",
+            URL_SAFE_NO_PAD.encode(http::first_certificate("lnd", &cert)?),
+            URL_SAFE_NO_PAD.encode(&macaroon)
+        );
+        let link = |port| {
+            access
+                .host_port(port)
+                .map(|p| format!("lndconnect://127.0.0.1:{p}?{query}"))
+        };
+        Ok(vec![
+            Credential::new("Admin macaroon (hex)", hex::encode(&macaroon)),
+            Credential::new("TLS certificate (base64)", BASE64.encode(&cert)),
+            Credential::new("LND Connect (gRPC)", link(GRPC_PORT)?),
+            Credential::new("LND Connect (REST)", link(REST_PORT)?),
+        ])
+    }
+
+    async fn wallet_link(
+        &self,
+        access: &dyn NodeAccess,
+        host: &str,
+    ) -> Result<(String, Credential)> {
+        let macaroon = access.read_file(MACAROON_PATH).await?;
+        // No certificate: a public host has one that phones already trust.
+        let encoded = URL_SAFE_NO_PAD.encode(&macaroon);
+        let link = format!("lndconnect://{host}:443?macaroon={encoded}");
+        let secret = Credential::new("Admin macaroon (hex)", hex::encode(&macaroon));
+        Ok((link, secret))
+    }
+}
+
+struct LndNode {
+    name: String,
+    url: String,
+    macaroon: String,
+    http: reqwest::Client,
+    /// Channels already seen in the graph. They never leave it while open, so ask only once.
+    routable: Mutex<HashSet<String>>,
+}
+
+/// LND encodes 64-bit integers as JSON strings and 32-bit ones as numbers.
+fn uint(value: &Value) -> u64 {
+    value
+        .as_u64()
+        .or_else(|| value.as_str()?.parse().ok())
+        .unwrap_or(0)
+}
+
+fn text(value: &Value) -> String {
+    value.as_str().unwrap_or_default().to_owned()
+}
+
+fn array(value: &Value) -> &[Value] {
+    value.as_array().map_or(&[], Vec::as_slice)
+}
+
+impl LndNode {
+    fn request(&self, method: Method, path: &str) -> reqwest::RequestBuilder {
+        self.http
+            .request(method, format!("{}{path}", self.url))
+            .header("Grpc-Metadata-macaroon", &self.macaroon)
+    }
+
+    async fn send(&self, request: reqwest::RequestBuilder) -> Result<Value> {
+        let response = request
+            .send()
+            .await
+            .map_err(|e| Error::unreachable(&self.name, e))?;
+        let failed = !response.status().is_success();
+        let body = response
+            .json()
+            .await
+            .map_err(|e| Error::unreachable(&self.name, e))?;
+        self.check(body, failed)
+    }
+
+    /// Unwraps LND's error shapes: `{message}` for unary calls and `{error: {message}}` in streams.
+    fn check(&self, body: Value, failed: bool) -> Result<Value> {
+        let error = body
+            .get("error")
+            .and_then(|e| e.get("message"))
+            .or_else(|| body.get("message"));
+        match error.and_then(Value::as_str) {
+            Some(message) if failed || body.get("error").is_some() => {
+                Err(Error::node(&self.name, message))
+            }
+            _ if failed => Err(Error::node(&self.name, body)),
+            _ => Ok(body),
+        }
+    }
+
+    async fn get(&self, path: &str) -> Result<Value> {
+        self.send(self.request(Method::GET, path)).await
+    }
+
+    async fn post(&self, path: &str, body: Value) -> Result<Value> {
+        self.send(self.request(Method::POST, path).json(&body))
+            .await
+    }
+
+    /// Reads the first message of a streaming call, then drops the stream.
+    async fn first(&self, request: reqwest::RequestBuilder) -> Result<Value> {
+        let unreachable = |e| Error::unreachable(&self.name, e);
+        let mut response = request.send().await.map_err(unreachable)?;
+        let mut buffer = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(unreachable)? {
+            buffer.extend_from_slice(&chunk);
+            if buffer.contains(&b'\n') {
+                break;
+            }
+        }
+        let line = buffer.split(|b| *b == b'\n').next().unwrap_or_default();
+        let body = serde_json::from_slice(line).map_err(|e| Error::node(&self.name, e))?;
+        Ok(self.check(body, false)?["result"].take())
+    }
+
+    /// LND marks a channel active slightly before its router can use it, and payments sent in
+    /// between fail with a misleading "insufficient balance".
+    async fn is_routable(&self, chan_id: &str) -> Result<bool> {
+        if self.routable.lock().await.contains(chan_id) {
+            return Ok(true);
+        }
+        let edge = match self.get(&format!("/v1/graph/edge/{chan_id}")).await {
+            Ok(edge) => edge,
+            // Not in the graph yet.
+            Err(Error::Node { .. }) => return Ok(false),
+            Err(e) => return Err(e),
+        };
+        let known = edge["node1_policy"].is_object() && edge["node2_policy"].is_object();
+        if known {
+            self.routable.lock().await.insert(chan_id.into());
+        }
+        Ok(known)
+    }
+
+    fn channel(&self, raw: &Value, state: ChannelState, peer_key: &str) -> Channel {
+        let outpoint = text(&raw["channel_point"]);
+        Channel {
+            id: outpoint.clone(),
+            funding_outpoint: Some(outpoint),
+            peer_pubkey: text(&raw[peer_key]),
+            capacity_sat: uint(&raw["capacity"]),
+            local_msat: uint(&raw["local_balance"]) * 1000,
+            remote_msat: uint(&raw["remote_balance"]) * 1000,
+            state,
+            opened_by_us: raw["initiator"] == true || raw["initiator"] == "INITIATOR_LOCAL",
+        }
+    }
+}
+
+#[async_trait]
+impl LightningNode for LndNode {
+    async fn info(&self) -> Result<NodeInfo> {
+        let info = self.get("/v1/getinfo").await?;
+        Ok(NodeInfo {
+            pubkey: text(&info["identity_pubkey"]),
+            alias: text(&info["alias"]),
+            version: text(&info["version"]),
+            block_height: uint(&info["block_height"]) as u32,
+            synced: info["synced_to_chain"] == true,
+        })
+    }
+
+    async fn balance(&self) -> Result<Balance> {
+        let chain = self.get("/v1/balance/blockchain").await?;
+        let channels = self.get("/v1/balance/channels").await?;
+        Ok(Balance {
+            onchain_sat: uint(&chain["total_balance"]),
+            onchain_spendable_sat: uint(&chain["confirmed_balance"])
+                .saturating_sub(uint(&chain["reserved_balance_anchor_chan"])),
+            lightning_sat: uint(&channels["local_balance"]["sat"]),
+        })
+    }
+
+    async fn new_address(&self) -> Result<String> {
+        Ok(text(
+            &self.get("/v1/newaddress?type=WITNESS_PUBKEY_HASH").await?["address"],
+        ))
+    }
+
+    async fn connect_peer(&self, pubkey: &str, address: &str) -> Result<()> {
+        let body = json!({ "addr": { "pubkey": pubkey, "host": address }, "perm": false });
+        match self.post("/v1/peers", body).await {
+            Err(Error::Node { message, .. }) if message.contains("already connected") => Ok(()),
+            other => other.map(drop),
+        }
+    }
+
+    async fn open_channel(&self, pubkey: &str, address: &str, capacity_sat: u64) -> Result<()> {
+        self.connect_peer(pubkey, address).await?;
+        let key = hex::decode(pubkey).map_err(|e| Error::invalid(format!("bad pubkey: {e}")))?;
+        let body = json!({
+            "node_pubkey": BASE64.encode(key),
+            "local_funding_amount": capacity_sat.to_string(),
+        });
+        self.post("/v1/channels", body).await.map(drop)
+    }
+
+    async fn channels(&self) -> Result<Vec<Channel>> {
+        let open = self.get("/v1/channels").await?;
+        let pending = self.get("/v1/channels/pending").await?;
+        let mut channels = Vec::new();
+        for raw in array(&open["channels"]) {
+            let state = match raw["active"] == true {
+                false => ChannelState::Inactive,
+                true if self.is_routable(&text(&raw["chan_id"])).await? => ChannelState::Active,
+                true => ChannelState::Pending,
+            };
+            channels.push(self.channel(raw, state, "remote_pubkey"));
+        }
+        for group in [
+            "pending_open_channels",
+            "waiting_close_channels",
+            "pending_force_closing_channels",
+        ] {
+            channels.extend(
+                array(&pending[group])
+                    .iter()
+                    .map(|c| self.channel(&c["channel"], ChannelState::Pending, "remote_node_pub")),
+            );
+        }
+        Ok(channels)
+    }
+
+    async fn close_channel(&self, channel: &Channel, force: bool) -> Result<()> {
+        let (txid, index) = channel
+            .id
+            .split_once(':')
+            .ok_or_else(|| Error::invalid(format!("bad channel id `{}`", channel.id)))?;
+        // Without `no_wait`, LND refuses to close while a payment is still settling.
+        let mode = if force { "force=true" } else { "no_wait=true" };
+        let path = format!("/v1/channels/{txid}/{index}?{mode}");
+        self.first(self.request(Method::DELETE, &path))
+            .await
+            .map(drop)
+    }
+
+    async fn create_invoice(&self, amount_msat: u64, memo: &str) -> Result<Invoice> {
+        let body = json!({ "value_msat": amount_msat.to_string(), "memo": memo });
+        let reply = self.post("/v1/invoices", body).await?;
+        let hash = BASE64
+            .decode(text(&reply["r_hash"]))
+            .map_err(|e| Error::node(&self.name, e))?;
+        Ok(Invoice {
+            bolt11: text(&reply["payment_request"]),
+            payment_hash: hex::encode(hash),
+        })
+    }
+
+    async fn pay_invoice(&self, bolt11: &str) -> Result<Payment> {
+        let request = self.request(Method::POST, "/v2/router/send").json(&json!({
+            "payment_request": bolt11,
+            "timeout_seconds": PAYMENT_TIMEOUT_SECS,
+            // LND's default fee limit is zero, which rules out every multi-hop route.
+            "fee_limit_sat": "100000",
+            "no_inflight_updates": true,
+        }));
+        let result = self.first(request).await?;
+        if result["status"] != "SUCCEEDED" {
+            let reason = text(&result["failure_reason"]);
+            return Err(Error::node(&self.name, format!("payment failed: {reason}")));
+        }
+        Ok(Payment {
+            amount_msat: uint(&result["value_msat"]),
+            fee_msat: uint(&result["fee_msat"]),
+        })
+    }
+}
