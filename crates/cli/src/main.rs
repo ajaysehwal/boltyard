@@ -1,0 +1,478 @@
+use std::{
+    io::{IsTerminal, Write},
+    path::PathBuf,
+    time::Instant,
+};
+
+use anyhow::{Context, bail};
+use boltyard_core::{NetworkSpec, NodeKind};
+use boltyard_engine::{Engine, NetworkState, NodeStatus, default_home};
+use clap::{Parser, Subcommand};
+use futures_util::StreamExt;
+
+/// Lightning networks for local development.
+#[derive(Parser)]
+#[command(version, propagate_version = true)]
+struct Cli {
+    /// Print results as JSON.
+    #[arg(long, global = true)]
+    json: bool,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Create a network from node counts or a file.
+    New {
+        /// Not needed with --file, which has its own name.
+        #[arg(required_unless_present = "file")]
+        name: Option<String>,
+        /// Number of LND nodes.
+        #[arg(long, default_value_t = 0)]
+        lnd: usize,
+        /// Number of Core Lightning nodes.
+        #[arg(long, default_value_t = 0)]
+        cln: usize,
+        /// Number of LDK Server nodes.
+        #[arg(long, default_value_t = 0)]
+        ldk: usize,
+        #[arg(long, conflicts_with_all = ["name", "lnd", "cln", "ldk"])]
+        file: Option<PathBuf>,
+    },
+    /// List networks.
+    Ls,
+    /// Start a network and wait until every node is usable.
+    Up { network: String },
+    /// Stop a network, keeping its data.
+    Down { network: String },
+    /// Delete a network and all of its data.
+    Rm {
+        network: String,
+        /// Do not ask for confirmation.
+        #[arg(long, short)]
+        yes: bool,
+    },
+    /// Show nodes, balances and channels.
+    Status { network: String },
+    /// Add a node to a network: lnd, cln or ldk-server.
+    AddNode {
+        network: String,
+        #[arg(value_parser = parse_kind)]
+        kind: NodeKind,
+        /// The next free name by default.
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Start one node, and bitcoind if needed.
+    StartNode { network: String, node: String },
+    /// Stop one node, keeping its data.
+    StopNode { network: String, node: String },
+    /// Rename a node, keeping its data. It stays stopped until it is started again.
+    RenameNode {
+        network: String,
+        node: String,
+        name: String,
+    },
+    /// Give a node a temporary public address through Cloudflare, for use from a phone.
+    Tunnel {
+        network: String,
+        node: String,
+        /// Close it instead.
+        #[arg(long)]
+        close: bool,
+    },
+    /// Delete one node and its data.
+    RemoveNode {
+        network: String,
+        node: String,
+        /// Do not ask for confirmation.
+        #[arg(long, short)]
+        yes: bool,
+    },
+    /// List published versions of an implementation: bitcoind, lnd or cln.
+    Versions {
+        #[arg(value_parser = parse_kind)]
+        kind: NodeKind,
+    },
+    /// Change the version a node runs, from the next `up`.
+    SetVersion {
+        network: String,
+        node: String,
+        /// Docker image tag, such as v0.22.0-beta.
+        tag: String,
+    },
+    /// Mine blocks.
+    Mine {
+        network: String,
+        #[arg(default_value_t = 1)]
+        blocks: u32,
+    },
+    /// Give a node on-chain coins.
+    Fund {
+        network: String,
+        node: String,
+        #[arg(default_value_t = 10_000_000)]
+        sats: u64,
+    },
+    /// Open a channel and confirm it.
+    Open {
+        network: String,
+        from: String,
+        to: String,
+        #[arg(default_value_t = 1_000_000)]
+        sats: u64,
+    },
+    /// Close a channel by its funding outpoint.
+    Close {
+        network: String,
+        node: String,
+        outpoint: String,
+        #[arg(long)]
+        force: bool,
+    },
+    /// Create an invoice.
+    Invoice {
+        network: String,
+        node: String,
+        sats: u64,
+        #[arg(long, default_value = "")]
+        memo: String,
+    },
+    /// Pay an invoice.
+    Pay {
+        network: String,
+        node: String,
+        invoice: String,
+    },
+    /// Print a node's logs.
+    Logs {
+        network: String,
+        node: String,
+        #[arg(long, default_value_t = 100)]
+        tail: u32,
+        #[arg(long, short)]
+        follow: bool,
+    },
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "warn,boltyard_runtime=info".into()),
+        )
+        .with_writer(std::io::stderr)
+        .without_time()
+        .with_target(false)
+        .init();
+    let Cli { json, command } = Cli::parse();
+    let engine = Engine::new(&default_home()?).await?;
+    run(&engine, command, json).await
+}
+
+fn parse_kind(text: &str) -> Result<NodeKind, String> {
+    serde_json::from_value(text.into()).map_err(|e| e.to_string())
+}
+
+async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()> {
+    match command {
+        Command::New {
+            name,
+            lnd,
+            cln,
+            ldk,
+            file,
+        } => {
+            let spec = match (file, name) {
+                (Some(path), _) => {
+                    let text = std::fs::read_to_string(&path)
+                        .with_context(|| format!("reading {}", path.display()))?;
+                    let spec = NetworkSpec::from_toml(&text)?;
+                    engine.create(&spec)?;
+                    spec
+                }
+                (None, Some(name)) => {
+                    let counts = [
+                        (NodeKind::Lnd, lnd),
+                        (NodeKind::Cln, cln),
+                        (NodeKind::LdkServer, ldk),
+                    ];
+                    let spec = engine.draft(&name, &counts)?;
+                    engine.create(&spec)?;
+                    spec
+                }
+                (None, None) => bail!("give a name or --file"),
+            };
+            done(json, &spec, || {
+                let names: Vec<_> = spec.nodes.iter().map(|n| n.name.as_str()).collect();
+                format!("created {} with {}", spec.name, names.join(", "))
+            })
+        }
+        Command::Ls => {
+            let networks = engine.list().await?;
+            let lines = networks
+                .iter()
+                .map(|n| format!("{:<24}{}/{} running", n.name, n.running, n.nodes))
+                .collect::<Vec<_>>();
+            done(json, &networks, || lines.join("\n"))
+        }
+        Command::Up { network } => {
+            let started = Instant::now();
+            engine.up(&network).await?;
+            let seconds = started.elapsed().as_secs_f32();
+            let result = serde_json::json!({ "network": network, "seconds": seconds });
+            done(json, &result, || format!("{network} is up ({seconds:.1}s)"))
+        }
+        Command::Versions { kind } => {
+            let versions = engine.available_versions(kind).await?;
+            done(json, &versions, || versions.join("\n"))
+        }
+        Command::SetVersion { network, node, tag } => {
+            engine.set_node_version(&network, &node, &tag)?;
+            let result = serde_json::json!({ "network": network, "node": node, "version": tag });
+            done(json, &result, || {
+                format!("{node} will run {tag} after `boltyard up {network}`")
+            })
+        }
+        Command::Down { network } => {
+            engine.down(&network).await?;
+            done(json, &serde_json::json!({ "network": network }), || {
+                format!("{network} stopped")
+            })
+        }
+        Command::Rm { network, yes } => {
+            engine.spec(&network)?;
+            if !yes && !confirm(&format!("Delete `{network}` and all of its data?"))? {
+                bail!("cancelled");
+            }
+            engine.remove(&network).await?;
+            done(json, &serde_json::json!({ "network": network }), || {
+                format!("{network} deleted")
+            })
+        }
+        Command::AddNode {
+            network,
+            kind,
+            name,
+        } => {
+            let taken: Vec<_> = engine
+                .spec(&network)?
+                .nodes
+                .into_iter()
+                .map(|n| n.name)
+                .collect();
+            let mut node = engine.draft_node(kind, &taken)?;
+            node.name = name.unwrap_or(node.name);
+            engine.add_node(&network, node.clone())?;
+            done(json, &node, || {
+                format!("added {}, start it with `boltyard up {network}`", node.name)
+            })
+        }
+        Command::StartNode { network, node } => {
+            engine.start_node(&network, &node).await?;
+            done(json, &serde_json::json!({ "node": node }), || {
+                format!("{node} started")
+            })
+        }
+        Command::StopNode { network, node } => {
+            engine.stop_node(&network, &node).await?;
+            done(json, &serde_json::json!({ "node": node }), || {
+                format!("{node} stopped")
+            })
+        }
+        Command::RenameNode {
+            network,
+            node,
+            name,
+        } => {
+            engine.rename_node(&network, &node, &name).await?;
+            done(json, &serde_json::json!({ "node": name }), || {
+                format!("{node} is now {name}")
+            })
+        }
+        Command::Tunnel {
+            network,
+            node,
+            close: true,
+        } => {
+            engine.close_tunnel(&network, &node).await?;
+            done(json, &serde_json::json!({ "node": node }), || {
+                format!("the tunnel to {node} is closed")
+            })
+        }
+        Command::Tunnel { network, node, .. } => {
+            let tunnel = engine.open_tunnel(&network, &node).await?;
+            done(json, &tunnel, || {
+                format!(
+                    "Wallet link: {}\nREST URL: {}\n{}: {}",
+                    tunnel.link, tunnel.url, tunnel.secret.label, tunnel.secret.value
+                )
+            })
+        }
+        Command::RemoveNode { network, node, yes } => {
+            engine.spec(&network)?.node(&node)?;
+            if !yes && !confirm(&format!("Delete `{node}` and all of its data?"))? {
+                bail!("cancelled");
+            }
+            engine.remove_node(&network, &node).await?;
+            done(json, &serde_json::json!({ "node": node }), || {
+                format!("{node} deleted")
+            })
+        }
+        Command::Status { network } => {
+            let state = engine.state(&network).await?;
+            done(json, &state, || render(&state))
+        }
+        Command::Mine { network, blocks } => {
+            let height = engine.mine(&network, blocks).await?;
+            done(json, &serde_json::json!({ "height": height }), || {
+                format!("height {height}")
+            })
+        }
+        Command::Fund {
+            network,
+            node,
+            sats,
+        } => {
+            engine.fund(&network, &node, sats).await?;
+            done(json, &serde_json::json!({ "sats": sats }), || {
+                format!("{node} received {sats} sat")
+            })
+        }
+        Command::Open {
+            network,
+            from,
+            to,
+            sats,
+        } => {
+            let channel = engine.open_channel(&network, &from, &to, sats).await?;
+            let outpoint = channel.funding_outpoint.clone().unwrap_or_default();
+            done(json, &channel, || {
+                format!("{from} -> {to} open: {outpoint}")
+            })
+        }
+        Command::Close {
+            network,
+            node,
+            outpoint,
+            force,
+        } => {
+            engine
+                .close_channel(&network, &node, &outpoint, force)
+                .await?;
+            done(json, &serde_json::json!({ "closed": outpoint }), || {
+                format!("closed {outpoint}")
+            })
+        }
+        Command::Invoice {
+            network,
+            node,
+            sats,
+            memo,
+        } => {
+            let msat = sats.checked_mul(1000).context("amount is too large")?;
+            let invoice = engine.create_invoice(&network, &node, msat, &memo).await?;
+            done(json, &invoice, || invoice.bolt11.clone())
+        }
+        Command::Pay {
+            network,
+            node,
+            invoice,
+        } => {
+            let payment = engine.pay_invoice(&network, &node, &invoice).await?;
+            done(json, &payment, || {
+                format!(
+                    "paid {} msat, fee {} msat",
+                    payment.amount_msat, payment.fee_msat
+                )
+            })
+        }
+        Command::Logs {
+            network,
+            node,
+            tail,
+            follow,
+        } => {
+            let mut lines = engine.logs(&network, &node, tail, follow)?;
+            let mut out = std::io::stdout().lock();
+            while let Some(line) = lines.next().await {
+                write!(out, "{}", line?)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+fn done(
+    json: bool,
+    value: &impl serde::Serialize,
+    text: impl FnOnce() -> String,
+) -> anyhow::Result<()> {
+    let output = if json {
+        serde_json::to_string_pretty(value)?
+    } else {
+        text()
+    };
+    if !output.is_empty() {
+        writeln!(std::io::stdout(), "{output}")?;
+    }
+    Ok(())
+}
+
+fn confirm(question: &str) -> anyhow::Result<bool> {
+    if !std::io::stdin().is_terminal() {
+        bail!("not a terminal, pass --yes to confirm");
+    }
+    eprint!("{question} [y/N] ");
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    Ok(answer.trim().eq_ignore_ascii_case("y"))
+}
+
+fn render(state: &NetworkState) -> String {
+    let mut lines = vec![format!(
+        "{:<16}{:<10}{:>8}{:>16}{:>16}",
+        "NODE", "STATUS", "HEIGHT", "ON-CHAIN SAT", "LIGHTNING SAT"
+    )];
+    for node in &state.nodes {
+        let status = match node.status {
+            NodeStatus::Stopped => "stopped",
+            NodeStatus::Starting => "starting",
+            NodeStatus::Running => "running",
+        };
+        let height = node
+            .block_height
+            .map_or_else(|| "-".into(), |h| h.to_string());
+        let balance = node.balance;
+        lines.push(format!(
+            "{:<16}{status:<10}{height:>8}{:>16}{:>16}",
+            node.name, balance.onchain_sat, balance.lightning_sat
+        ));
+        lines.extend(node.error.iter().map(|e| format!("  {e}")));
+        lines.extend(node.channels.iter().filter(|c| c.opened_by_us).map(|c| {
+            let peer = state
+                .nodes
+                .iter()
+                .find(|n| n.info.as_ref().is_some_and(|i| i.pubkey == c.peer_pubkey))
+                .map_or(c.peer_pubkey.as_str(), |n| &n.name);
+            let state = format!("{:?}", c.state).to_lowercase();
+            let (local, remote) = (c.local_msat / 1000, c.remote_msat / 1000);
+            format!("  -> {peer:<12}{state:<10}{local} | {remote}")
+        }));
+    }
+    lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    use super::*;
+
+    #[test]
+    fn arguments_do_not_conflict() {
+        Cli::command().debug_assert();
+    }
+}
