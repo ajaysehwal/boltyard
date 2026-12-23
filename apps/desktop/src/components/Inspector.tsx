@@ -64,7 +64,7 @@ export function NodeInspector({ network, node, peers, links, tab: picked, onTab,
         <h2 className="truncate text-[15px] font-semibold">{node.name}</h2>
         <KindMark kind={node.kind} />
         <span className="flex-1" />
-        <IconButton icon={SquareTerminal} label={`Open ${kinds[node.kind].cli} terminal`} disabled={node.status === "stopped"} onClick={() => onDock("terminal", node.name)} />
+        <IconButton icon={SquareTerminal} label="Open terminal" disabled={node.status === "stopped"} onClick={() => onDock("terminal", node.name)} />
         <IconButton icon={ScrollText} label="Show logs" onClick={() => onDock("logs", node.name)} />
         <IconButton icon={X} label="Close panel" onClick={onClose} />
       </header>
