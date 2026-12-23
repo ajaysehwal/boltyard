@@ -98,6 +98,7 @@ docker build -t boltyard/ldk-server:e355309 images/ldk-server
 ## Configuration
 
 Networks are stored in `~/.boltyard/networks`, and default versions in `~/.boltyard/settings.toml`.
+`~/.boltyard/seen` holds what nodes last reported, so that channels stay visible while nodes are stopped.
 Set `BOLTYARD_HOME` to use another folder. Changes apply the next time a node starts.
 
 ```toml
