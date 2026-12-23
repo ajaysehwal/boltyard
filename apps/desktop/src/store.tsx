@@ -1,0 +1,127 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { api, onEvent } from "./api";
+import type { NodeKind } from "./bindings/NodeKind";
+
+interface Toast {
+  id: number;
+  text: string;
+  error: boolean;
+}
+
+const ToastContext = createContext<(text: string, error?: boolean) => void>(() => {});
+export const useToast = () => useContext(ToastContext);
+
+let nextToast = 0;
+
+export function ToastProvider({ children }: { children: ReactNode }) {
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const dismiss = useCallback((id: number) => setToasts((all) => all.filter((t) => t.id !== id)), []);
+  const show = useCallback(
+    (text: string, error = false) => {
+      const id = nextToast++;
+      setToasts((all) => [...all.slice(-3), { id, text, error }]);
+      // Errors stay until dismissed: they are often long and worth copying.
+      if (!error) setTimeout(() => dismiss(id), 3500);
+    },
+    [dismiss],
+  );
+  return (
+    <ToastContext value={show}>
+      {children}
+      <div role="status" className="fixed right-4 bottom-4 z-50 flex w-90 flex-col gap-2">
+        {toasts.map((t) => (
+          <button
+            type="button"
+            key={t.id}
+            title="Dismiss"
+            onClick={() => dismiss(t.id)}
+            className={`max-h-48 text-[13px] overflow-auto rounded-lg border bg-raised px-3.5 py-2.5 text-left break-words whitespace-pre-wrap shadow-lg select-text ${t.error ? "border-danger/60" : "border-line"}`}
+          >
+            {t.text}
+          </button>
+        ))}
+      </div>
+    </ToastContext>
+  );
+}
+
+export const useNetworks = () => useQuery({ queryKey: ["networks"], queryFn: api.list, refetchInterval: 5000 });
+
+export const useNetwork = (name: string) =>
+  useQuery({ queryKey: ["network", name], queryFn: () => api.state(name), refetchInterval: 2000 });
+
+export const useImages = () => useQuery({ queryKey: ["images"], queryFn: api.images });
+
+export const useSpec = (network: string) => useQuery({ queryKey: ["spec", network], queryFn: () => api.spec(network) });
+
+export const useCredentials = (network: string, node: string, enabled: boolean) =>
+  useQuery({ queryKey: ["credentials", network, node], queryFn: () => api.credentials(network, node), enabled });
+
+/** Polls while the tunnel is opening, because its address takes a while to work. */
+export const useTunnel = (network: string, node: string, enabled: boolean) =>
+  useQuery({
+    queryKey: ["tunnel", network, node],
+    queryFn: () => api.tunnel(network, node),
+    enabled,
+    refetchInterval: (query) => (query.state.data ? false : 2000),
+  });
+
+export const useVersions = (kind: NodeKind) =>
+  useQuery({ queryKey: ["versions", kind], queryFn: () => api.availableVersions(kind), staleTime: 600_000, retry: false });
+
+export function useCopy() {
+  const toast = useToast();
+  return (label: string, value: string) =>
+    navigator.clipboard.writeText(value).then(() => toast(`${label} copied`), (e) => toast(String(e), true));
+}
+
+/** Refetches as soon as the engine reports a change, so polling is only a safety net. */
+export function useEngineEvents() {
+  const client = useQueryClient();
+  useEffect(() => {
+    const stop = onEvent(({ network }) => {
+      client.invalidateQueries({ queryKey: ["networks"] });
+      client.invalidateQueries({ queryKey: ["network", network] });
+    });
+    return () => void stop.then((unlisten) => unlisten());
+  }, [client]);
+}
+
+/** Runs an engine call, then refreshes everything and reports the outcome. */
+export function useAction<Args extends unknown[], Result>(
+  call: (...args: Args) => Promise<Result>,
+  success?: string | ((result: Result) => string),
+) {
+  const client = useQueryClient();
+  const toast = useToast();
+  const { mutate, isPending } = useMutation({
+    mutationFn: (args: Args) => call(...args),
+    onSuccess: (result) => {
+      if (success) toast(typeof success === "string" ? success : success(result));
+    },
+    onError: (error) => toast(String(error), true),
+    // Published versions come from the internet and no action here changes them.
+    onSettled: () => client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "versions" }),
+  });
+  return useMemo(
+    () => ({
+      pending: isPending,
+      run: (args: Args, then?: (result: Result) => void) => mutate(args, { onSuccess: then }),
+    }),
+    [mutate, isPending],
+  );
+}
+
+/** State that survives restarts. Falls back to the default when the stored value is unreadable. */
+export function useStored<T>(key: string, initial: T) {
+  const [value, setValue] = useState<T>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(key) ?? "") as T;
+    } catch {
+      return initial;
+    }
+  });
+  useEffect(() => localStorage.setItem(key, JSON.stringify(value)), [key, value]);
+  return [value, setValue] as const;
+}

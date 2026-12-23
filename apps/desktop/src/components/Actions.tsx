@@ -1,0 +1,145 @@
+import { ArrowDownToLine, ArrowUpRight, Cable, type LucideIcon, QrCode } from "lucide-react";
+import { type ReactNode, useState } from "react";
+import { api } from "../api";
+import { usePreferences } from "../preferences";
+import { useAction, useStored } from "../store";
+import { Amount, Button, CopyRow, Dialog, Field, Fold, Select, sats } from "../ui";
+import { QrToggle } from "./Qr";
+
+interface FormProps {
+  submit: string;
+  busy: boolean;
+  disabled?: boolean;
+  onSubmit: () => void;
+  children: ReactNode;
+}
+
+/** One operation: its inputs, then a full-width button that says what it does. */
+export function ActionForm({ submit, busy, disabled, onSubmit, children }: FormProps) {
+  return (
+    <form
+      className="flex flex-col gap-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSubmit();
+      }}
+    >
+      {children}
+      <Button type="submit" variant="primary" busy={busy} disabled={disabled}>
+        {submit}
+      </Button>
+    </form>
+  );
+}
+
+interface ActionProps {
+  network: string;
+  node: string;
+  /** Other Lightning nodes of the network. */
+  peers: string[];
+  /** Called when there is nothing left to do or to show. */
+  onDone?: () => void;
+}
+
+/** What a Lightning node can do. The panel and the node menu show the same forms. */
+export const actions = {
+  "Create invoice": { icon: QrCode, Form: Receive },
+  "Pay invoice": { icon: ArrowUpRight, Form: Pay },
+  "Open channel": { icon: Cable, Form: OpenChannel },
+  "Deposit on-chain": { icon: ArrowDownToLine, Form: Deposit },
+} satisfies Record<string, { icon: LucideIcon; Form: (props: ActionProps) => ReactNode }>;
+
+export type ActionName = keyof typeof actions;
+export const actionNames = Object.keys(actions) as ActionName[];
+
+export function Actions(props: ActionProps) {
+  const [open, setOpen] = useStored<string | null>("action", "Create invoice");
+  return actionNames.map((name) => {
+    const { icon, Form } = actions[name];
+    return (
+      <Fold key={name} title={name} icon={icon} open={open === name} onToggle={() => setOpen(open === name ? null : name)}>
+        <Form {...props} />
+      </Fold>
+    );
+  });
+}
+
+export function ActionDialog({ action, onClose, ...props }: ActionProps & { action: ActionName; onClose: () => void }) {
+  const { Form } = actions[action];
+  return (
+    <Dialog title={`${action} · ${props.node}`} onClose={onClose}>
+      <div className="p-5">
+        <Form {...props} onDone={onClose} />
+      </div>
+    </Dialog>
+  );
+}
+
+function Pay({ network, node, onDone }: ActionProps) {
+  const [bolt11, setBolt11] = useState("");
+  const pay = useAction(api.payInvoice, (p) => `Paid ${sats(p.amount_msat / 1000)} sat, fee ${sats(p.fee_msat)} msat`);
+  return (
+    <ActionForm submit="Pay" busy={pay.pending} disabled={!bolt11.trim()} onSubmit={() => pay.run([network, node, bolt11.trim()], () => (setBolt11(""), onDone?.()))}>
+      <Field label="Invoice" placeholder="lnbcrt…" value={bolt11} onChange={(e) => setBolt11(e.target.value)} />
+    </ActionForm>
+  );
+}
+
+function Receive({ network, node }: ActionProps) {
+  const [{ invoiceSat }] = usePreferences();
+  const [amount, setAmount] = useState(invoiceSat);
+  const [memo, setMemo] = useState("");
+  const [created, setCreated] = useState<string>();
+  const invoice = useAction(api.createInvoice);
+  if (created) {
+    return (
+      <div className="flex flex-col gap-3">
+        <p>
+          <span className="font-semibold tabular-nums">{sats(amount)} sat</span> to {node}
+          {memo && <span className="block break-words text-muted">{memo}</span>}
+        </p>
+        <CopyRow label="Invoice" value={created} />
+        {/* Uppercase makes a coarser code that scans more easily. Invoices ignore case. */}
+        <QrToggle label={`QR code of an invoice for ${sats(amount)} sat`} value={created.toUpperCase()} />
+        <Button onClick={() => setCreated(undefined)}>New invoice</Button>
+      </div>
+    );
+  }
+  return (
+    <ActionForm submit="Create invoice" busy={invoice.pending} onSubmit={() => invoice.run([network, node, amount, memo], (i) => setCreated(i.bolt11))}>
+      <Amount label="Amount" value={amount} onChange={setAmount} />
+      <Field label="Memo (optional)" value={memo} maxLength={200} onChange={(e) => setMemo(e.target.value)} />
+    </ActionForm>
+  );
+}
+
+function OpenChannel({ network, node, peers, onDone }: ActionProps) {
+  const [{ channelSat }] = usePreferences();
+  const [picked, setPicked] = useState("");
+  const [capacity, setCapacity] = useState(channelSat);
+  // The picked node can be removed while this form is open.
+  const peer = peers.includes(picked) ? picked : peers[0];
+  const open = useAction(api.openChannel, `Channel ${node} → ${peer} is ready`);
+  if (!peer) return <p className="text-muted">Add another Lightning node to open a channel.</p>;
+  return (
+    <ActionForm submit="Open channel" busy={open.pending} onSubmit={() => open.run([network, node, peer, capacity], onDone)}>
+      <Select label="To" value={peer} onChange={(e) => setPicked(e.target.value)}>
+        {peers.map((p) => (
+          <option key={p}>{p}</option>
+        ))}
+      </Select>
+      <Amount label="Capacity" min={20_000} value={capacity} onChange={setCapacity} />
+    </ActionForm>
+  );
+}
+
+function Deposit({ network, node, onDone }: ActionProps) {
+  const [{ depositSat }] = usePreferences();
+  const [amount, setAmount] = useState(depositSat);
+  const fund = useAction(api.fund, `${node} funded`);
+  return (
+    <ActionForm submit="Deposit" busy={fund.pending} onSubmit={() => fund.run([network, node, amount], onDone)}>
+      <Amount label="Amount" min={1000} value={amount} onChange={setAmount} />
+    </ActionForm>
+  );
+}

@@ -1,0 +1,116 @@
+import { Channel as Stream, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type { Channel } from "./bindings/Channel";
+import type { Credential } from "./bindings/Credential";
+import type { Event } from "./bindings/Event";
+import type { ImageSettings } from "./bindings/ImageSettings";
+import type { Invoice } from "./bindings/Invoice";
+import type { NetworkSpec } from "./bindings/NetworkSpec";
+import type { NetworkState } from "./bindings/NetworkState";
+import type { NetworkSummary } from "./bindings/NetworkSummary";
+import type { NodeKind } from "./bindings/NodeKind";
+import type { NodeSpec } from "./bindings/NodeSpec";
+import type { Payment } from "./bindings/Payment";
+import type { Tunnel } from "./bindings/Tunnel";
+
+/** The only place that talks to the Rust side. */
+export const api = {
+  list: () => invoke<NetworkSummary[]>("list"),
+  create: (spec: NetworkSpec) => invoke<void>("create", { spec }),
+  /** A network that is planned but not created, with names and versions from the settings. */
+  draft: (name: string, counts: [NodeKind, number][]) => invoke<NetworkSpec>("draft", { name, counts }),
+  draftNode: (kind: NodeKind, taken: string[]) => invoke<NodeSpec>("draft_node", { kind, taken }),
+  spec: (network: string) => invoke<NetworkSpec>("spec", { network }),
+  addNode: (network: string, node: NodeSpec) => invoke<void>("add_node", { network, node }),
+  configureNode: (network: string, node: NodeSpec) => invoke<void>("configure_node", { network, node }),
+  removeNode: (network: string, node: string) => invoke<void>("remove_node", { network, node }),
+  startNode: (network: string, node: string) => invoke<void>("start_node", { network, node }),
+  stopNode: (network: string, node: string) => invoke<void>("stop_node", { network, node }),
+  restartNode: (network: string, node: string) => invoke<void>("restart_node", { network, node }),
+  /** Leaves the node stopped. */
+  renameNode: (network: string, node: string, name: string) => invoke<void>("rename_node", { network, node, name }),
+  state: (network: string) => invoke<NetworkState>("network_state", { network }),
+  up: (network: string) => invoke<void>("up", { network }),
+  down: (network: string) => invoke<void>("down", { network }),
+  remove: (network: string) => invoke<void>("remove", { network }),
+  mine: (network: string, blocks: number) => invoke<number>("mine", { network, blocks }),
+  fund: (network: string, node: string, sats: number) =>
+    invoke<void>("fund", { network, node, sats }),
+  openChannel: (network: string, from: string, to: string, sats: number) =>
+    invoke<Channel>("open_channel", { network, from, to, sats }),
+  closeChannel: (network: string, node: string, outpoint: string, force: boolean) =>
+    invoke<void>("close_channel", { network, node, outpoint, force }),
+  createInvoice: (network: string, node: string, sats: number, memo: string) =>
+    invoke<Invoice>("create_invoice", { network, node, sats, memo }),
+  payInvoice: (network: string, node: string, bolt11: string) =>
+    invoke<Payment>("pay_invoice", { network, node, bolt11 }),
+  /** Null without a tunnel, and until its address works. */
+  tunnel: (network: string, node: string) => invoke<Tunnel | null>("tunnel", { network, node }),
+  openTunnel: (network: string, node: string) => invoke<Tunnel>("open_tunnel", { network, node }),
+  closeTunnel: (network: string, node: string) => invoke<void>("close_tunnel", { network, node }),
+  credentials: (network: string, node: string) => invoke<Credential[]>("credentials", { network, node }),
+  images: () => invoke<ImageSettings[]>("images"),
+  availableVersions: (kind: NodeKind) => invoke<string[]>("available_versions", { kind }),
+  setDefaultVersion: (kind: NodeKind, version: string | null) =>
+    invoke<void>("set_default_version", { kind, version }),
+  pull: (kind: NodeKind, version: string) => invoke<void>("pull", { kind, version }),
+};
+
+export const onEvent = (handler: (event: Event) => void) =>
+  listen<Event>("engine", ({ payload }) => handler(payload));
+
+let nextStream = 0;
+
+/** Follows a node's logs until the returned function is called. */
+export function followLogs(
+  network: string,
+  node: string,
+  onLines: (lines: string[]) => void,
+  onError: (error: unknown) => void,
+): () => void {
+  const id = nextStream++;
+  const lines = new Stream<string[]>();
+  let open = true;
+  lines.onmessage = (batch) => open && onLines(batch);
+  const started = invoke<void>("start_logs", { id, network, node, lines });
+  started.catch((e) => open && onError(e));
+  return () => {
+    open = false;
+    // Waiting for the start call means a stop can never overtake it and leak the stream.
+    started.then(() => invoke("stop_logs", { id })).catch(() => {});
+  };
+}
+
+export interface TerminalSession {
+  write: (data: string) => void;
+  resize: (columns: number, rows: number) => void;
+  close: () => void;
+}
+
+/** Opens a shell in a node's container. `onOutput` gets an empty chunk when the shell ends. */
+export function openTerminal(
+  network: string,
+  node: string,
+  onOutput: (chunk: Uint8Array) => void,
+  onError: (error: unknown) => void,
+): TerminalSession {
+  const id = nextStream++;
+  const output = new Stream<ArrayBuffer>();
+  let open = true;
+  output.onmessage = (chunk) => open && onOutput(new Uint8Array(chunk));
+  // Chaining keeps keystrokes in order, and nothing overtakes the opening call.
+  let last: Promise<unknown> = invoke<void>("open_terminal", { id, network, node, output });
+  const then = (command: string, args = {}) => {
+    last = last.then(() => invoke(command, { id, ...args }));
+    last.catch((e) => open && onError(e));
+  };
+  last.catch((e) => open && onError(e));
+  return {
+    write: (data) => then("write_terminal", { data }),
+    resize: (columns, rows) => then("resize_terminal", { columns, rows }),
+    close: () => {
+      open = false;
+      last.catch(() => {}).then(() => invoke("close_terminal", { id })).catch(() => {});
+    },
+  };
+}

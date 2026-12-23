@@ -1,0 +1,155 @@
+@import "tailwindcss";
+@import "@xyflow/react/dist/base.css";
+
+/* Every colour in the app comes from here. Components never use raw values, so a theme is just
+   another set of these variables. */
+:root {
+  color-scheme: light dark;
+  --canvas: light-dark(#f6f6f7, #0c0d10);
+  --surface: light-dark(#ffffff, #131418);
+  --raised: light-dark(#ffffff, #1b1d22);
+  --hover: light-dark(#efeff1, #24262d);
+  --line: light-dark(#e2e3e7, #272a31);
+  --line-strong: light-dark(#cdcfd6, #3a3e48);
+  --text: light-dark(#17181c, #eeeff2);
+  --muted: light-dark(#5f636e, #979ba7);
+  --accent: light-dark(#2f6bde, #6b9bff);
+  --on-accent: light-dark(#ffffff, #0c0d10);
+  --ok: light-dark(#1a7f4b, #46c28a);
+  --warn: light-dark(#a15c07, #e5a43b);
+  --danger: light-dark(#c4283c, #f4707f);
+  --bitcoin: light-dark(#b85c00, #f2a24b);
+  --lnd: light-dark(#6d4bd1, #a78bfa);
+  --cln: light-dark(#0b7a80, #4fc4c9);
+  --ldk: light-dark(#a8326b, #ee86b7);
+}
+[data-accent="blue"] {
+  --accent: light-dark(#2f6bde, #6b9bff);
+}
+[data-accent="violet"] {
+  --accent: light-dark(#6d4bd1, #a78bfa);
+}
+[data-accent="teal"] {
+  --accent: light-dark(#0b7a80, #4fc4c9);
+}
+[data-accent="orange"] {
+  --accent: light-dark(#b34e06, #f2a24b);
+}
+[data-accent="pink"] {
+  --accent: light-dark(#b8326f, #ee86b7);
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-hover: var(--hover);
+  --color-line: var(--line);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-on-accent: var(--on-accent);
+  --color-line-strong: var(--line-strong);
+  --color-bitcoin: var(--bitcoin);
+  --color-lnd: var(--lnd);
+  --color-cln: var(--cln);
+  --color-ldk: var(--ldk);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-danger: var(--danger);
+  --font-sans: -apple-system, "Segoe UI Variable", "Segoe UI", "Cantarell", "Ubuntu", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    background: var(--canvas);
+    color: var(--text);
+    font-size: 13px;
+    line-height: 1.45;
+    overflow: hidden;
+    user-select: none;
+    cursor: default;
+    -webkit-font-smoothing: antialiased;
+  }
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  dialog {
+    margin: auto;
+  }
+  dialog::backdrop {
+    background: rgb(0 0 0 / 0.5);
+  }
+}
+
+.react-flow {
+  --xy-background-color: var(--canvas);
+  --xy-background-pattern-color: var(--line);
+}
+.react-flow__handle {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 2px solid var(--muted);
+  transition: border-color 120ms;
+}
+.react-flow__handle:hover {
+  border-color: var(--accent);
+}
+.react-flow__attribution {
+  background: transparent;
+  color: var(--muted);
+}
+
+.react-flow__controls {
+  display: flex;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: none;
+}
+.react-flow__controls-button {
+  width: 28px;
+  height: 28px;
+  background: var(--surface);
+  color: var(--muted);
+  border: 0;
+}
+.react-flow__controls-button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.accent-swatch {
+  background: var(--accent);
+}
+
+[cmdk-item][data-selected="true"] {
+  background: var(--hover);
+}
+[cmdk-group-heading] {
+  padding: 8px 10px 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

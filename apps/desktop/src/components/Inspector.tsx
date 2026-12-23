@@ -1,0 +1,215 @@
+import { Globe, ScrollText, SquareTerminal, X } from "lucide-react";
+import { useState } from "react";
+import { api } from "../api";
+import type { NodeState } from "../bindings/NodeState";
+import type { Link } from "../graph";
+import { useAction, useCredentials, useTunnel } from "../store";
+import { Amount, Button, CopyRow, IconButton, KindMark, kinds, Row, Section, StatusDot, sats, Tabs } from "../ui";
+import { ActionForm, Actions } from "./Actions";
+import { Config } from "./Config";
+import type { DockTab } from "./Dock";
+import { QrToggle } from "./Qr";
+
+const portNames: Partial<Record<number, string>> = {
+  9735: "Peer address",
+  10009: "gRPC",
+  8080: "REST",
+  3010: "REST",
+  9736: "gRPC",
+  3536: "gRPC",
+  18443: "RPC",
+  28334: "ZMQ blocks",
+  28335: "ZMQ transactions",
+};
+
+const tabs = ["info", "connect", "actions", "config"] as const;
+export type InspectorTab = (typeof tabs)[number];
+
+interface NodeProps {
+  network: string;
+  node: NodeState;
+}
+
+interface InspectorProps extends NodeProps {
+  /** Other Lightning nodes of the network. */
+  peers: string[];
+  links: Link[];
+  tab: InspectorTab;
+  onTab: (tab: InspectorTab) => void;
+  onChannel: (id: string) => void;
+  onDock: (type: DockTab["type"], node: string) => void;
+  onClose: () => void;
+}
+
+
+export function NodeInspector({ network, node, peers, links, tab, onTab, onChannel, onDock, onClose }: InspectorProps) {
+  const running = node.status === "running";
+  return (
+    <>
+      <header className="flex items-center gap-2.5 pt-3.5 pr-2.5 pb-1.5 pl-4">
+        <StatusDot status={node.status} />
+        <h2 className="truncate text-[15px] font-semibold">{node.name}</h2>
+        <KindMark kind={node.kind} />
+        <span className="flex-1" />
+        <IconButton icon={SquareTerminal} label={`Open ${kinds[node.kind].cli} terminal`} disabled={node.status === "stopped"} onClick={() => onDock("terminal", node.name)} />
+        <IconButton icon={ScrollText} label="Show logs" onClick={() => onDock("logs", node.name)} />
+        <IconButton icon={X} label="Close panel" onClick={onClose} />
+      </header>
+      <Tabs label={node.name} tabs={tabs} value={tab} onChange={onTab} />
+      <div role="tabpanel" aria-label={tab} className="min-h-0 flex-1 overflow-y-auto">
+        {node.error && <p className="border-b border-line px-4 py-3 break-words text-warn select-text">{node.error}</p>}
+        {tab === "info" && <Info node={node} links={links} onChannel={onChannel} />}
+        {tab === "config" && <Config network={network} node={node.name} running={node.status !== "stopped"} />}
+        {(tab === "connect" || tab === "actions") && !running && <p className="p-4 text-muted">Start this node to use it.</p>}
+        {tab === "connect" && running && <Connect network={network} node={node} />}
+        {tab === "actions" && running && (node.kind === "bitcoind" ? <Miner network={network} /> : <Actions network={network} node={node.name} peers={peers} />)}
+      </div>
+    </>
+  );
+}
+
+function Info({ node, links, onChannel }: Pick<InspectorProps, "node" | "links" | "onChannel">) {
+  return (
+    <>
+      <Section title="Balance">
+        {node.kind !== "bitcoind" && <Row label="Lightning">{sats(node.balance.lightning_sat)} sat</Row>}
+        <Row label="On-chain">{sats(node.balance.onchain_sat)} sat</Row>
+        <Row label="Spendable on-chain">{sats(node.balance.onchain_spendable_sat)} sat</Row>
+      </Section>
+      {node.kind !== "bitcoind" && (
+        <Section title="Channels">
+          {links.length ? (
+            <ul className="-mx-2 flex flex-col">
+              {links.map((l) => {
+                const outgoing = l.from === node.name;
+                const mine = outgoing ? l.channel.local_msat : l.channel.remote_msat;
+                return (
+                  <li key={l.id}>
+                    <button type="button" onClick={() => onChannel(l.id)} className="flex h-8 w-full items-center gap-2 rounded-md px-2 hover:bg-hover">
+                      <span className="flex-1 truncate text-left">{outgoing ? l.to : l.from}</span>
+                      <span className="text-muted tabular-nums">{l.channel.state === "active" ? `${sats(mine / 1000)} / ${sats(l.channel.capacity_sat)}` : l.channel.state}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="text-muted">No channels yet. Drag from this node to another to open one.</p>
+          )}
+        </Section>
+      )}
+      <Section title="Node">
+        <Row label="Implementation">{kinds[node.kind].label}</Row>
+        <Row label="Status">{node.status}</Row>
+        {node.block_height !== null && <Row label="Block height">{sats(node.block_height)}</Row>}
+        <Row label="Version">{node.version}</Row>
+        {node.info && <CopyRow label="Public key" value={node.info.pubkey} />}
+      </Section>
+    </>
+  );
+}
+
+/** A public address for the node, so a phone can use it from any network. */
+function RemoteAccess({ network, node }: NodeProps) {
+  const open = useAction(api.openTunnel, `${node.name} can be reached from anywhere`);
+  const close = useAction(api.closeTunnel, `The tunnel to ${node.name} is closed`);
+  const tunnel = useTunnel(network, node.name, node.tunnel).data;
+  if (node.tunnel && tunnel) {
+    return (
+      <Section title="Use from a phone">
+        <p className="text-muted">Scan or paste the link in a wallet that supports it, such as Zeus. Anyone who has it controls this node.</p>
+        <QrToggle label={`QR code to connect a wallet to ${node.name}`} value={tunnel.link} />
+        <CopyRow label="Wallet link" value={tunnel.link} />
+        <CopyRow label="REST URL" value={tunnel.url} />
+        <CopyRow label={tunnel.secret.label} value={tunnel.secret.value} />
+        <Button busy={close.pending} onClick={() => close.run([network, node.name])}>
+          Close tunnel
+        </Button>
+      </Section>
+    );
+  }
+  const opening = open.pending || node.tunnel;
+  return (
+    <Section title="Use from a phone">
+      <p className="text-muted">Gives this node a temporary public address through Cloudflare, under its website terms. No account needed. Cloudflare can read the traffic, so use it for testing only.</p>
+      <Button icon={Globe} busy={opening} onClick={() => open.run([network, node.name])}>
+        {opening ? "Opening, about 30 seconds…" : "Open tunnel"}
+      </Button>
+    </Section>
+  );
+}
+
+function Connect({ network, node }: NodeProps) {
+  const credentials = useCredentials(network, node.name, true);
+  const peer = node.info && node.ports[9735] ? `${node.info.pubkey}@127.0.0.1:${node.ports[9735]}` : undefined;
+  return (
+    <>
+      {node.capabilities?.tunnel_port && <RemoteAccess network={network} node={node} />}
+      <Section title="Addresses on this computer">
+        {Object.entries(node.ports).map(([inside, outside]) =>
+          Number(inside) === 9735 && peer ? (
+            <CopyRow key={inside} label="Peer address" value={peer} />
+          ) : (
+            <CopyRow key={inside} label={portNames[Number(inside)] ?? `Port ${inside}`} value={`127.0.0.1:${outside}`} />
+          ),
+        )}
+      </Section>
+      <Section title="Credentials">
+        {credentials.isPending && <p className="text-muted">Loading…</p>}
+        {credentials.error && <p className="break-words text-warn select-text">{String(credentials.error)}</p>}
+        {credentials.data?.map((c) => <CopyRow key={c.label} label={c.label} value={c.value} />)}
+      </Section>
+    </>
+  );
+}
+
+function Miner({ network }: { network: string }) {
+  const [blocks, setBlocks] = useState(6);
+  const mine = useAction(api.mine, (height) => `Mined to height ${height}`);
+  return (
+    <Section title="Mine">
+      <ActionForm submit="Mine blocks" busy={mine.pending} onSubmit={() => mine.run([network, blocks])}>
+        <Amount label="Number of blocks" unit="blocks" value={blocks} onChange={setBlocks} />
+      </ActionForm>
+    </Section>
+  );
+}
+
+export function ChannelInspector({ network, link, onClose }: { network: string; link: Link; onClose: () => void }) {
+  const { channel, from, to } = link;
+  const close = useAction(api.closeChannel, "Channel closed");
+  const closeWith = (force: boolean) =>
+    channel.funding_outpoint && close.run([network, from, channel.funding_outpoint, force], onClose);
+  const share = channel.capacity_sat ? channel.local_msat / 10 / channel.capacity_sat : 0;
+  return (
+    <div className="overflow-y-auto">
+      <header className="flex h-13 items-center gap-2 border-b border-line pr-2.5 pl-4">
+        <h2 className="flex-1 truncate text-[15px] font-semibold">
+          {from} → {to}
+        </h2>
+        <span className="text-muted">{channel.state}</span>
+        <IconButton icon={X} label="Close panel" onClick={onClose} />
+      </header>
+      <Section title="Balance">
+        <div aria-hidden className="h-1.5 overflow-hidden rounded-full bg-muted/30">
+          <div className="h-full bg-accent" style={{ width: `${share}%` }} />
+        </div>
+        <Row label={from}>{sats(channel.local_msat / 1000)} sat</Row>
+        <Row label={to}>{sats(channel.remote_msat / 1000)} sat</Row>
+        <Row label="Capacity">{sats(channel.capacity_sat)} sat</Row>
+      </Section>
+      <Section title="Details">{channel.funding_outpoint ? <CopyRow label="Funding output" value={channel.funding_outpoint} /> : <p className="text-muted">Not broadcast yet.</p>}</Section>
+      <Section title="Close channel">
+        <p className="text-muted">Force closing publishes the latest state without asking {to}.</p>
+        <div className="grid grid-cols-2 gap-2">
+          <Button busy={close.pending} disabled={channel.state !== "active"} onClick={() => closeWith(false)}>
+            Close
+          </Button>
+          <Button variant="danger" disabled={close.pending || channel.state === "pending"} onClick={() => closeWith(true)}>
+            Force close
+          </Button>
+        </div>
+      </Section>
+    </div>
+  );
+}
