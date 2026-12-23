@@ -1,17 +1,20 @@
+<div align="center">
+
+<img alt="" src="apps/desktop/src-tauri/icons/128x128@2x.png" width="112">
+
 # Boltyard
 
 [![CI](https://github.com/ajaysehwal/boltyard/actions/workflows/ci.yml/badge.svg)](https://github.com/ajaysehwal/boltyard/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+</div>
 
 **Local Lightning networks for development and testing.** Boltyard runs real Bitcoin Core, LND and
 Core Lightning nodes in Docker on regtest, and controls them from a desktop app or a scriptable
 command line. It is a small, fast alternative to [Polar](https://github.com/jamaljsr/polar), built
 with Rust and Tauri.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/overview-dark.png">
-  <img alt="A network of three Lightning nodes and Bitcoin Core, with the balances and channels of one node" src="docs/overview-light.png">
-</picture>
+<img alt="A network of three Lightning nodes and Bitcoin Core, next to the ways to connect to one of the nodes" src="docs/overview.webp">
 
 [Features](#features) · [Performance](#performance) · [Install](#install) · [Command line](#command-line) ·
 [Configuration](#configuration) · [Remote access](#remote-access) · [Architecture](#architecture) ·
@@ -37,8 +40,9 @@ with Rust and Tauri.
 | LDK Server | On hold | Yes | |
 | Lightning Terminal with LNC, LNDhub | Planned | Planned | |
 
-These are the ports inside a container. Each is published on a free port of `127.0.0.1`, which the
-node keeps for as long as it exists.
+Each port is published on `127.0.0.1` under the same number, or the next free one: the first LND node
+gets `8080` for REST and the second `8081`. A node keeps its ports, also while it is stopped. If another
+program uses one by the time the node starts, only that port moves, and Boltyard tells you.
 
 ### A closer look
 
