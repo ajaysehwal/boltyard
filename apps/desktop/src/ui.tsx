@@ -201,7 +201,7 @@ export function Tabs<T extends string>({ label, tabs, value, onChange }: TabsPro
     (e.currentTarget.children[next] as HTMLElement).focus();
   };
   return (
-    <div role="tablist" aria-label={label} onKeyDown={onKeyDown} className="flex gap-5 border-b border-line px-4">
+    <div role="tablist" aria-label={label} onKeyDown={onKeyDown} className="flex gap-x-[clamp(8px,4.5cqw,20px)] border-b border-line px-4">
       {tabs.map((tab) => (
         <button
           key={tab}

@@ -3,4 +3,4 @@
 /**
  * A payment that succeeded. Failures are reported as errors.
  */
-export type Payment = { amount_msat: number, fee_msat: number, };
+export type Payment = { payment_hash: string, amount_msat: number, fee_msat: number, };

@@ -21,6 +21,7 @@ with Rust and Tauri.
 
 - **Visual editor.** Drop nodes onto a canvas and drag between them to open channels.
 - **Node operations.** Mine, fund, invoice, pay, and open or close channels, on any implementation.
+- **Payment routes.** See the way a payment went on the canvas, hop by hop, with amounts and fees.
 - **Terminals and logs.** `lncli`, `lightning-cli` and `bitcoin-cli` work in every node without setup.
 - **Any version.** Run any published tag of the official images, or an image of your own, per node.
 - **Remote access.** Reach a node from a phone through a Cloudflare tunnel or a Tor onion service.
@@ -77,6 +78,7 @@ boltyard fund demo alice
 boltyard open demo alice bob
 boltyard invoice demo bob 5000
 boltyard pay demo alice <invoice>
+boltyard payments demo                  # the latest payments and their routes
 boltyard status demo --json
 ```
 
@@ -197,6 +199,8 @@ Polar is mature and does more. Boltyard focuses on being small, quick and script
 
 - **Closing channels between LND and Core Lightning.** When LND closes a channel that Core Lightning
   opened, the two stall. Close it from the Core Lightning side, as the app always does.
+- **Payment routes.** LND reports payments it passed on up to 15 seconds later, so a route can appear in
+  steps. Routes need every node on the way to be running, and LDK Server does not report its part yet.
 - **Core Lightning gRPC.** It needs client certificates, which the app does not show yet. REST works.
 - **Downgrades.** Moving a node to an older version can fail, because nodes upgrade their database.
 - **Payments right after opening a channel.** Nodes learn about each other's channels a few seconds

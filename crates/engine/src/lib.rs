@@ -2,6 +2,7 @@
 //!
 //! The CLI and the desktop app are both thin layers over [`Engine`].
 
+mod routes;
 mod settings;
 mod state;
 mod store;
@@ -32,6 +33,8 @@ use tokio::{
     time::{Instant, sleep},
 };
 
+use routes::History;
+pub use routes::{Route, RouteHop};
 pub use settings::ImageSettings;
 use settings::SettingsFile;
 pub use state::{Event, NetworkState, NetworkSummary, NodeState, NodeStatus};
@@ -1098,6 +1101,47 @@ impl Engine {
     pub async fn pay_invoice(&self, network: &str, node: &str, bolt11: &str) -> Result<Payment> {
         let spec = self.store.load(network)?;
         self.node(&spec, node).await?.pay_invoice(bolt11).await
+    }
+
+    /// The latest payments between the network's running nodes, and the way they went.
+    pub async fn payments(&self, network: &str) -> Result<Vec<Route>> {
+        let spec = self.store.load(network)?;
+        let nodes = try_join_all(spec.lightning_nodes().map(|n| self.history(network, n))).await?;
+        Ok(routes::trace(
+            &nodes.into_iter().flatten().collect::<Vec<_>>(),
+        ))
+    }
+
+    /// `None` for a node that is not running yet or any more.
+    async fn history(&self, network: &str, node: &NodeSpec) -> Result<Option<History>> {
+        if self
+            .runtime
+            .running_ports(network, &node.name)
+            .await?
+            .is_none()
+        {
+            return Ok(None);
+        }
+        let read = async {
+            let connection = self.connect(network, node).await?;
+            let (info, channels, sent, forwards) = tokio::try_join!(
+                connection.info(),
+                connection.channels(),
+                connection.sent_payments(),
+                connection.forwards(),
+            )?;
+            Ok(History {
+                name: node.name.clone(),
+                pubkey: info.pubkey,
+                channels,
+                sent,
+                forwards,
+            })
+        };
+        match read.await {
+            Err(Error::Unreachable { .. }) => Ok(None),
+            history => history.map(Some),
+        }
     }
 
     pub fn logs(

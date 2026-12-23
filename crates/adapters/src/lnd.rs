@@ -7,7 +7,8 @@ use base64::{
 };
 use boltyard_core::{
     Balance, Capabilities, Channel, ChannelState, ContainerSpec, Credential, Driver, Error,
-    Invoice, LightningNode, NodeAccess, NodeContext, NodeInfo, Payment, Result,
+    Forward, Hop, Invoice, LightningNode, NodeAccess, NodeContext, NodeInfo, Payment, Result,
+    SentPayment,
 };
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -17,6 +18,8 @@ use crate::{P2P_PORT, bitcoind, http};
 
 const REST_PORT: u16 = 8080;
 const GRPC_PORT: u16 = 10009;
+/// How many of its latest payments to ask a node for.
+const HISTORY: usize = 100;
 const DATA_DIR: &str = "/root/.lnd";
 const CERT_PATH: &str = "/root/.lnd/tls.cert";
 const MACAROON_PATH: &str = "/root/.lnd/data/chain/bitcoin/regtest/admin.macaroon";
@@ -170,6 +173,44 @@ fn array(value: &Value) -> &[Value] {
     value.as_array().map_or(&[], Vec::as_slice)
 }
 
+/// LND packs the three parts of a short channel ID into one number.
+fn short_id(chan_id: &str) -> String {
+    let id: u64 = chan_id.parse().unwrap_or(0);
+    format!("{}x{}x{}", id >> 40, (id >> 16) & 0xff_ffff, id & 0xffff)
+}
+
+fn sent(payment: &Value) -> SentPayment {
+    let paths: Vec<Vec<Hop>> = array(&payment["htlcs"])
+        .iter()
+        .filter(|h| h["status"] == "SUCCEEDED")
+        .map(|h| {
+            // Each hop says what it passes on, which is what enters the channel after it.
+            let mut amount_msat = uint(&h["route"]["total_amt_msat"]);
+            array(&h["route"]["hops"])
+                .iter()
+                .map(|hop| Hop {
+                    channel: short_id(hop["chan_id"].as_str().unwrap_or_default()),
+                    htlc: None,
+                    amount_msat: std::mem::replace(
+                        &mut amount_msat,
+                        uint(&hop["amt_to_forward_msat"]),
+                    ),
+                    to: Some(text(&hop["pub_key"])),
+                })
+                .collect()
+        })
+        .collect();
+    let last = paths.first().and_then(|p| p.last());
+    SentPayment {
+        payment_hash: text(&payment["payment_hash"]),
+        destination: last.and_then(|h| h.to.clone()).unwrap_or_default(),
+        created_at: uint(&payment["creation_date"]),
+        amount_msat: uint(&payment["value_msat"]),
+        fee_msat: uint(&payment["fee_msat"]),
+        paths,
+    }
+}
+
 impl LndNode {
     fn request(&self, method: Method, path: &str) -> reqwest::RequestBuilder {
         self.http
@@ -254,6 +295,7 @@ impl LndNode {
         Channel {
             id: outpoint.clone(),
             funding_outpoint: Some(outpoint),
+            short_id: raw["chan_id"].as_str().map(short_id),
             peer_pubkey: text(&raw[peer_key]),
             capacity_sat: uint(&raw["capacity"]),
             local_msat: uint(&raw["local_balance"]) * 1000,
@@ -382,8 +424,34 @@ impl LightningNode for LndNode {
             return Err(Error::node(&self.name, format!("payment failed: {reason}")));
         }
         Ok(Payment {
+            payment_hash: text(&result["payment_hash"]),
             amount_msat: uint(&result["value_msat"]),
             fee_msat: uint(&result["fee_msat"]),
         })
+    }
+
+    async fn sent_payments(&self) -> Result<Vec<SentPayment>> {
+        let path = format!("/v1/payments?reversed=true&max_payments={HISTORY}");
+        let reply = self.get(&path).await?;
+        Ok(array(&reply["payments"]).iter().map(sent).collect())
+    }
+
+    async fn forwards(&self) -> Result<Vec<Forward>> {
+        // Without a start time, LND only looks at the last day.
+        let body = json!({ "start_time": "1", "num_max_events": 50_000 });
+        let reply = self.post("/v1/switch", body).await?;
+        let hop = |event: &Value, channel: &str, htlc: &str, amount: &str| Hop {
+            channel: short_id(event[channel].as_str().unwrap_or_default()),
+            htlc: event[htlc].as_str().and_then(|id| id.parse().ok()),
+            amount_msat: uint(&event[amount]),
+            to: None,
+        };
+        Ok(array(&reply["forwarding_events"])
+            .iter()
+            .map(|e| Forward {
+                incoming: hop(e, "chan_id_in", "incoming_htlc_id", "amt_in_msat"),
+                outgoing: hop(e, "chan_id_out", "outgoing_htlc_id", "amt_out_msat"),
+            })
+            .collect())
     }
 }

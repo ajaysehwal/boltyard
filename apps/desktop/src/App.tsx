@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import type { NodeKind } from "./bindings/NodeKind";
 import type { NodeState } from "./bindings/NodeState";
+import type { Route } from "./bindings/Route";
 import { ActionDialog, type ActionName, actionNames, actions as nodeActions } from "./components/Actions";
 import { Canvas, type CanvasHandle, type Selection } from "./components/Canvas";
 import { AddNodeDialog, ChannelDialog, CreateDialog, DeleteDialog, RemoveNodeDialog, RenameNodeDialog } from "./components/Dialogs";
@@ -11,12 +12,13 @@ import { ChannelInspector, type InspectorTab, NodeInspector } from "./components
 import { Menu, type MenuItem } from "./components/Menu";
 import { NodeTray } from "./components/NodeTray";
 import { type Action, Palette } from "./components/Palette";
+import { RouteBar } from "./components/Payments";
 import { Quitting } from "./components/Quitting";
 import { Settings } from "./components/Settings";
 import { Sidebar } from "./components/Sidebar";
 import { links, type Position } from "./graph";
 import { themes, usePreferences } from "./preferences";
-import { useAction, useEngineEvents, useNetwork, useNetworks, useStored } from "./store";
+import { useAction, useEngineEvents, useNetwork, useNetworks, usePayments, useStored } from "./store";
 import { Button, IconButton, kinds, ResizeHandle, sats, Toolbar } from "./ui";
 
 export function App() {
@@ -136,6 +138,8 @@ function Workspace({ name, onActions, onPalette }: WorkspaceProps) {
   const [dock, setDock] = useState<{ tabs: DockTab[]; active?: DockTab }>({ tabs: [] });
   // Kept across nodes, so comparing one tab between several nodes takes one click each.
   const [tab, setTab] = useStored<InspectorTab>("inspector", "info");
+  /** The payment whose route the canvas shows. */
+  const [shown, setShown] = useState<string>();
   const [menu, setMenu] = useState<{ node: string; at: Position }>();
   const [dialog, setDialog] = useState<{ type: ActionName | "rename" | "remove"; node: string }>();
   const startNode = useAction((n: string) => api.startNode(name, n).then(() => n), (n) => `${n} started`);
@@ -171,6 +175,9 @@ function Workspace({ name, onActions, onPalette }: WorkspaceProps) {
   const node = selection?.type === "node" ? nodes.find((n) => n.name === selection.id) : undefined;
   const allLinks = network ? links(network) : [];
   const link = selection?.type === "channel" ? allLinks.find((l) => l.id === selection.id) : undefined;
+  const { data: payments } = usePayments(name, running && (!!shown || !!link || (!!node && tab === "payments")));
+  const route = running ? payments?.find((p) => p.payment_hash === shown) : undefined;
+  const routes = { payments, route, onRoute: (r?: Route) => setShown(r?.payment_hash) };
   const height = nodes.find((n) => n.kind === "bitcoind")?.block_height;
   const openDock = (type: DockTab["type"], node: string) => {
     const tab = { type, node };
@@ -276,10 +283,11 @@ function Workspace({ name, onActions, onPalette }: WorkspaceProps) {
       <NodeTray open={tray} onHover={setHovered} onDrop={(kind, at) => dropped.run([kind, at])} onPick={setAdding} onClose={() => setTray(false)} />
       <div className="flex min-h-0 flex-1">
         <div className={`relative min-w-0 flex-1 ${hovered ? "after:pointer-events-none after:absolute after:inset-0 after:z-10 after:border-2 after:border-accent after:bg-accent/5" : ""}`}>
-          {network && <Canvas ref={canvas} network={network} selection={selection} onSelect={setSelection} onConnect={(from, to) => setConnecting({ from, to })} onMenu={(node, at) => setMenu({ node, at })} />}
+          {route && <RouteBar route={route} onClose={() => setShown(undefined)} />}
+          {network && <Canvas ref={canvas} network={network} selection={selection} route={route} onSelect={setSelection} onConnect={(from, to) => setConnecting({ from, to })} onMenu={(node, at) => setMenu({ node, at })} />}
         </div>
         {(node || link) && (
-          <aside aria-label="Inspector" style={{ width: panelWidth }} className="relative flex shrink-0 flex-col border-l border-line bg-surface">
+          <aside aria-label="Inspector" style={{ width: panelWidth }} className="@container relative flex shrink-0 flex-col border-l border-line bg-surface">
             <ResizeHandle label="Resize panel" edge="left" size={panelWidth} min={300} max={720} onResize={(size) => update({ panelWidth: size })} />
             {node && (
               <NodeInspector
@@ -291,11 +299,13 @@ function Workspace({ name, onActions, onPalette }: WorkspaceProps) {
                 onTab={setTab}
                 links={allLinks.filter((l) => l.from === node.name || l.to === node.name)}
                 onChannel={(id) => setSelection({ type: "channel", id })}
+                onPaid={setShown}
+                {...routes}
                 onDock={openDock}
                 onClose={() => setSelection(undefined)}
               />
             )}
-            {link && <ChannelInspector network={name} link={link} onClose={() => setSelection(undefined)} />}
+            {link && <ChannelInspector network={name} link={link} {...routes} onClose={() => setSelection(undefined)} />}
           </aside>
         )}
       </div>
@@ -335,7 +345,7 @@ function Workspace({ name, onActions, onPalette }: WorkspaceProps) {
           }}
         />
       ) : (
-        dialog && <ActionDialog key={dialog.type} action={dialog.type} network={name} node={dialog.node} peers={peersOf(dialog.node)} onClose={() => setDialog(undefined)} />
+        dialog && <ActionDialog key={dialog.type} action={dialog.type} network={name} node={dialog.node} peers={peersOf(dialog.node)} onPaid={setShown} onClose={() => setDialog(undefined)} />
       )}
       {deleting && <DeleteDialog network={name} onClose={() => setDeleting(false)} />}
     </main>

@@ -55,6 +55,10 @@ export const useNetworks = () => useQuery({ queryKey: ["networks"], queryFn: api
 export const useNetwork = (name: string) =>
   useQuery({ queryKey: ["network", name], queryFn: () => api.state(name), refetchInterval: 2000 });
 
+/** Polls quickly, because nodes report what they passed on with a delay. */
+export const usePayments = (network: string, enabled: boolean) =>
+  useQuery({ queryKey: ["payments", network], queryFn: () => api.payments(network), enabled, refetchInterval: 2000 });
+
 export const useImages = () => useQuery({ queryKey: ["images"], queryFn: api.images });
 
 export const useSpec = (network: string) => useQuery({ queryKey: ["spec", network], queryFn: () => api.spec(network) });

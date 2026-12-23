@@ -2,11 +2,12 @@ import { expect, test } from "vitest";
 import type { Channel } from "./bindings/Channel";
 import type { NetworkState } from "./bindings/NetworkState";
 import type { NodeState } from "./bindings/NodeState";
-import { defaultPosition, links } from "./graph";
+import { defaultPosition, flow, links, stops } from "./graph";
 
 const channel = (id: string, peer: string, opened_by_us: boolean): Channel => ({
   id,
   funding_outpoint: `${id}:0`,
+  short_id: `${id}x1x0`,
   peer_pubkey: peer,
   capacity_sat: 1000,
   local_msat: 1_000_000,
@@ -47,6 +48,20 @@ test("each channel is listed once, from its opener", () => {
 
 test("channels to nodes outside the network are skipped", () => {
   expect(links({ name: "n", nodes: [node("a", [channel("1", "pk-x", true)])] })).toEqual([]);
+});
+
+test("a payment flows through its own channels only, in its own direction", () => {
+  const all = links({
+    name: "n",
+    nodes: [node("a", [channel("1", "pk-b", true)]), node("b", []), node("c", [channel("2", "pk-b", true), channel("3", "pk-a", true)])],
+  });
+  const path = [
+    { from: "a", to: "b", channel: "1x1x0", amount_msat: 101 },
+    { from: "b", to: "c", channel: "2x1x0", amount_msat: 100 },
+  ];
+  const route = { payment_hash: "", from: "a", to: "c", created_at: 0, amount_msat: 100, fee_msat: 1, paths: [path], complete: true };
+  expect(stops(path)).toEqual(["a", "b", "c"]);
+  expect(all.map((l) => flow(route, l))).toEqual([{ forward: true, amount_msat: 101 }, { forward: false, amount_msat: 100 }, undefined]);
 });
 
 test("default positions never overlap", () => {

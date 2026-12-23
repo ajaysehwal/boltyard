@@ -55,6 +55,9 @@ pub struct Channel {
     pub id: String,
     /// `txid:vout`. The same on both ends, so it identifies a channel across nodes.
     pub funding_outpoint: Option<String>,
+    /// `block x transaction x output`, which is how nodes refer to it in routes. `None` until the
+    /// channel is confirmed.
+    pub short_id: Option<String>,
     pub peer_pubkey: String,
     #[ts(type = "number")]
     pub capacity_sat: u64,
@@ -77,10 +80,43 @@ pub struct Invoice {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Payment {
+    pub payment_hash: String,
     #[ts(type = "number")]
     pub amount_msat: u64,
     #[ts(type = "number")]
     pub fee_msat: u64,
+}
+
+/// A payment on its way through one channel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hop {
+    /// The short ID of the channel.
+    pub channel: String,
+    /// Numbers the payments of one direction of the channel. Both ends use the same number.
+    pub htlc: Option<u64>,
+    pub amount_msat: u64,
+    /// The node at the other end, if the reporting node knows it.
+    pub to: Option<String>,
+}
+
+/// A successful payment, as its sender remembers it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentPayment {
+    pub payment_hash: String,
+    pub destination: String,
+    /// In seconds since 1970.
+    pub created_at: u64,
+    pub amount_msat: u64,
+    pub fee_msat: u64,
+    /// One path per part. Some implementations only remember the first hop of each.
+    pub paths: Vec<Vec<Hop>>,
+}
+
+/// A payment that a node passed on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Forward {
+    pub incoming: Hop,
+    pub outgoing: Hop,
 }
 
 /// Something a developer needs to connect their own software to a node.

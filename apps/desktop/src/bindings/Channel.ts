@@ -9,4 +9,9 @@ id: string,
 /**
  * `txid:vout`. The same on both ends, so it identifies a channel across nodes.
  */
-funding_outpoint: string | null, peer_pubkey: string, capacity_sat: number, local_msat: number, remote_msat: number, state: ChannelState, opened_by_us: boolean, };
+funding_outpoint: string | null, 
+/**
+ * `block x transaction x output`, which is how nodes refer to it in routes. `None` until the
+ * channel is confirmed.
+ */
+short_id: string | null, peer_pubkey: string, capacity_sat: number, local_msat: number, remote_msat: number, state: ChannelState, opened_by_us: boolean, };

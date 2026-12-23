@@ -1,6 +1,7 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { NetworkState } from "./bindings/NetworkState";
 import type { NodeKind } from "./bindings/NodeKind";
+import type { Route } from "./bindings/Route";
 
 /** Fake data so the UI can be worked on in a plain browser. Never part of a release build. */
 const random = (seed: string, alphabet: string, length: number) => {
@@ -36,6 +37,7 @@ const node = (name: string, kind: NodeKind, lightning_sat = 0, onchain_sat = 10_
 const open = (id: string, peer: string, capacity_sat: number, local: number) => ({
   id,
   funding_outpoint: `${hex(id, 64)}:0`,
+  short_id: `${id}x1x0`,
   peer_pubkey: pubkey(peer),
   capacity_sat,
   local_msat: local * 1000,
@@ -57,12 +59,32 @@ if (!count) {
   nodes[2]!.channels.push(open("c", "bob", 2_000_000, 1_500_000));
 }
 
+const hop = (channel: string, from: string, to: string, amount_msat: number) => ({ channel: `${channel}x1x0`, from, to, amount_msat });
+const payment = (minutes: number, amount_msat: number, fee_msat: number, path: ReturnType<typeof hop>[]): Route => ({
+  payment_hash: hex(`payment ${minutes}`, 64),
+  from: path[0]!.from,
+  to: path.at(-1)!.to,
+  created_at: Date.now() / 1000 - minutes * 60,
+  amount_msat,
+  fee_msat,
+  paths: [path],
+  complete: true,
+});
+const payments = [
+  payment(2, 80_000_000, 1080, [hop("b", "alice", "carol", 80_001_080), hop("c", "carol", "bob", 80_000_000)]),
+  payment(9, 250_000_000, 0, [hop("a", "alice", "bob", 250_000_000)]),
+  payment(14, 25_000_000, 1025, [hop("c", "bob", "carol", 25_001_025), hop("b", "carol", "alice", 25_000_000)]),
+  payment(31, 500_000_000, 0, [hop("c", "carol", "bob", 500_000_000)]),
+];
+
 /** When the onion address starts to work, a few seconds after turning Tor on. */
 let published = 0;
 
 mockIPC(
   (cmd, args) => {
     if (cmd === "list") return [{ name: "demo", nodes: nodes.length, running: nodes.length }, { name: "staging", nodes: 4, running: 0 }];
+    if (cmd === "payments") return payments;
+    if (cmd === "pay_invoice") return payments[0];
     if (cmd === "network_state") return { name: "demo", nodes: structuredClone(nodes) };
     const spec = (name: string, kind: NodeKind) => ({ name, kind, version: kind === "lnd" ? "v0.22.0-beta" : kind === "cln" ? "v26.12.1" : "31.3", tor: false, args: [], env: {} });
     if (cmd === "add_node") {
