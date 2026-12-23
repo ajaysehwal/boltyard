@@ -67,9 +67,11 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test -p boltyard-engine --test contract --test shutdown --locked -- --ignored --skip ldk --test-threads=2
 
+  # Builds for Apple silicon on an Intel Mac, because GitHub often has no free Apple silicon ones and
+  # then fails the job without starting it.
   app:
     name: macOS app
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -81,7 +83,9 @@ jobs:
           node-version: 26
           cache: pnpm
       - name: Set up Rust
-        run: rustup toolchain install stable --profile minimal && rustup default stable
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
+          rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --dir apps/desktop tauri build --bundles app
+      - run: pnpm --dir apps/desktop tauri build --bundles app --target aarch64-apple-darwin
