@@ -82,6 +82,14 @@ enum Command {
         #[arg(long)]
         close: bool,
     },
+    /// Give a node an onion address, and let it reach others over Tor. Restarts it if it is running.
+    Tor {
+        network: String,
+        node: String,
+        /// Turn it off instead.
+        #[arg(long)]
+        off: bool,
+    },
     /// Delete one node and its data.
     RemoveNode {
         network: String,
@@ -308,6 +316,38 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
                 format!(
                     "Wallet link: {}\nREST URL: {}\n{}: {}",
                     tunnel.link, tunnel.url, tunnel.secret.label, tunnel.secret.value
+                )
+            })
+        }
+        Command::Tor {
+            network,
+            node,
+            off: true,
+        } => {
+            engine.set_tor(&network, &node, false).await?;
+            done(json, &serde_json::json!({ "node": node }), || {
+                format!("{node} no longer uses Tor")
+            })
+        }
+        Command::Tor { network, node, .. } => {
+            engine.set_tor(&network, &node, true).await?;
+            let state = engine.state(&network).await?;
+            let running = state.nodes.iter().any(|n| n.name == node && n.tor);
+            if !running {
+                return done(json, &serde_json::json!({ "node": node }), || {
+                    format!("{node} uses Tor from its next start")
+                });
+            }
+            let tor = engine.wait_for_tor(&network, &node).await?;
+            done(json, &tor, || {
+                format!(
+                    "Wallet link: {}\nREST URL: {}\n{}: {}\nPeer address: {}\nSOCKS proxy: {}",
+                    tor.link,
+                    tor.url,
+                    tor.secret.label,
+                    tor.secret.value,
+                    tor.peer.as_deref().unwrap_or("none"),
+                    tor.socks
                 )
             })
         }

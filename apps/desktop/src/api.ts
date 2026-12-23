@@ -11,6 +11,7 @@ import type { NetworkSummary } from "./bindings/NetworkSummary";
 import type { NodeKind } from "./bindings/NodeKind";
 import type { NodeSpec } from "./bindings/NodeSpec";
 import type { Payment } from "./bindings/Payment";
+import type { Tor } from "./bindings/Tor";
 import type { Tunnel } from "./bindings/Tunnel";
 
 /** The only place that talks to the Rust side. */
@@ -48,6 +49,10 @@ export const api = {
   tunnel: (network: string, node: string) => invoke<Tunnel | null>("tunnel", { network, node }),
   openTunnel: (network: string, node: string) => invoke<Tunnel>("open_tunnel", { network, node }),
   closeTunnel: (network: string, node: string) => invoke<void>("close_tunnel", { network, node }),
+  /** Null without Tor, and until its address works. */
+  tor: (network: string, node: string) => invoke<Tor | null>("tor", { network, node }),
+  /** Restarts the node if it is running. */
+  setTor: (network: string, node: string, on: boolean) => invoke<void>("set_tor", { network, node, on }),
   credentials: (network: string, node: string) => invoke<Credential[]>("credentials", { network, node }),
   images: () => invoke<ImageSettings[]>("images"),
   availableVersions: (kind: NodeKind) => invoke<string[]>("available_versions", { kind }),

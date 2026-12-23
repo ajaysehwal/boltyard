@@ -8,8 +8,8 @@ pub struct Capabilities {
     pub bolt12: bool,
     pub splicing: bool,
     pub hold_invoices: bool,
-    /// Its HTTPS API, for nodes that can be used through a tunnel.
-    pub tunnel_port: Option<u16>,
+    /// Its HTTPS API, for nodes that can be used through a tunnel or Tor.
+    pub remote_port: Option<u16>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -18,6 +18,8 @@ pub struct NodeInfo {
     pub pubkey: String,
     pub alias: String,
     pub version: String,
+    /// Where peers reach it over Tor, as `host:port`.
+    pub onion: Option<String>,
     pub block_height: u32,
     /// Whether the node's wallet has processed `block_height` too, so it accepts operations.
     pub synced: bool,

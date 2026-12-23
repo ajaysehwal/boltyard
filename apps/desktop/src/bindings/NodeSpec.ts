@@ -15,6 +15,10 @@ image?: string,
  */
 volume?: string, 
 /**
+ * Gives the node an onion address, and lets it reach others.
+ */
+tor?: boolean, 
+/**
  * Extra command-line arguments, appended after the generated ones.
  */
 args?: Array<string>, env?: { [key in string]: string }, };

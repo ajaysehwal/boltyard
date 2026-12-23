@@ -67,6 +67,15 @@ export const useTunnel = (network: string, node: string, enabled: boolean) =>
     refetchInterval: (query) => (query.state.data ? false : 2000),
   });
 
+/** Polls while the address is being published, which takes Tor a while. */
+export const useTor = (network: string, node: string, enabled: boolean) =>
+  useQuery({
+    queryKey: ["tor", network, node],
+    queryFn: () => api.tor(network, node),
+    enabled,
+    refetchInterval: (query) => (query.state.data ? false : 2000),
+  });
+
 export const useVersions = (kind: NodeKind) =>
   useQuery({ queryKey: ["versions", kind], queryFn: () => api.availableVersions(kind), staleTime: 600_000, retry: false });
 

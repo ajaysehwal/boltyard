@@ -23,6 +23,7 @@ import { defaultPosition, type Link, links, type Position } from "../graph";
 import { usePreferences } from "../preferences";
 import { useStored } from "../store";
 import { KindMark, StatusDot, sats } from "../ui";
+import { TorIcon } from "./TorIcon";
 
 type NodeCardType = Node<{ state: NodeState }, "card">;
 type ChannelEdgeType = Edge<{ link: Link }, "channel">;
@@ -39,6 +40,11 @@ const NodeCard = memo(({ data: { state }, selected }: NodeProps<NodeCardType>) =
         {state.tunnel && (
           <span role="img" aria-label="Has a public address" title="Has a public address">
             <Globe size={14} aria-hidden className="text-accent" />
+          </span>
+        )}
+        {state.tor && (
+          <span role="img" aria-label="Has an onion address" title="Has an onion address">
+            <TorIcon size={14} aria-hidden className="text-accent" />
           </span>
         )}
         <KindMark kind={state.kind} />

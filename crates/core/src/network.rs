@@ -49,6 +49,9 @@ pub struct NodeSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub volume: Option<String>,
+    /// Gives the node an onion address, and lets it reach others.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tor: bool,
     /// Extra command-line arguments, appended after the generated ones.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub args: Vec<String>,
@@ -64,6 +67,7 @@ impl NodeSpec {
             version: None,
             image: None,
             volume: None,
+            tor: false,
             args: Vec::new(),
             env: BTreeMap::new(),
         }
@@ -116,6 +120,12 @@ impl NetworkSpec {
             if !seen.insert(&node.name) {
                 return Err(Error::invalid(format!(
                     "node name `{}` is used twice",
+                    node.name
+                )));
+            }
+            if node.tor && !matches!(node.kind, NodeKind::Lnd | NodeKind::Cln) {
+                return Err(Error::invalid(format!(
+                    "`{}` cannot use Tor, only LND and Core Lightning can",
                     node.name
                 )));
             }
@@ -258,6 +268,7 @@ mod tests {
     #[test]
     fn toml_round_trips() {
         let mut lnd = NodeSpec::new("alice", NodeKind::Lnd);
+        lnd.tor = true;
         lnd.args.push("--debuglevel=debug".into());
         lnd.env.insert("A".into(), "b".into());
         let spec = spec(vec![NodeSpec::new("bitcoind", NodeKind::Bitcoind), lnd]);
@@ -356,5 +367,17 @@ mod tests {
                 .is_err()
         );
         assert!(spec(vec![b("a")]).validate().is_ok());
+    }
+
+    #[test]
+    fn only_nodes_that_support_tor_can_use_it() {
+        let valid = |kind| {
+            let mut node = NodeSpec::new("a", kind);
+            node.tor = true;
+            let bitcoind = NodeSpec::new("b", NodeKind::Bitcoind);
+            spec(vec![bitcoind, node]).validate().is_ok()
+        };
+        assert!(valid(NodeKind::Lnd) && valid(NodeKind::Cln));
+        assert!(!valid(NodeKind::LdkServer));
     }
 }

@@ -5,6 +5,6 @@
  */
 export type Capabilities = { bolt12: boolean, splicing: boolean, hold_invoices: boolean, 
 /**
- * Its HTTPS API, for nodes that can be used through a tunnel.
+ * Its HTTPS API, for nodes that can be used through a tunnel or Tor.
  */
-tunnel_port: number | null, };
+remote_port: number | null, };

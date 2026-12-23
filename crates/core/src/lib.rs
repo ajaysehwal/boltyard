@@ -7,7 +7,7 @@ mod error;
 mod model;
 mod network;
 
-pub use driver::{ContainerSpec, Driver, LightningNode, NodeAccess, NodeContext};
+pub use driver::{ContainerSpec, Driver, LightningNode, NodeAccess, NodeContext, TorAccess};
 pub use error::{Error, Result};
 pub use model::{
     Balance, Capabilities, Channel, ChannelState, Credential, Invoice, NodeInfo, Payment,

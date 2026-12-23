@@ -198,7 +198,7 @@ function Workspace({ name, onActions, onPalette }: WorkspaceProps) {
           : [{ label: blocks === 1 ? "Mine block" : `Mine ${sats(blocks)} blocks`, icon: Pickaxe, tone: "bitcoin", run: () => mine.run([name, blocks]) }],
       [
         ...(on ? [{ label: `Open ${kinds[kind].cli} terminal`, icon: SquareTerminal, run: () => openDock("terminal", node) }] : []),
-        ...(status === "running" && capabilities?.tunnel_port
+        ...(status === "running" && capabilities?.remote_port
           ? [
               tunnel
                 ? { label: "Close tunnel", icon: GlobeOff, run: () => closeTunnel.run([name, node]) }

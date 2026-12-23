@@ -31,7 +31,7 @@ impl Driver for Lnd {
             bolt12: false,
             splicing: false,
             hold_invoices: true,
-            tunnel_port: Some(REST_PORT),
+            remote_port: Some(REST_PORT),
         }
     }
 
@@ -39,6 +39,7 @@ impl Driver for Lnd {
         let NodeContext {
             spec,
             bitcoind_host,
+            tor,
         } = ctx;
         let mut cmd: Vec<String> = [
             "--bitcoin.regtest",
@@ -56,7 +57,6 @@ impl Driver for Lnd {
             format!("--alias={}", spec.name),
             format!("--tlsextradomain={}", spec.name),
             format!("--listen=0.0.0.0:{P2P_PORT}"),
-            format!("--externalip={}:{P2P_PORT}", spec.name),
             format!("--rpclisten=0.0.0.0:{GRPC_PORT}"),
             format!("--restlisten=0.0.0.0:{REST_PORT}"),
             format!("--bitcoind.rpchost={bitcoind_host}:{}", bitcoind::RPC_PORT),
@@ -71,6 +71,19 @@ impl Driver for Lnd {
                 bitcoind::ZMQ_TX_PORT
             ),
         ]);
+        match tor {
+            // LND looks every host name up through Tor, which does not know this network's names.
+            // It announces its onion address instead.
+            Some(tor) => cmd.extend([
+                "--tor.active".into(),
+                "--tor.v3".into(),
+                "--tor.skip-proxy-for-clearnet-targets".into(),
+                format!("--tor.socks={}:{}", tor.host, tor.socks_port),
+                format!("--tor.control={}:{}", tor.host, tor.control_port),
+                format!("--tor.password={}", tor.password),
+            ]),
+            None => cmd.push(format!("--externalip={}:{P2P_PORT}", spec.name)),
+        }
         cmd.extend(spec.args.iter().cloned());
         ContainerSpec {
             image: crate::image(spec),
@@ -121,12 +134,12 @@ impl Driver for Lnd {
     async fn wallet_link(
         &self,
         access: &dyn NodeAccess,
-        host: &str,
+        address: &str,
     ) -> Result<(String, Credential)> {
         let macaroon = access.read_file(MACAROON_PATH).await?;
-        // No certificate: a public host has one that phones already trust.
+        // No certificate: phones already trust a tunnel's, and an onion address proves itself.
         let encoded = URL_SAFE_NO_PAD.encode(&macaroon);
-        let link = format!("lndconnect://{host}:443?macaroon={encoded}");
+        let link = format!("lndconnect://{address}?macaroon={encoded}");
         let secret = Credential::new("Admin macaroon (hex)", hex::encode(&macaroon));
         Ok((link, secret))
     }
@@ -259,6 +272,11 @@ impl LightningNode for LndNode {
             pubkey: text(&info["identity_pubkey"]),
             alias: text(&info["alias"]),
             version: text(&info["version"]),
+            onion: array(&info["uris"])
+                .iter()
+                .filter_map(|uri| uri.as_str()?.split_once('@'))
+                .map(|(_, address)| address.to_owned())
+                .find(|address| address.contains(".onion:")),
             block_height: uint(&info["block_height"]) as u32,
             synced: info["synced_to_chain"] == true,
         })
