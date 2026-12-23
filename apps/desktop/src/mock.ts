@@ -3,9 +3,21 @@ import type { NetworkState } from "./bindings/NetworkState";
 import type { NodeKind } from "./bindings/NodeKind";
 
 /** Fake data so the UI can be worked on in a plain browser. Never part of a release build. */
-const pubkey = (name: string) => `02${[...name].map((c) => c.charCodeAt(0).toString(16)).join("").padEnd(64, "a")}`;
+const random = (seed: string, alphabet: string, length: number) => {
+  let state = [...seed].reduce((sum, c) => Math.imul(sum ^ c.charCodeAt(0), 16777619), 2166136261);
+  return Array.from({ length }, () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return alphabet[(state >>> 16) % alphabet.length];
+  }).join("");
+};
+const hex = (seed: string, length: number) => random(seed, "0123456789abcdef", length);
+const base64 = (seed: string, length: number) =>
+  random(seed, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_", length);
+const pubkey = (name: string) => `02${hex(name, 64)}`;
+const macaroon = { label: "Admin macaroon (hex)", value: `0201036c6e6402f801030a10${hex("macaroon", 264)}` };
+const walletLink = (host: string) => `lndconnect://${host}?macaroon=AgEDbG5kAvgBAwoQ${base64("macaroon", 180)}`;
 
-const node = (name: string, kind: NodeKind, lightning_sat = 0): NetworkState["nodes"][number] => ({
+const node = (name: string, kind: NodeKind, lightning_sat = 0, onchain_sat = 10_000_000): NetworkState["nodes"][number] => ({
   name,
   kind,
   version: { bitcoind: "31.3", lnd: "v0.22.0-beta", cln: "v26.12.1", "ldk-server": "e355309" }[kind],
@@ -15,15 +27,15 @@ const node = (name: string, kind: NodeKind, lightning_sat = 0): NetworkState["no
   tunnel: false,
   tor: false,
   capabilities: kind === "bitcoind" ? null : { bolt12: false, splicing: false, hold_invoices: true, remote_port: 8080 },
-  info: kind === "bitcoind" ? null : { pubkey: pubkey(name), alias: name, version: "0.22.0-beta", onion: null, block_height: 119, synced: true },
-  block_height: 119,
-  balance: { onchain_sat: 8_995_882, onchain_spendable_sat: 8_985_882, lightning_sat },
+  info: kind === "bitcoind" ? null : { pubkey: pubkey(name), alias: name, version: "0.22.0-beta", onion: null, block_height: 144, synced: true },
+  block_height: 144,
+  balance: { onchain_sat, onchain_spendable_sat: onchain_sat - 10_000, lightning_sat },
   channels: [],
 });
 
 const open = (id: string, peer: string, capacity_sat: number, local: number) => ({
   id,
-  funding_outpoint: `${id.repeat(64).slice(0, 64)}:0`,
+  funding_outpoint: `${hex(id, 64)}:0`,
   peer_pubkey: pubkey(peer),
   capacity_sat,
   local_msat: local * 1000,
@@ -39,9 +51,9 @@ const nodes = count
       if (i + 1 < count) n.channels.push(open(`${i}x`, `lnd-${i + 2}`, 1_000_000, 500_000));
       return n;
     })
-  : [node("alice", "lnd", 796_530), node("bob", "lnd", 200_000), node("carol", "cln", 1_500_000), node("bitcoind", "bitcoind")];
+  : [node("alice", "lnd", 870_000, 8_500_000), node("bob", "lnd", 750_000), node("carol", "cln", 1_880_000, 8_000_000), node("bitcoind", "bitcoind", 0, 215_000_000_000)];
 if (!count) {
-  nodes[0]!.channels.push(open("a", "bob", 1_000_000, 796_530), open("b", "carol", 500_000, 120_000));
+  nodes[0]!.channels.push(open("a", "bob", 1_000_000, 750_000), open("b", "carol", 500_000, 120_000));
   nodes[2]!.channels.push(open("c", "bob", 2_000_000, 1_500_000));
 }
 
@@ -50,7 +62,7 @@ let published = 0;
 
 mockIPC(
   (cmd, args) => {
-    if (cmd === "list") return [{ name: "demo", nodes: nodes.length, running: nodes.length }, { name: "staging", nodes: 3, running: 0 }];
+    if (cmd === "list") return [{ name: "demo", nodes: nodes.length, running: nodes.length }, { name: "staging", nodes: 4, running: 0 }];
     if (cmd === "network_state") return { name: "demo", nodes: structuredClone(nodes) };
     const spec = (name: string, kind: NodeKind) => ({ name, kind, version: kind === "lnd" ? "v0.22.0-beta" : kind === "cln" ? "v26.12.1" : "31.3", tor: false, args: [], env: {} });
     if (cmd === "add_node") {
@@ -68,8 +80,7 @@ mockIPC(
     if (target && (cmd === "tunnel" || cmd === "open_tunnel")) {
       if (cmd === "open_tunnel") target.tunnel = true;
       const host = "sample-words-for-testing.trycloudflare.com";
-      const link = `lndconnect://${host}:443?macaroon=${"AgEDbG5kAvgBAwoQ".repeat(24)}`;
-      return { url: `https://${host}`, link, secret: { label: "Admin macaroon (hex)", value: "0201036c6e6402f801030a10".repeat(12) } };
+      return { url: `https://${host}`, link: walletLink(`${host}:443`), secret: macaroon };
     }
     if (target && cmd === "set_tor") {
       target.tor = (args as { on: boolean }).on;
@@ -77,10 +88,8 @@ mockIPC(
     }
     if (target && cmd === "tor") {
       if (Date.now() < published) return null;
-      const host = `${"samplewordsfortesting2".repeat(3).slice(0, 55)}d.onion`;
-      const link = `lndconnect://${host}:8080?macaroon=${"AgEDbG5kAvgBAwoQ".repeat(24)}`;
-      const secret = { label: "Admin macaroon (hex)", value: "0201036c6e6402f801030a10".repeat(12) };
-      return { url: `https://${host}:8080`, link, secret, peer: `${pubkey(target.name)}@${host}:9735`, socks: "127.0.0.1:50050" };
+      const host = `${random(target.name, "abcdefghijklmnopqrstuvwxyz234567", 55)}d.onion`;
+      return { url: `https://${host}:8080`, link: walletLink(`${host}:8080`), secret: macaroon, peer: `${pubkey(target.name)}@${host}:9735`, socks: "127.0.0.1:50050" };
     }
     if (cmd === "draft") return { name: "draft", node: [spec("bitcoind", "bitcoind"), spec("alice", "lnd"), spec("bob", "lnd"), spec("carol", "cln")] };
     if (cmd === "draft_node") {
@@ -91,17 +100,17 @@ mockIPC(
     if (cmd === "images")
       return [
         { kind: "bitcoind", repository: "bitcoin/bitcoin", version: "31.3", default_version: "31.3" },
-        { kind: "lnd", repository: "lightninglabs/lnd", version: "v0.21.8-beta", default_version: "v0.22.0-beta" },
+        { kind: "lnd", repository: "lightninglabs/lnd", version: "v0.22.0-beta", default_version: "v0.22.0-beta" },
         { kind: "cln", repository: "elementsproject/lightningd", version: "v26.12.1", default_version: "v26.12.1" },
       ];
     if (cmd === "available_versions") return ["daily-testing-only", "v0.22.0-beta", "v0.21.8-beta", "v0.20.8-beta", "v0.21.7-beta"];
     if (cmd === "credentials")
       return [
-        { label: "Admin macaroon (hex)", value: "0201036c6e6402f801030a10".repeat(12) },
-        { label: "TLS certificate (base64)", value: "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0t".repeat(9) },
+        macaroon,
+        { label: "TLS certificate (base64)", value: `LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0t${base64("certificate", 288)}` },
         { label: "Shell command", value: "docker exec -it boltyard-demo--alice lncli --network=regtest" },
       ];
-    if (cmd === "create_invoice") return { bolt11: `lnbcrt500u1p4jkmk${"q9x8gf2tvdw0s3jn".repeat(14)}`, payment_hash: "" };
+    if (cmd === "create_invoice") return { bolt11: `lnbcrt500u1p4jkmk${random("invoice", "qpzry9x8gf2tvdw0s3jn54khce6mua7l", 224)}`, payment_hash: "" };
     if (cmd === "open_terminal") {
       const { output } = args as { output: { onmessage: (chunk: Uint8Array) => void } };
       output.onmessage(new TextEncoder().encode("\x1b[2mlncli is set up for this node. Try: lncli getinfo\x1b[0m\r\nalice $ "));

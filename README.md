@@ -9,8 +9,8 @@ channels by dragging between them, and test with your phone. A small, fast alter
 engine. Regtest only.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.jpg">
-  <img alt="A network of three Lightning nodes and Bitcoin Core, with the connection details of one node" src="docs/screenshot-light.jpg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/overview-dark.png">
+  <img alt="A network of three Lightning nodes and Bitcoin Core, with the balances and channels of one node" src="docs/overview-light.png">
 </picture>
 
 ## At a glance
@@ -34,6 +34,7 @@ three networks with their images already downloaded. Containers use memory of th
 - **Tor.** Give LND and Core Lightning nodes an onion address, for wallets and for other nodes.
 - **Terminals and logs.** `lncli`, `lightning-cli` and `bitcoin-cli` are ready to use in every node.
 - **Any published version.** Pick any tag of the official images, for all new nodes or just one.
+- **Nothing left behind.** Quitting the app stops every network cleanly. Your data stays.
 - **Per-node control.** Start, stop, restart, rename and configure nodes without losing their data.
 - **Scriptable.** Every command prints JSON with `--json`, and networks are plain TOML files.
 
@@ -109,13 +110,18 @@ docker build -t boltyard/ldk-server:e355309 images/ldk-server
 
 ## Testing on a phone
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/phone-dark.png">
+  <img alt="The Connect tab of a node, with a QR code for a wallet and its onion addresses" src="docs/phone-light.png">
+</picture>
+
 Choose **Open tunnel** in a node's menu, wait about half a minute, then scan the QR code in its
 **Connect** tab. The link works in wallets that accept LND Connect or CLNRest links, such as Zeus.
 
 - Tunnels go through Cloudflare. No account is needed, but
   [its terms](https://www.cloudflare.com/website-terms/) apply and it can read the traffic.
 - Anyone with the link controls that node. The address changes each time a tunnel opens.
-- A tunnel closes with its node or network, but not when you quit the app.
+- A tunnel closes with its node or network, and when you quit the app.
 - Only the REST API is reachable. Bitcoin Core gets no tunnel, because its password is the same in
   every installation.
 
@@ -174,6 +180,7 @@ To add an implementation, write a `Driver` in `crates/adapters`, add its `NodeKi
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace                                        # also regenerates the TypeScript types
+cargo test -p boltyard-engine --test shutdown -- --ignored
 cargo test -p boltyard-engine --test contract -- --ignored    # real nodes, needs Docker
 cargo test -p boltyard-engine --test tunnel -- --ignored      # opens public tunnels
 cargo test -p boltyard-engine --test tor -- --ignored         # uses the real Tor network
