@@ -3,104 +3,89 @@
 [![CI](https://github.com/ajaysehwal/boltyard/actions/workflows/ci.yml/badge.svg)](https://github.com/ajaysehwal/boltyard/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Lightning networks for local development.** Start real LND and Core Lightning nodes in seconds, open
-channels by dragging between them, and test with your phone. A small, fast alternative to
-[Polar](https://github.com/jamaljsr/polar), with a desktop app and a command line over one Rust
-engine. Regtest only.
+**Local Lightning networks for development and testing.** Boltyard runs real Bitcoin Core, LND and
+Core Lightning nodes in Docker on regtest, and controls them from a desktop app or a scriptable
+command line. It is a small, fast alternative to [Polar](https://github.com/jamaljsr/polar), built
+with Rust and Tauri.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/overview-dark.png">
   <img alt="A network of three Lightning nodes and Bitcoin Core, with the balances and channels of one node" src="docs/overview-light.png">
 </picture>
 
-## At a glance
-
-| | |
-| --- | --- |
-| **0.27 s** | from launch to an open window |
-| **3.4 s** | to create and start Bitcoin Core, two LND nodes and a Core Lightning node |
-| **1.6 s** | to start that network again |
-| **92 MB** | of memory for the app, web view included |
-| **6.5 MB** | disk image |
-
-<sub>Medians on an Apple M4 with 16 GB, macOS 27.2: ten app launches in a row with no networks, and
-three networks with their images already downloaded. Containers use memory of their own.</sub>
+[Features](#features) · [Performance](#performance) · [Install](#install) · [Command line](#command-line) ·
+[Configuration](#configuration) · [Remote access](#remote-access) · [Architecture](#architecture) ·
+[Comparison](#comparison-with-polar) · [Contributing](CONTRIBUTING.md)
 
 ## Features
 
-- **Drag and drop.** Drop nodes onto the canvas, and drag between two of them to open a channel.
-- **Everyday actions.** Mine, deposit, create and pay invoices, open and close channels.
-- **Test on a real phone.** Give a node a temporary public address, then scan its QR code in a wallet.
-- **Tor.** Give LND and Core Lightning nodes an onion address, for wallets and for other nodes.
-- **Terminals and logs.** `lncli`, `lightning-cli` and `bitcoin-cli` are ready to use in every node.
-- **Any published version.** Pick any tag of the official images, for all new nodes or just one.
-- **Nothing left behind.** Quitting the app stops every network cleanly. Your data stays.
-- **Per-node control.** Start, stop, restart, rename and configure nodes without losing their data.
-- **Scriptable.** Every command prints JSON with `--json`, and networks are plain TOML files.
+- **Visual editor.** Drop nodes onto a canvas and drag between them to open channels.
+- **Node operations.** Mine, fund, invoice, pay, and open or close channels, on any implementation.
+- **Terminals and logs.** `lncli`, `lightning-cli` and `bitcoin-cli` work in every node without setup.
+- **Any version.** Run any published tag of the official images, or an image of your own, per node.
+- **Remote access.** Reach a node from a phone through a Cloudflare tunnel or a Tor onion service.
+- **Persistent.** Wallets, channels and host ports survive restarts, renames and version changes.
+- **Clean exit.** Quitting the app shuts down every network and keeps its data.
+- **Scriptable.** Networks are TOML files, and every command can print JSON.
 
-| Implementation | Status |
+| Implementation | Desktop app | Command line | Ports |
+| --- | --- | --- | --- |
+| Bitcoin Core | Yes | Yes | RPC `18443`, ZMQ `28334` `28335` |
+| LND | Yes | Yes | P2P `9735`, REST `8080`, gRPC `10009` |
+| Core Lightning | Yes | Yes | P2P `9735`, REST `3010`, gRPC `9736` |
+| LDK Server | On hold | Yes | |
+| Lightning Terminal with LNC, LNDhub | Planned | Planned | |
+
+These are the ports inside a container. Each is published on a free port of `127.0.0.1`, which the
+node keeps for as long as it exists.
+
+## Performance
+
+| Measurement | Result |
 | --- | --- |
-| Bitcoin Core, LND, Core Lightning | Supported |
-| LDK Server | Command line only for now |
-| Lightning Terminal with LNC, LNDhub | Planned |
+| App launch to an open window | 0.27 s |
+| Create and start Bitcoin Core, two LND nodes and one Core Lightning node | 3.4 s |
+| Start the same network again | 1.6 s |
+| App memory, web view included | 92 MB |
+| Disk image | 6.5 MB |
 
-## Compared with Polar
+<sub>Medians on an Apple M4 with 16 GB and macOS 27.2: ten launches with no networks, and three
+networks with their images already downloaded. Containers use memory of their own.</sub>
 
-Polar is mature and does more. Boltyard is new, and focuses on being small, quick and scriptable.
+## Install
 
-| | Boltyard | Polar 4.0 |
-| --- | --- | --- |
-| Download, macOS on Apple silicon | 6.5 MB | 94 MB |
-| Built with | Tauri 2, Rust | Electron 13 |
-| Bitcoin Core, LND, Core Lightning | Yes | Yes |
-| Eclair, Lightning Terminal, Taproot Assets | No | Yes |
-| LDK Server | Command line | No |
-| Node images | Official, any published tag | Polar's own, a list per release, or custom |
-| Public address for testing on a phone | Built in | No |
-| Tor for LND and Core Lightning | Built in | Not built in |
-| Command line | Yes | No |
-| Control by AI agents | Through the command line | MCP server |
-| Node ports open to | This computer only | All network interfaces |
-| Export and import | Network file, without node data | Yes |
-| Payment simulations | No | Yes |
-| Tested on | macOS | macOS, Linux, Windows |
-| Ready-made downloads | Not yet, build from source | Yes |
-
-<sub>Checked in December 2026 against Polar 4.0.0 and its source code. Corrections are welcome.</sub>
-
-## Get started
-
-You need [Docker](https://docs.docker.com/get-docker/), [Rust](https://rustup.rs) 1.90 or newer,
-Node.js and [pnpm](https://pnpm.io).
+There are no ready-made downloads yet. To build from source you need
+[Docker](https://docs.docker.com/get-docker/), [Rust](https://rustup.rs) 1.90 or newer, Node.js and
+[pnpm](https://pnpm.io). Boltyard is tested on macOS.
 
 ```bash
+git clone https://github.com/ajaysehwal/boltyard.git
+cd boltyard
 pnpm install
-pnpm --dir apps/desktop tauri build --bundles app   # macOS: target/release/bundle/macos/Boltyard.app
+pnpm --dir apps/desktop tauri build --bundles app   # target/release/bundle/macos/Boltyard.app
+cargo install --path crates/cli                     # the boltyard command
 ```
 
-Use `pnpm --dir apps/desktop tauri dev` to run it while you change it.
+## Command line
 
-### Command line
+The app and the command line share the same networks, so you can switch between them at any time.
 
 ```bash
-cargo install --path crates/cli
-
-boltyard new demo --lnd 2 --cln 1       # alice, bob and carol
-boltyard up demo
+boltyard new demo --lnd 2 --cln 1       # alice and bob run LND, carol runs Core Lightning
+boltyard up demo                        # returns once every node is usable
 boltyard fund demo alice
 boltyard open demo alice bob
 boltyard invoice demo bob 5000
 boltyard pay demo alice <invoice>
-boltyard tunnel demo alice              # a link for a phone wallet
-boltyard tor demo alice                 # the same over Tor, and an address for peers
+boltyard status demo --json
 ```
 
-`boltyard help` lists the rest.
+`boltyard help` lists every command.
 
 <details>
-<summary>Using LDK Server</summary>
+<summary>LDK Server</summary>
 
-It has no published image, so build one before using `--ldk`:
+LDK Server has no published image. Build one before using `--ldk`:
 
 ```bash
 docker build -t boltyard/ldk-server:e355309 images/ldk-server
@@ -108,42 +93,10 @@ docker build -t boltyard/ldk-server:e355309 images/ldk-server
 
 </details>
 
-## Testing on a phone
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/phone-dark.png">
-  <img alt="The Connect tab of a node, with a QR code for a wallet and its onion addresses" src="docs/phone-light.png">
-</picture>
-
-Choose **Open tunnel** in a node's menu, wait about half a minute, then scan the QR code in its
-**Connect** tab. The link works in wallets that accept LND Connect or CLNRest links, such as Zeus.
-
-- Tunnels go through Cloudflare. No account is needed, but
-  [its terms](https://www.cloudflare.com/website-terms/) apply and it can read the traffic.
-- Anyone with the link controls that node. The address changes each time a tunnel opens.
-- A tunnel closes with its node or network, and when you quit the app.
-- Only the REST API is reachable. Bitcoin Core gets no tunnel, because its password is the same in
-  every installation.
-
-## Tor
-
-Choose **Turn on Tor** in the **Connect** tab of an LND or Core Lightning node, or set `tor = true` in
-the network file. The node restarts with:
-
-- **An onion address for peers**, which it registers and announces itself, as it would in production.
-- **An onion address for its REST API**, with a QR code for wallets that support Tor, such as Zeus.
-- **A SOCKS proxy on your computer**, so your own software can reach onion addresses too.
-
-Addresses are kept with the node's data, so they stay the same after a restart or a rename. New ones
-take up to a minute or so to work. Only connections to onion addresses use Tor: nodes of one network
-still reach each other directly, so this tests Tor support and does not make a node anonymous.
-
-Each node gets a Tor process of its own, which uses about 60 MB of memory. Its image is built on your
-computer from Alpine Linux and its `tor` package the first time you need it.
-
 ## Configuration
 
-Networks are TOML files in `~/.boltyard/networks`. Set `BOLTYARD_HOME` to use another folder.
+Networks are stored in `~/.boltyard/networks`, and default versions in `~/.boltyard/settings.toml`.
+Set `BOLTYARD_HOME` to use another folder. Changes apply the next time a node starts.
 
 ```toml
 name = "demo"
@@ -155,54 +108,105 @@ kind = "bitcoind"
 [[node]]
 name = "alice"
 kind = "lnd"
-version = "v0.22.0-beta"        # a tag of the official image
-tor = true                      # LND and Core Lightning only
-args = ["--debuglevel=debug"]   # added to the command line
+version = "v0.22.0-beta"
+tor = true
+args = ["--debuglevel=debug"]
 ```
 
-Nodes also accept `env`, and `image` to run a build of your own. Changes apply the next time the node
-starts. Default versions are in `~/.boltyard/settings.toml`.
-
-## Development
-
-| Path | Responsibility |
+| Key | Meaning |
 | --- | --- |
-| `crates/core` | Network files, node traits and errors. Knows nothing about Docker or HTTP |
-| `crates/runtime` | Docker. Container labels are the only record of what is running |
-| `crates/adapters` | One driver per implementation |
-| `crates/engine` | Everything a client can do |
-| `crates/cli`, `apps/desktop` | Thin clients. Behaviour belongs in the engine |
+| `kind` | `bitcoind`, `lnd`, `cln` or `ldk-server` |
+| `version` | Tag of the official image |
+| `image` | Full image name, to run a build of your own instead |
+| `args` | Arguments added to the node's command line |
+| `env` | Environment variables |
+| `tor` | Whether the node uses Tor. LND and Core Lightning only |
 
-To add an implementation, write a `Driver` in `crates/adapters`, add its `NodeKind`, and add it to
-`crates/engine/tests/contract.rs`.
+## Remote access
 
-```bash
-cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace                                        # also regenerates the TypeScript types
-cargo test -p boltyard-engine --test shutdown -- --ignored
-cargo test -p boltyard-engine --test contract -- --ignored    # real nodes, needs Docker
-cargo test -p boltyard-engine --test tunnel -- --ignored      # opens public tunnels
-cargo test -p boltyard-engine --test tor -- --ignored         # uses the real Tor network
-pnpm --dir apps/desktop check && pnpm --dir apps/desktop test
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/phone-dark.png">
+  <img alt="The Connect tab of a node, with a QR code for a wallet and its onion addresses" src="docs/phone-light.png">
+</picture>
+
+A node's **Connect** tab shows a QR code for wallets that accept LND Connect or CLNRest links, such as
+Zeus. **Anyone with that link controls the node.**
+
+| | Tunnel | Tor |
+| --- | --- | --- |
+| Command | `boltyard tunnel demo alice` | `boltyard tor demo alice` |
+| Reaches | REST | REST and P2P |
+| Address | New each time | Kept with the node's data |
+| Lasts | Until the node stops | Until turned off |
+| Traffic can be read by | Cloudflare | Nobody in between |
+| Wallet needs | Nothing special | Tor support |
+
+**Tunnels** need no account, but [Cloudflare's terms](https://www.cloudflare.com/website-terms/) apply.
+
+**Tor** also gives the node a SOCKS proxy on `127.0.0.1`, so your own software can reach onion
+addresses. The node registers its P2P address itself, as it would in production. A new address takes
+about a minute to work, and each node's Tor process uses about 60 MB of memory. Nodes of one network
+still connect to each other directly, so this tests Tor support but does not make a node anonymous.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  app["Desktop app<br/>Tauri, React"] --> engine
+  cli["Command line"] --> engine
+  engine["Engine<br/>networks, channels, payments"] --> adapters["Adapters<br/>one driver per implementation"]
+  engine --> runtime["Runtime<br/>containers, volumes, ports"]
+  runtime --> docker[("Docker")]
+  adapters -- "RPC and REST on 127.0.0.1" --> docker
 ```
 
-CI runs these on every pull request, except the tunnel and Tor tests, which run weekly because they
-depend on outside services, and LDK Server, which has no published image. It also builds the macOS app.
+- **No daemon and no database.** Container labels are the only record of what is running, so the state
+  can never disagree with Docker.
+- **Containers are disposable.** Each node's data is in a Docker volume. Changing a setting replaces
+  the container and keeps the volume.
+- **Clean shutdown.** Lightning nodes stop before Bitcoin Core and get up to 60 seconds to write their
+  data.
+- **One contract.** Every implementation passes the
+  [same tests](crates/engine/tests/contract.rs) against real nodes.
 
-`pnpm --dir apps/desktop dev` serves the interface with sample data in a browser. Add `?nodes=100` for
-a big network.
+## Comparison with Polar
+
+Polar is mature and does more. Boltyard focuses on being small, quick and scriptable.
+
+| | Boltyard | Polar 4.0 |
+| --- | --- | --- |
+| Download, macOS on Apple silicon | 6.5 MB | 94 MB |
+| Built with | Tauri 2, Rust | Electron 13 |
+| Bitcoin Core, LND, Core Lightning | Yes | Yes |
+| Eclair, Lightning Terminal, Taproot Assets | No | Yes |
+| LDK Server | Command line | No |
+| Node images | Official, any published tag | Polar's own, a list per release, or custom |
+| Public address for a phone | Built in | No |
+| Tor for LND and Core Lightning | Built in | Not built in |
+| Command line | Yes | No |
+| Control by AI agents | Through the command line | MCP server |
+| Node ports open to | This computer only | All network interfaces |
+| Export and import | Network file, without node data | Yes |
+| Payment simulations | No | Yes |
+| Tested on | macOS | macOS, Linux, Windows |
+| Ready-made downloads | Not yet | Yes |
+
+<sub>Checked in December 2026 against Polar 4.0.0 and its source code. Corrections are welcome.</sub>
 
 ## Known limits
 
-- When LND closes a channel that Core Lightning opened, the two stall. Close it from the Core Lightning
-  side, as the app always does.
-- Core Lightning's gRPC needs client certificates, which the app does not show yet. REST works.
-- Moving a node to an older version can fail, because nodes upgrade their database.
-- LDK Server accepts about 25% of an announced channel's capacity in flight. A larger payment from LND
-  hangs for over a minute, then fails as "incorrect payment details".
-- Nodes learn about each other's channels a few seconds after they open, so a routed payment sent
-  immediately can fail.
+- **Closing channels between LND and Core Lightning.** When LND closes a channel that Core Lightning
+  opened, the two stall. Close it from the Core Lightning side, as the app always does.
+- **Core Lightning gRPC.** It needs client certificates, which the app does not show yet. REST works.
+- **Downgrades.** Moving a node to an older version can fail, because nodes upgrade their database.
+- **Payments right after opening a channel.** Nodes learn about each other's channels a few seconds
+  later, so a routed payment sent at once can fail.
+- **Large payments to LDK Server.** It accepts about 25% of an announced channel's capacity in flight.
+  A larger payment from LND hangs for over a minute, then fails as "incorrect payment details".
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the setup, the structure of the code and the tests.
 
 ## License
 
