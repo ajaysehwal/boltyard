@@ -20,10 +20,11 @@ use std::{
 use async_trait::async_trait;
 use boltyard_adapters::{Bitcoind, P2P_PORT, cli, driver, image};
 use boltyard_core::{
-    Channel, ChannelState, Credential, Driver, Error, Invoice, LightningNode, NetworkSpec,
-    NodeAccess, NodeContext, NodeKind, NodeSpec, Payment, Result, next_name, validate_tag,
+    Channel, ChannelState, ContainerSpec, Credential, Driver, Error, Invoice, LightningNode,
+    NetworkSpec, NodeAccess, NodeContext, NodeKind, NodeSpec, Payment, Result, next_name,
+    validate_tag,
 };
-use boltyard_runtime::{Helper, HelperSpec, Ports, Runtime};
+use boltyard_runtime::{Helper, HelperSpec, Ports, Runtime, Started};
 pub use boltyard_runtime::{Terminal, TerminalInput};
 use futures_util::{
     Stream, StreamExt,
@@ -39,7 +40,7 @@ use routes::History;
 pub use routes::{Route, RouteHop};
 pub use settings::ImageSettings;
 use settings::SettingsFile;
-pub use state::{Event, NetworkState, NetworkSummary, NodeState, NodeStatus};
+pub use state::{Event, MovedPort, NetworkState, NetworkSummary, NodeState, NodeStatus};
 use store::Store;
 pub use tor::Tor;
 pub use tunnel::Tunnel;
@@ -102,6 +103,15 @@ fn lightning_driver(spec: &NodeSpec) -> Result<&'static dyn Driver> {
 }
 
 /// The port of the API that can be used from outside this computer.
+fn lightning_container(node: &NodeSpec, bitcoind_host: &str) -> Result<ContainerSpec> {
+    let tor_host = Helper::Tor.host(&node.name);
+    Ok(lightning_driver(node)?.container(&NodeContext {
+        spec: node,
+        bitcoind_host,
+        tor: node.tor.then(|| tor::access(&tor_host)),
+    }))
+}
+
 fn remote_port(spec: &NodeSpec) -> Result<u16> {
     lightning_driver(spec)?
         .capabilities()
@@ -185,7 +195,20 @@ impl Engine {
             network: network.into(),
             node: node.into(),
             status,
+            moved_ports: Vec::new(),
         });
+    }
+
+    /// Says which ports a node had to give up, so that clients can warn about saved addresses.
+    fn emit_moved(&self, network: &str, node: &str, started: &Started) {
+        if !started.moved.is_empty() {
+            let _ = self.events.send(Event {
+                network: network.into(),
+                node: node.into(),
+                status: NodeStatus::Starting,
+                moved_ports: started.moved.iter().map(MovedPort::from).collect(),
+            });
+        }
     }
 
     pub fn create(&self, spec: &NetworkSpec) -> Result<()> {
@@ -437,16 +460,17 @@ impl Engine {
         let bitcoind = spec.bitcoind()?;
         self.emit(network, &bitcoind.name, NodeStatus::Starting);
         let container = Bitcoind::container(bitcoind);
-        let kept = self
+        let started = self
             .runtime
             .start_node(network, &bitcoind.name, bitcoind.volume(), &container)
             .await?;
+        self.emit_moved(network, &bitcoind.name, &started);
         let chain = wait_for("bitcoind to start", START_TIMEOUT, || async {
             self.ensure_running(network, &bitcoind.name).await?;
             self.chain(spec).await.map(Some)
         })
         .await?;
-        if !kept {
+        if !started.kept {
             // LND misses blocks after losing bitcoind and then never catches up by itself.
             try_join_all(nodes.iter().map(|n| self.halt(network, &n.name))).await?;
         }
@@ -455,6 +479,12 @@ impl Engine {
         let height = chain.mine(missing.max(1)).await?;
         self.emit(network, &bitcoind.name, NodeStatus::Running);
 
+        let mut container_ports = Vec::new();
+        for node in nodes {
+            let container = lightning_container(node, &bitcoind.name)?;
+            container_ports.push((node.name.as_str(), container.ports));
+        }
+        self.runtime.claim_ports(network, &container_ports).await?;
         try_join_all(
             nodes
                 .iter()
@@ -525,18 +555,13 @@ impl Engine {
         if node.tor && !self.start_tor(network, node).await? {
             self.halt(network, &node.name).await?;
         }
-        let tor_host = Helper::Tor.host(&node.name);
-        let context = NodeContext {
-            spec: node,
-            bitcoind_host,
-            tor: node.tor.then(|| tor::access(&tor_host)),
-        };
-        let container = lightning_driver(node)?.container(&context);
-        let kept = self
+        let container = lightning_container(node, bitcoind_host)?;
+        let started = self
             .runtime
             .start_node(network, &node.name, node.volume(), &container)
             .await?;
-        if !kept {
+        self.emit_moved(network, &node.name, &started);
+        if !started.kept {
             // A connection made before says misleading things while the node is starting.
             self.connections
                 .lock()

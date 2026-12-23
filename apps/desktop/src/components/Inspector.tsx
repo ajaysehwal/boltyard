@@ -4,6 +4,7 @@ import { api } from "../api";
 import type { NodeState } from "../bindings/NodeState";
 import type { Route } from "../bindings/Route";
 import { flow, type Link } from "../graph";
+import { portName } from "../ports";
 import { useAction, useCredentials, useTor, useTunnel } from "../store";
 import { Amount, Button, CopyRow, IconButton, KindMark, kinds, Row, Section, StatusDot, sats, Tabs } from "../ui";
 import { ActionForm, Actions } from "./Actions";
@@ -12,18 +13,6 @@ import type { DockTab } from "./Dock";
 import { PaymentList } from "./Payments";
 import { QrToggle } from "./Qr";
 import { TorIcon } from "./TorIcon";
-
-const portNames: Partial<Record<number, string>> = {
-  9735: "Peer address",
-  10009: "gRPC",
-  8080: "REST",
-  3010: "REST",
-  9736: "gRPC",
-  3536: "gRPC",
-  18443: "RPC",
-  28334: "ZMQ blocks",
-  28335: "ZMQ transactions",
-};
 
 const tabs = ["info", "connect", "actions", "payments", "config"] as const;
 export type InspectorTab = (typeof tabs)[number];
@@ -215,7 +204,7 @@ function Connect({ network, node }: NodeProps) {
           Number(inside) === 9735 && peer ? (
             <CopyRow key={inside} label="Peer address" value={peer} />
           ) : (
-            <CopyRow key={inside} label={portNames[Number(inside)] ?? `Port ${inside}`} value={`127.0.0.1:${outside}`} />
+            <CopyRow key={inside} label={portName(Number(inside))} value={`127.0.0.1:${outside}`} />
           ),
         )}
       </Section>

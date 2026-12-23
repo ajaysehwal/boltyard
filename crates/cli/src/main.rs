@@ -179,7 +179,18 @@ async fn main() -> anyhow::Result<()> {
         .init();
     let Cli { json, command } = Cli::parse();
     let engine = Engine::new(&default_home()?).await?;
-    run(&engine, command, json).await
+    let mut events = engine.subscribe();
+    let result = run(&engine, command, json).await;
+    while let Ok(event) = events.try_recv() {
+        for port in event.moved_ports {
+            // Not part of the output, so that scripts can still read that.
+            eprintln!(
+                "note: {} moved from 127.0.0.1:{} to 127.0.0.1:{}, because the old port is in use",
+                event.node, port.from, port.to
+            );
+        }
+    }
+    result
 }
 
 fn parse_kind(text: &str) -> Result<NodeKind, String> {

@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { api, onEvent } from "./api";
 import type { NodeKind } from "./bindings/NodeKind";
+import { portName } from "./ports";
 
 interface Toast {
   id: number;
@@ -10,7 +11,9 @@ interface Toast {
   error: boolean;
 }
 
-const ToastContext = createContext<(text: string, error?: boolean) => void>(() => {});
+/** Errors, and other messages that `stay`, are shown until dismissed. */
+type ShowToast = (text: string, error?: boolean, stay?: boolean) => void;
+const ToastContext = createContext<ShowToast>(() => {});
 export const useToast = () => useContext(ToastContext);
 
 let nextToast = 0;
@@ -19,11 +22,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const dismiss = useCallback((id: number) => setToasts((all) => all.filter((t) => t.id !== id)), []);
   const show = useCallback(
-    (text: string, error = false) => {
+    (text: string, error = false, stay = error) => {
       const id = nextToast++;
       setToasts((all) => [...all.slice(-3), { id, text, error }]);
-      // Errors stay until dismissed: they are often long and worth copying.
-      if (!error) setTimeout(() => dismiss(id), 3500);
+      // Errors are often long and worth copying.
+      if (!stay) setTimeout(() => dismiss(id), 3500);
     },
     [dismiss],
   );
@@ -96,13 +99,18 @@ export function useCopy() {
 /** Refetches as soon as the engine reports a change, so polling is only a safety net. */
 export function useEngineEvents() {
   const client = useQueryClient();
+  const toast = useToast();
   useEffect(() => {
-    const stop = onEvent(({ network }) => {
+    const stop = onEvent(({ network, node, moved_ports }) => {
+      if (moved_ports.length) {
+        const ports = moved_ports.map((p) => `${portName(p.container)} from ${p.from} to ${p.to}`).join(", ");
+        toast(`Another program uses a port of ${node}, so it moved: ${ports}. Update saved addresses.`, false, true);
+      }
       client.invalidateQueries({ queryKey: ["networks"] });
       client.invalidateQueries({ queryKey: ["network", network] });
     });
     return () => void stop.then((unlisten) => unlisten());
-  }, [client]);
+  }, [client, toast]);
 }
 
 /** Runs an engine call, then refreshes everything and reports the outcome. */
