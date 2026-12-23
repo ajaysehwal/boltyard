@@ -1,0 +1,299 @@
+//! The behaviour every driver must have, checked against real nodes.
+//!
+//! Needs Docker: `cargo test -p boltyard-engine --test contract -- --ignored`
+
+use std::path::PathBuf;
+
+use boltyard_core::{ChannelState, NetworkSpec, NodeKind, NodeSpec};
+use boltyard_engine::{Engine, NodeState, NodeStatus};
+use futures_util::StreamExt;
+
+const CHANNEL_SAT: u64 = 1_000_000;
+
+struct Fixture {
+    engine: Engine,
+    network: String,
+    home: PathBuf,
+}
+
+/// Runs the contract between a node of each kind, and always cleans up afterwards.
+async fn contract(name: &str, first: NodeKind, second: NodeKind) {
+    let network = format!("test-{name}-{}", std::process::id());
+    let home = std::env::temp_dir().join(&network);
+    let engine = Engine::new(&home).await.expect("Docker must be running");
+    let nodes = vec![
+        NodeSpec::new("bitcoind", NodeKind::Bitcoind),
+        NodeSpec::new("alice", first),
+        NodeSpec::new("bob", second),
+    ];
+    engine
+        .create(&NetworkSpec {
+            name: network.clone(),
+            nodes,
+        })
+        .unwrap();
+    let fixture = Fixture {
+        engine,
+        network,
+        home,
+    };
+
+    let result = run(&fixture).await;
+    let removed = fixture.engine.remove(&fixture.network).await;
+    let _ = std::fs::remove_dir_all(&fixture.home);
+    result.unwrap();
+    removed.unwrap();
+}
+
+async fn run(
+    Fixture {
+        engine, network, ..
+    }: &Fixture,
+) -> boltyard_core::Result<()> {
+    engine.up(network).await?;
+    engine.fund(network, "alice", 10_000_000).await?;
+    let opened = engine
+        .open_channel(network, "alice", "bob", CHANNEL_SAT)
+        .await?;
+    assert_eq!(
+        (opened.capacity_sat, opened.opened_by_us),
+        (CHANNEL_SAT, true)
+    );
+
+    let invoice = engine
+        .create_invoice(network, "bob", 250_000_000, "there")
+        .await?;
+    let payment = engine
+        .pay_invoice(network, "alice", &invoice.bolt11)
+        .await?;
+    assert_eq!((payment.amount_msat, payment.fee_msat), (250_000_000, 0));
+    // Paying back proves the receiver can also send.
+    let invoice = engine
+        .create_invoice(network, "alice", 50_000_000, "back")
+        .await?;
+    engine.pay_invoice(network, "bob", &invoice.bolt11).await?;
+    // Implementations disagree on whether a repeated payment is an error, but it must move nothing.
+    let _ = engine.pay_invoice(network, "bob", &invoice.bolt11).await;
+
+    let credentials = engine.credentials(network, "alice").await?;
+    assert!(
+        credentials.iter().all(|c| !c.value.is_empty()),
+        "{credentials:?}"
+    );
+
+    // The node's own client works in the terminal without any setup.
+    let mut terminal = engine.terminal(network, "alice").await?;
+    let command = match engine.state(network).await?.nodes[1].kind {
+        NodeKind::Lnd => "lncli getinfo",
+        NodeKind::Cln => "lightning-cli getinfo",
+        NodeKind::LdkServer => "ldk-server-cli get-node-info",
+        NodeKind::Bitcoind => unreachable!("alice is a Lightning node"),
+    };
+    terminal.input.resize(200, 50).await?;
+    terminal
+        .input
+        .write(format!("{command}\nexit\n").as_bytes())
+        .await?;
+    let mut screen = String::new();
+    while let Some(chunk) = terminal.output.next().await {
+        screen.push_str(&String::from_utf8_lossy(&chunk?));
+    }
+    let pubkey = engine.state(network).await?.nodes[1]
+        .info
+        .as_ref()
+        .unwrap()
+        .pubkey
+        .clone();
+    assert!(screen.contains(&pubkey), "{screen}");
+
+    // Channels, balances and host ports all survive a restart.
+    let ports = engine.state(network).await?.nodes[1].ports.clone();
+    engine.down(network).await?;
+    let stopped = engine.state(network).await?;
+    assert!(
+        stopped
+            .nodes
+            .iter()
+            .all(|n| n.status == NodeStatus::Stopped)
+    );
+    engine.up(network).await?;
+    let state = engine.state(network).await?;
+    assert_eq!(state.nodes[1].ports, ports);
+    let bob = &state.nodes[2].channels[0];
+    assert_eq!(bob.funding_outpoint, opened.funding_outpoint);
+    assert_eq!(
+        (bob.local_msat, bob.state),
+        (200_000_000, ChannelState::Active)
+    );
+    let invoice = engine
+        .create_invoice(network, "bob", 1_000_000, "after restart")
+        .await?;
+    engine
+        .pay_invoice(network, "alice", &invoice.bolt11)
+        .await?;
+
+    let outpoint = opened.funding_outpoint.unwrap();
+    engine
+        .close_channel(network, "alice", &outpoint, false)
+        .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker"]
+async fn nodes_can_be_added_configured_and_removed() {
+    let network = format!("test-edit-{}", std::process::id());
+    let home = std::env::temp_dir().join(&network);
+    let engine = Engine::new(&home).await.expect("Docker must be running");
+    let result = edit(&engine, &network).await;
+    let removed = engine.remove(&network).await;
+    let _ = std::fs::remove_dir_all(&home);
+    result.unwrap();
+    removed.unwrap();
+}
+
+async fn edit(engine: &Engine, network: &str) -> boltyard_core::Result<()> {
+    engine.create(&engine.draft(network, &[(NodeKind::Lnd, 1)])?)?;
+    engine.up(network).await?;
+    let bob = engine.draft_node(NodeKind::Cln, &["bitcoind".into(), "alice".into()])?;
+    assert_eq!(bob.name, "bob");
+    engine.add_node(network, bob.clone())?;
+    assert!(
+        engine.add_node(network, bob.clone()).is_err(),
+        "the name is taken"
+    );
+    engine.up(network).await?;
+    engine.fund(network, "alice", 5_000_000).await?;
+    engine
+        .open_channel(network, "alice", "bob", CHANNEL_SAT)
+        .await?;
+
+    // New arguments restart only that node, and its channel comes back.
+    let args = vec!["--alias=custom".to_owned()];
+    engine.configure_node(
+        network,
+        NodeSpec {
+            args,
+            ..bob.clone()
+        },
+    )?;
+    engine.up(network).await?;
+    let state = engine.state(network).await?;
+    assert_eq!(state.nodes[2].info.as_ref().unwrap().alias, "custom");
+    assert_eq!(state.nodes[2].channels[0].state, ChannelState::Active);
+    assert!(
+        engine
+            .configure_node(
+                network,
+                NodeSpec {
+                    kind: NodeKind::Lnd,
+                    ..bob
+                }
+            )
+            .is_err()
+    );
+
+    // One node can be down without affecting the others, and starting it leaves the rest alone.
+    engine.stop_node(network, "bob").await?;
+    let state = engine.state(network).await?;
+    let status: Vec<_> = state.nodes.iter().map(|n| n.status).collect();
+    use NodeStatus::{Running, Stopped};
+    assert_eq!(status, [Running, Running, Stopped]);
+    engine.start_node(network, "bob").await?;
+    // The other nodes keep working after bitcoind restarts.
+    engine.restart_node(network, "bitcoind").await?;
+    engine.restart_node(network, "alice").await?;
+    let before = engine.state(network).await?;
+    assert_eq!(before.nodes[2].channels[0].state, ChannelState::Active);
+
+    // Both implementations keep their identity, ports and channel under a new name.
+    engine.rename_node(network, "alice", "shop").await?;
+    assert_eq!(engine.state(network).await?.nodes[1].status, Stopped);
+    engine.start_node(network, "shop").await?;
+    engine.rename_node(network, "bob", "customer").await?;
+    engine.start_node(network, "customer").await?;
+    let after = engine.state(network).await?;
+    for (old, new) in before.nodes.iter().zip(&after.nodes) {
+        assert_eq!(old.ports, new.ports);
+        let pubkey = |n: &NodeState| n.info.as_ref().map(|i| i.pubkey.clone());
+        assert_eq!(pubkey(old), pubkey(new));
+    }
+    assert_eq!(after.nodes[1].name, "shop");
+    assert_eq!(after.nodes[2].channels[0].state, ChannelState::Active);
+    let invoice = engine
+        .create_invoice(network, "customer", 1_000_000, "renamed")
+        .await?;
+    engine.pay_invoice(network, "shop", &invoice.bolt11).await?;
+
+    // A new node with the old name starts empty instead of opening the renamed node's wallet.
+    engine.add_node(network, NodeSpec::new("alice", NodeKind::Lnd))?;
+    engine.start_node(network, "alice").await?;
+    let state = engine.state(network).await?;
+    assert!(state.nodes[3].channels.is_empty());
+    assert_ne!(
+        state.nodes[3].info.as_ref().unwrap().pubkey,
+        after.nodes[1].info.as_ref().unwrap().pubkey
+    );
+    engine.remove_node(network, "alice").await?;
+    engine.rename_node(network, "shop", "alice").await?;
+    engine.rename_node(network, "customer", "bob").await?;
+    engine.up(network).await?;
+
+    assert!(engine.remove_node(network, "bitcoind").await.is_err());
+    engine.remove_node(network, "bob").await?;
+    // Two nodes added at almost the same time, as when dropping them one after the other.
+    engine.add_node(
+        network,
+        engine.draft_node(NodeKind::Lnd, &["alice".into()])?,
+    )?;
+    let first = engine.up(network);
+    let second = async {
+        engine.add_node(network, NodeSpec::new("carol", NodeKind::Lnd))?;
+        engine.up(network).await
+    };
+    tokio::try_join!(first, second)?;
+    let names: Vec<_> = engine
+        .state(network)
+        .await?
+        .nodes
+        .into_iter()
+        .map(|n| n.name)
+        .collect();
+    assert_eq!(names, ["bitcoind", "alice", "bob", "carol"]);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker"]
+async fn lnd_to_ldk_server() {
+    contract("lnd-ldk", NodeKind::Lnd, NodeKind::LdkServer).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker"]
+async fn ldk_server_to_lnd() {
+    contract("ldk-lnd", NodeKind::LdkServer, NodeKind::Lnd).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker"]
+async fn lnd_to_lnd() {
+    contract("lnd-lnd", NodeKind::Lnd, NodeKind::Lnd).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker"]
+async fn lnd_to_cln() {
+    contract("lnd-cln", NodeKind::Lnd, NodeKind::Cln).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker"]
+async fn cln_to_lnd() {
+    contract("cln-lnd", NodeKind::Cln, NodeKind::Lnd).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker"]
+async fn cln_to_cln() {
+    contract("cln-cln", NodeKind::Cln, NodeKind::Cln).await;
+}
