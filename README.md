@@ -1,5 +1,8 @@
 # Boltyard
 
+[![CI](https://github.com/ajaysehwal/boltyard/actions/workflows/ci.yml/badge.svg)](https://github.com/ajaysehwal/boltyard/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 **Lightning networks for local development.** Start real LND and Core Lightning nodes in seconds, open
 channels by dragging between them, and test with your phone. A small, fast alternative to
 [Polar](https://github.com/jamaljsr/polar), with a desktop app and a command line over one Rust
@@ -176,6 +179,9 @@ cargo test -p boltyard-engine --test tunnel -- --ignored      # opens public tun
 cargo test -p boltyard-engine --test tor -- --ignored         # uses the real Tor network
 pnpm --dir apps/desktop check && pnpm --dir apps/desktop test
 ```
+
+CI runs these on every pull request, except the tunnel and Tor tests, which run weekly because they
+depend on outside services, and LDK Server, which has no published image. It also builds the macOS app.
 
 `pnpm --dir apps/desktop dev` serves the interface with sample data in a browser. Add `?nodes=100` for
 a big network.
