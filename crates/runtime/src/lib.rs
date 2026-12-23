@@ -549,6 +549,9 @@ impl Runtime {
             .t(STOP_TIMEOUT_SECS)
             .build();
         optional(self.docker.stop_container(name, Some(options)).await)?;
+        // Docker answers just before it updates its list of containers, which can take a while on
+        // a slow disk. Inspecting waits for that, so that `running` never shows a stopped node.
+        self.inspect(name).await?;
         Ok(())
     }
 
