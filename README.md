@@ -169,3 +169,7 @@ a big network.
   hangs for over a minute, then fails as "incorrect payment details".
 - Nodes learn about each other's channels a few seconds after they open, so a routed payment sent
   immediately can fail.
+
+## License
+
+[MIT](LICENSE)
