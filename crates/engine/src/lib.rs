@@ -23,9 +23,12 @@ use boltyard_core::{
 };
 use boltyard_runtime::{Helper, HelperSpec, Ports, Runtime};
 pub use boltyard_runtime::{Terminal, TerminalInput};
-use futures_util::{Stream, StreamExt, future::try_join_all};
+use futures_util::{
+    Stream, StreamExt,
+    future::{join_all, try_join_all},
+};
 use tokio::{
-    sync::{Mutex, OwnedMutexGuard, broadcast},
+    sync::{Mutex, OwnedMutexGuard, broadcast, watch},
     time::{Instant, sleep},
 };
 
@@ -60,6 +63,7 @@ pub struct Engine {
     reachable: Mutex<HashSet<String>>,
     /// Held while containers of a network are created or removed, one entry per network.
     changing: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    shutting_down: watch::Sender<bool>,
 }
 
 struct Access<'a> {
@@ -147,6 +151,7 @@ impl Engine {
             connections: Mutex::default(),
             reachable: Mutex::default(),
             changing: Mutex::default(),
+            shutting_down: watch::Sender::new(false),
         })
     }
 
@@ -366,8 +371,8 @@ impl Engine {
     pub async fn up(&self, network: &str) -> Result<()> {
         let _guard = self.change(network).await;
         let spec = self.store.load(network)?;
-        self.start(&spec, &spec.lightning_nodes().collect::<Vec<_>>())
-            .await
+        let nodes: Vec<_> = spec.lightning_nodes().collect();
+        self.until_shutdown(self.start(&spec, &nodes)).await
     }
 
     /// Starts one node, and bitcoind if needed. Other stopped nodes stay stopped.
@@ -402,7 +407,7 @@ impl Engine {
             .lightning_nodes()
             .filter(|n| n.name == node || running.contains(&n.name))
             .collect();
-        self.start(&spec, &nodes).await
+        self.until_shutdown(self.start(&spec, &nodes)).await
     }
 
     /// Starts bitcoind and the given Lightning nodes, and waits until they and their channels work.
@@ -568,6 +573,29 @@ impl Engine {
         self.halt(network, &spec.bitcoind()?.name).await
     }
 
+    /// Stops every network, including those that are still starting. Nothing can be started
+    /// afterwards.
+    ///
+    /// A network that fails to stop does not keep the others running.
+    pub async fn shutdown(&self) -> Result<()> {
+        self.shutting_down.send_replace(true);
+        let networks = self.store.list()?;
+        join_all(networks.iter().map(|n| self.down(n)))
+            .await
+            .into_iter()
+            .collect()
+    }
+
+    /// Gives up on `work` when the engine shuts down, because it can take minutes.
+    async fn until_shutdown<T>(&self, work: impl Future<Output = Result<T>>) -> Result<T> {
+        let mut shutting_down = self.shutting_down.subscribe();
+        tokio::select! {
+            biased;
+            _ = shutting_down.wait_for(|down| *down) => Err(Error::invalid("Boltyard is quitting")),
+            result = work => result,
+        }
+    }
+
     /// Closes a stopped node's tunnel, and stops its Tor process, which then keeps its port.
     async fn stop_helpers(&self, network: &str, node: &str) -> Result<()> {
         tokio::try_join!(
@@ -725,14 +753,17 @@ impl Engine {
             port: tunnel::STATUS_PORT,
             volume: None,
         };
-        self.runtime
-            .start_helper(network, node, Helper::Tunnel, helper)
-            .await?;
-        let opened = wait_for("the tunnel to become reachable", TUNNEL_TIMEOUT, || async {
-            self.ensure_helper(network, node, Helper::Tunnel).await?;
-            self.tunnel(network, node).await
-        })
-        .await;
+        let open = async {
+            self.runtime
+                .start_helper(network, node, Helper::Tunnel, helper)
+                .await?;
+            wait_for("the tunnel to become reachable", TUNNEL_TIMEOUT, || async {
+                self.ensure_helper(network, node, Helper::Tunnel).await?;
+                self.tunnel(network, node).await
+            })
+            .await
+        };
+        let opened = self.until_shutdown(open).await;
         if opened.is_err() {
             self.runtime
                 .remove_helper(network, node, Helper::Tunnel)
