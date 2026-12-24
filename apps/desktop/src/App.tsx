@@ -1,13 +1,41 @@
-import { Command as CommandIcon, CopyPlus, Globe, GlobeOff, Pencil, Pickaxe, Play, Plus, RotateCw, ScrollText, Settings2, Smartphone, Square, SquareTerminal, Trash2 } from "lucide-react";
+import {
+  Command as CommandIcon,
+  CopyPlus,
+  Globe,
+  GlobeOff,
+  Pencil,
+  Pickaxe,
+  Play,
+  Plus,
+  RotateCw,
+  ScrollText,
+  Settings2,
+  Smartphone,
+  Square,
+  SquareTerminal,
+  Trash2,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import type { NetworkSummary } from "./bindings/NetworkSummary";
 import type { NodeKind } from "./bindings/NodeKind";
 import type { NodeState } from "./bindings/NodeState";
 import type { Route } from "./bindings/Route";
-import { ActionDialog, type ActionName, actionNames, actions as nodeActions } from "./components/Actions";
+import {
+  ActionDialog,
+  type ActionName,
+  actionNames,
+  actions as nodeActions,
+} from "./components/Actions";
 import { Canvas, type CanvasHandle, type Selection } from "./components/Canvas";
-import { AddNodeDialog, ChannelDialog, CreateDialog, DeleteDialog, RemoveNodeDialog, RenameNodeDialog } from "./components/Dialogs";
+import {
+  AddNodeDialog,
+  ChannelDialog,
+  CreateDialog,
+  DeleteDialog,
+  RemoveNodeDialog,
+  RenameNodeDialog,
+} from "./components/Dialogs";
 import { Dock, type DockTab, sameTab } from "./components/Dock";
 import { ChannelInspector, type InspectorTab, NodeInspector } from "./components/Inspector";
 import { LncDialog } from "./components/Lnc";
@@ -20,7 +48,15 @@ import { Settings } from "./components/Settings";
 import { Sidebar } from "./components/Sidebar";
 import { links, type Position } from "./graph";
 import { themes, usePreferences } from "./preferences";
-import { useAction, useEngineEvents, useNetwork, useNetworks, usePayments, usePower, useStored } from "./store";
+import {
+  useAction,
+  useEngineEvents,
+  useNetwork,
+  useNetworks,
+  usePayments,
+  usePower,
+  useStored,
+} from "./store";
 import { Button, IconButton, ResizeHandle, sats, Toolbar } from "./ui";
 
 export function App() {
@@ -33,7 +69,11 @@ export function App() {
   const [deleting, setDeleting] = useState<string>();
   const [menu, setMenu] = useState<{ network: string; at: Position }>();
   const power = usePower();
-  const mine = useAction((n: string, blocks: number) => api.mine(n, blocks).then((height) => `Mined ${n} to height ${height}`), (text) => text);
+  const mine = useAction(
+    (n: string, blocks: number) =>
+      api.mine(n, blocks).then((height) => `Mined ${n} to height ${height}`),
+    (text) => text,
+  );
   const [palette, setPalette] = useState(false);
   const [actions, setActions] = useState<Action[]>([]);
 
@@ -65,8 +105,16 @@ export function App() {
     { group: "Networks", label: "New network", run: () => setCreating({}) },
     ...all.map((n) => ({ group: "Networks", label: `Go to ${n.name}`, run: () => goTo(n.name) })),
     { group: "Application", label: "Settings", run: () => setSettings(true) },
-    ...themes.map((t) => ({ group: "Application", label: `Use ${t} theme`, run: () => update({ theme: t }) })),
-    { group: "Application", label: sidebar ? "Hide sidebar" : "Show sidebar", run: () => update({ sidebar: !sidebar }) },
+    ...themes.map((t) => ({
+      group: "Application",
+      label: `Use ${t} theme`,
+      run: () => update({ theme: t }),
+    })),
+    {
+      group: "Application",
+      label: sidebar ? "Hide sidebar" : "Show sidebar",
+      run: () => update({ sidebar: !sidebar }),
+    },
   ];
 
   const menuNetwork = all.find((n) => n.name === menu?.network);
@@ -97,7 +145,9 @@ export function App() {
         menu={menu?.network}
         change={power.change}
         onSelect={goTo}
-        onMenu={(network, at) => !all.find((n) => n.name === network)?.error && setMenu({ network, at })}
+        onMenu={(network, at) =>
+          !all.find((n) => n.name === network)?.error && setMenu({ network, at })
+        }
         onCreate={() => setCreating({})}
         onSettings={() => setSettings(true)}
       />
@@ -118,20 +168,39 @@ export function App() {
           </Message>
         ) : current ? (
           // One failed refresh keeps it, because removing it would end every open terminal.
-          <Workspace key={current.name} name={current.name} offline={networks.error ? `Can't reach Docker, so this may be out of date. ${networks.error}` : undefined} onActions={setActions} onPalette={() => setPalette(true)} onDelete={setDeleting} />
+          <Workspace
+            key={current.name}
+            name={current.name}
+            offline={
+              networks.error
+                ? `Can't reach Docker, so this may be out of date. ${networks.error}`
+                : undefined
+            }
+            onActions={setActions}
+            onPalette={() => setPalette(true)}
+            onDelete={setDeleting}
+          />
         ) : networks.isPending ? (
           <main className="flex-1">
             <Toolbar title="" />
           </main>
         ) : (
-          <Message title="Create your first network" detail="Bitcoin Core and Lightning nodes, running locally and ready to pay each other in seconds.">
+          <Message
+            title="Create your first network"
+            detail="Bitcoin Core and Lightning nodes, running locally and ready to pay each other in seconds."
+          >
             <Button variant="primary" icon={Plus} onClick={() => setCreating({})}>
               New network
             </Button>
           </Message>
         )}
       </div>
-      {palette && <Palette actions={[...(current && !settings ? actions : []), ...globalActions]} onClose={() => setPalette(false)} />}
+      {palette && (
+        <Palette
+          actions={[...(current && !settings ? actions : []), ...globalActions]}
+          onClose={() => setPalette(false)}
+        />
+      )}
       {creating && (
         <CreateDialog
           {...creating}
@@ -144,7 +213,14 @@ export function App() {
         />
       )}
       {deleting && <DeleteDialog network={deleting} onClose={() => setDeleting(undefined)} />}
-      {menu && menuNetwork && <Menu label={menu.network} at={menu.at} groups={menuGroups(menuNetwork)} onClose={() => setMenu(undefined)} />}
+      {menu && menuNetwork && (
+        <Menu
+          label={menu.network}
+          at={menu.at}
+          groups={menuGroups(menuNetwork)}
+          onClose={() => setMenu(undefined)}
+        />
+      )}
     </div>
   );
 }
@@ -156,7 +232,15 @@ const mineItem = (blocks: number, run: (blocks: number) => void): MenuItem => ({
   run: () => run(blocks || 1),
 });
 
-function Message({ title, detail, children }: { title: string; detail: string; children: React.ReactNode }) {
+function Message({
+  title,
+  detail,
+  children,
+}: {
+  title: string;
+  detail: string;
+  children: React.ReactNode;
+}) {
   return (
     <main className="flex flex-1 flex-col">
       <Toolbar title="" />
@@ -195,10 +279,22 @@ function Workspace({ name, offline, onActions, onPalette, onDelete }: WorkspaceP
   /** The payment whose route the canvas shows. */
   const [shown, setShown] = useState<string>();
   const [menu, setMenu] = useState<{ node: string; at: Position }>();
-  const [dialog, setDialog] = useState<{ type: ActionName | "rename" | "remove" | "lnc"; node: string }>();
-  const startNode = useAction((n: string) => api.startNode(name, n).then(() => n), (n) => `${n} started`);
-  const stopNode = useAction((n: string) => api.stopNode(name, n).then(() => n), (n) => `${n} stopped`);
-  const restartNode = useAction((n: string) => api.restartNode(name, n).then(() => n), (n) => `${n} restarted`);
+  const [dialog, setDialog] = useState<{
+    type: ActionName | "rename" | "remove" | "lnc";
+    node: string;
+  }>();
+  const startNode = useAction(
+    (n: string) => api.startNode(name, n).then(() => n),
+    (n) => `${n} started`,
+  );
+  const stopNode = useAction(
+    (n: string) => api.stopNode(name, n).then(() => n),
+    (n) => `${n} stopped`,
+  );
+  const restartNode = useAction(
+    (n: string) => api.restartNode(name, n).then(() => n),
+    (n) => `${n} restarted`,
+  );
   const openTunnel = useAction(api.openTunnel);
   const closeTunnel = useAction(api.closeTunnel);
   const { up, down, change } = usePower();
@@ -212,7 +308,10 @@ function Workspace({ name, offline, onActions, onPalette, onDelete }: WorkspaceP
       // One at a time, because each name depends on the nodes added before it.
       const added = planning.current.then(async () => {
         const spec = await api.spec(name);
-        const node = await api.draftNode(kind, spec.node.map((n) => n.name));
+        const node = await api.draftNode(
+          kind,
+          spec.node.map((n) => n.name),
+        );
         if (center) canvas.current?.reserve(node.name, center);
         await api.addNode(name, node);
         return node.name;
@@ -228,24 +327,39 @@ function Workspace({ name, offline, onActions, onPalette, onDelete }: WorkspaceP
   const busy = !!changing;
   const node = selection?.type === "node" ? nodes.find((n) => n.name === selection.id) : undefined;
   const allLinks = network ? links(network) : [];
-  const link = selection?.type === "channel" ? allLinks.find((l) => l.id === selection.id) : undefined;
-  const { data: payments } = usePayments(name, running && (!!shown || !!link || (!!node && tab === "payments")));
+  const link =
+    selection?.type === "channel" ? allLinks.find((l) => l.id === selection.id) : undefined;
+  const { data: payments } = usePayments(
+    name,
+    running && (!!shown || !!link || (!!node && tab === "payments")),
+  );
   const route = running ? payments?.find((p) => p.payment_hash === shown) : undefined;
   const routes = { payments, route, onRoute: (r?: Route) => setShown(r?.payment_hash) };
   const height = nodes.find((n) => n.kind === "bitcoind")?.block_height;
   const openDock = (type: DockTab["type"], node: string) => {
     const tab = { type, node };
-    setDock(({ tabs }) => ({ tabs: tabs.some((t) => sameTab(t, tab)) ? tabs : [...tabs, tab], active: tab }));
+    setDock(({ tabs }) => ({
+      tabs: tabs.some((t) => sameTab(t, tab)) ? tabs : [...tabs, tab],
+      active: tab,
+    }));
   };
   const closeDock = (tab: DockTab) =>
     setDock(({ tabs, active }) => {
       const rest = tabs.filter((t) => !sameTab(t, tab));
       return { tabs: rest, active: sameTab(tab, active) ? rest.at(-1) : active };
     });
-  const peersOf = (node: string) => nodes.filter((n) => n.kind !== "bitcoind" && n.name !== node).map((n) => n.name);
+  const peersOf = (node: string) =>
+    nodes.filter((n) => n.kind !== "bitcoind" && n.name !== node).map((n) => n.name);
 
   const menuNode = nodes.find((n) => n.name === menu?.node);
-  const menuGroups = ({ name: node, kind, status, tunnel, lnc, capabilities }: NodeState): MenuItem[][] => {
+  const menuGroups = ({
+    name: node,
+    kind,
+    status,
+    tunnel,
+    lnc,
+    capabilities,
+  }: NodeState): MenuItem[][] => {
     const on = status !== "stopped";
     const lightning = kind !== "bitcoind";
     const show = (tab: InspectorTab) => {
@@ -256,14 +370,30 @@ function Workspace({ name, offline, onActions, onPalette, onDelete }: WorkspaceP
       status !== "running"
         ? []
         : lightning
-          ? actionNames.map((type) => ({ label: `${type}…`, icon: nodeActions[type].icon, run: () => setDialog({ type, node }) }))
+          ? actionNames.map((type) => ({
+              label: `${type}…`,
+              icon: nodeActions[type].icon,
+              run: () => setDialog({ type, node }),
+            }))
           : [mineItem(mineBlocks, (blocks) => mine.run([name, blocks]))],
       [
-        ...(on ? [{ label: "Open terminal", icon: SquareTerminal, run: () => openDock("terminal", node) }] : []),
+        ...(on
+          ? [
+              {
+                label: "Open terminal",
+                icon: SquareTerminal,
+                run: () => openDock("terminal", node),
+              },
+            ]
+          : []),
         ...(status === "running" && capabilities?.remote_port
           ? [
               tunnel
-                ? { label: "Close tunnel", icon: GlobeOff, run: () => closeTunnel.run([name, node]) }
+                ? {
+                    label: "Close tunnel",
+                    icon: GlobeOff,
+                    run: () => closeTunnel.run([name, node]),
+                  }
                 : {
                     label: "Open tunnel",
                     icon: Globe,
@@ -274,7 +404,15 @@ function Workspace({ name, offline, onActions, onPalette, onDelete }: WorkspaceP
                   },
             ]
           : []),
-        ...(status === "running" && lnc ? [{ label: "App sessions…", icon: Smartphone, run: () => setDialog({ type: "lnc", node }) }] : []),
+        ...(status === "running" && lnc
+          ? [
+              {
+                label: "App sessions…",
+                icon: Smartphone,
+                run: () => setDialog({ type: "lnc", node }),
+              },
+            ]
+          : []),
         { label: "Show logs", icon: ScrollText, run: () => openDock("logs", node) },
         { label: "Configure", icon: Settings2, run: () => show("config") },
       ],
@@ -287,7 +425,12 @@ function Workspace({ name, offline, onActions, onPalette, onDelete }: WorkspaceP
       lightning
         ? [
             { label: "Rename…", icon: Pencil, run: () => setDialog({ type: "rename", node }) },
-            { label: "Remove…", icon: Trash2, danger: true, run: () => setDialog({ type: "remove", node }) },
+            {
+              label: "Remove…",
+              icon: Trash2,
+              danger: true,
+              run: () => setDialog({ type: "remove", node }),
+            },
           ]
         : [],
     ];
@@ -299,12 +442,23 @@ function Workspace({ name, offline, onActions, onPalette, onDelete }: WorkspaceP
       running
         ? { group: name, label: "Stop network", run: () => down.run([name]) }
         : { group: name, label: "Start network", run: () => up.run([name]) },
-      ...(running ? [1, 6, 100].map((n) => ({ group: name, label: `Mine ${n} block${n > 1 ? "s" : ""}`, run: () => mine.run([name, n]) })) : []),
-      ...nodeNames.split(" ").filter(Boolean).flatMap((n) => [
-        { group: name, label: `Inspect ${n}`, run: () => setSelection({ type: "node", id: n }) },
-        { group: name, label: `Logs of ${n}`, run: () => openDock("logs", n) },
-        ...(running ? [{ group: name, label: `Terminal in ${n}`, run: () => openDock("terminal", n) }] : []),
-      ]),
+      ...(running
+        ? [1, 6, 100].map((n) => ({
+            group: name,
+            label: `Mine ${n} block${n > 1 ? "s" : ""}`,
+            run: () => mine.run([name, n]),
+          }))
+        : []),
+      ...nodeNames
+        .split(" ")
+        .filter(Boolean)
+        .flatMap((n) => [
+          { group: name, label: `Inspect ${n}`, run: () => setSelection({ type: "node", id: n }) },
+          { group: name, label: `Logs of ${n}`, run: () => openDock("logs", n) },
+          ...(running
+            ? [{ group: name, label: `Terminal in ${n}`, run: () => openDock("terminal", n) }]
+            : []),
+        ]),
       { group: name, label: "Add node", run: () => setTray(true) },
       { group: name, label: "Delete network", run: () => onDelete(name) },
     ]);
@@ -312,12 +466,35 @@ function Workspace({ name, offline, onActions, onPalette, onDelete }: WorkspaceP
 
   return (
     <main className="flex min-w-0 flex-1 flex-col">
-      <Toolbar title={name} detail={changing ? changing[0]!.toUpperCase() + changing.slice(1) : running ? (height ? `Block ${sats(height)}` : "Starting") : "Stopped"}>
-        <Button icon={Plus} aria-expanded={tray} className="aria-expanded:bg-hover" disabled={busy} onClick={() => setTray(!tray)}>
+      <Toolbar
+        title={name}
+        detail={
+          changing
+            ? changing[0]!.toUpperCase() + changing.slice(1)
+            : running
+              ? height
+                ? `Block ${sats(height)}`
+                : "Starting"
+              : "Stopped"
+        }
+      >
+        <Button
+          icon={Plus}
+          aria-expanded={tray}
+          className="aria-expanded:bg-hover"
+          disabled={busy}
+          onClick={() => setTray(!tray)}
+        >
           Add node
         </Button>
         {running && (
-          <Button icon={Pickaxe} tone="bitcoin" busy={mine.pending} disabled={busy} onClick={() => mine.run([name, mineBlocks || 1])}>
+          <Button
+            icon={Pickaxe}
+            tone="bitcoin"
+            busy={mine.pending}
+            disabled={busy}
+            onClick={() => mine.run([name, mineBlocks || 1])}
+          >
             Mine {mineBlocks <= 1 ? "block" : `${sats(mineBlocks)} blocks`}
           </Button>
         )}
@@ -332,22 +509,59 @@ function Workspace({ name, offline, onActions, onPalette, onDelete }: WorkspaceP
         )}
         <span aria-hidden className="mx-1 h-5 w-px bg-line" />
         <IconButton icon={CommandIcon} label="Commands (⌘K)" onClick={onPalette} />
-        <IconButton icon={Trash2} label="Delete network" disabled={busy} onClick={() => onDelete(name)} />
+        <IconButton
+          icon={Trash2}
+          label="Delete network"
+          disabled={busy}
+          onClick={() => onDelete(name)}
+        />
       </Toolbar>
       {problem && (
-        <p role="status" className="shrink-0 border-b border-line px-4 py-2 break-words text-warn select-text">
+        <p
+          role="status"
+          className="shrink-0 border-b border-line px-4 py-2 break-words text-warn select-text"
+        >
           {problem}
         </p>
       )}
-      <NodeTray open={tray} onHover={setHovered} onDrop={(kind, at) => dropped.run([kind, at])} onPick={setAdding} onClose={() => setTray(false)} />
+      <NodeTray
+        open={tray}
+        onHover={setHovered}
+        onDrop={(kind, at) => dropped.run([kind, at])}
+        onPick={setAdding}
+        onClose={() => setTray(false)}
+      />
       <div className="flex min-h-0 flex-1">
-        <div className={`relative min-w-0 flex-1 ${hovered ? "after:pointer-events-none after:absolute after:inset-0 after:z-10 after:border-2 after:border-accent after:bg-accent/5" : ""}`}>
+        <div
+          className={`relative min-w-0 flex-1 ${hovered ? "after:pointer-events-none after:absolute after:inset-0 after:z-10 after:border-2 after:border-accent after:bg-accent/5" : ""}`}
+        >
           {route && <RouteBar route={route} onClose={() => setShown(undefined)} />}
-          {network && <Canvas ref={canvas} network={network} selection={selection} route={route} onSelect={setSelection} onConnect={(from, to) => setConnecting({ from, to })} onMenu={(node, at) => setMenu({ node, at })} />}
+          {network && (
+            <Canvas
+              ref={canvas}
+              network={network}
+              selection={selection}
+              route={route}
+              onSelect={setSelection}
+              onConnect={(from, to) => setConnecting({ from, to })}
+              onMenu={(node, at) => setMenu({ node, at })}
+            />
+          )}
         </div>
         {(node || link) && (
-          <aside aria-label="Inspector" style={{ width: panelWidth }} className="@container relative flex shrink-0 flex-col border-l border-line bg-surface">
-            <ResizeHandle label="Resize panel" edge="left" size={panelWidth} min={300} max={720} onResize={(size) => update({ panelWidth: size })} />
+          <aside
+            aria-label="Inspector"
+            style={{ width: panelWidth }}
+            className="@container relative flex shrink-0 flex-col border-l border-line bg-surface"
+          >
+            <ResizeHandle
+              label="Resize panel"
+              edge="left"
+              size={panelWidth}
+              min={300}
+              max={720}
+              onResize={(size) => update({ panelWidth: size })}
+            />
             {node && (
               <NodeInspector
                 key={node.name}
@@ -364,12 +578,30 @@ function Workspace({ name, offline, onActions, onPalette, onDelete }: WorkspaceP
                 onClose={() => setSelection(undefined)}
               />
             )}
-            {link && <ChannelInspector network={name} link={link} running={nodes.some((n) => n.name === link.from && n.status === "running")} {...routes} onClose={() => setSelection(undefined)} />}
+            {link && (
+              <ChannelInspector
+                network={name}
+                link={link}
+                running={nodes.some((n) => n.name === link.from && n.status === "running")}
+                {...routes}
+                onClose={() => setSelection(undefined)}
+              />
+            )}
           </aside>
         )}
       </div>
-      {dock.tabs.length > 0 && <Dock network={name} nodes={nodes} {...dock} onActivate={(active) => setDock((d) => ({ ...d, active }))} onClose={closeDock} />}
-      {connecting && <ChannelDialog network={name} {...connecting} onClose={() => setConnecting(undefined)} />}
+      {dock.tabs.length > 0 && (
+        <Dock
+          network={name}
+          nodes={nodes}
+          {...dock}
+          onActivate={(active) => setDock((d) => ({ ...d, active }))}
+          onClose={closeDock}
+        />
+      )}
+      {connecting && (
+        <ChannelDialog network={name} {...connecting} onClose={() => setConnecting(undefined)} />
+      )}
       {adding && (
         <AddNodeDialog
           network={name}
@@ -382,7 +614,14 @@ function Workspace({ name, offline, onActions, onPalette, onDelete }: WorkspaceP
           }}
         />
       )}
-      {menu && menuNode && <Menu label={menu.node} at={menu.at} groups={menuGroups(menuNode)} onClose={() => setMenu(undefined)} />}
+      {menu && menuNode && (
+        <Menu
+          label={menu.node}
+          at={menu.at}
+          groups={menuGroups(menuNode)}
+          onClose={() => setMenu(undefined)}
+        />
+      )}
       {dialog?.type === "lnc" ? (
         <LncDialog network={name} node={dialog.node} onClose={() => setDialog(undefined)} />
       ) : dialog?.type === "remove" ? (
@@ -402,11 +641,23 @@ function Workspace({ name, offline, onActions, onPalette, onDelete }: WorkspaceP
               const rest = tabs.filter((t) => t.node !== dialog.node);
               return { tabs: rest, active: active?.node === dialog.node ? rest.at(-1) : active };
             });
-            setSelection((s) => (s?.type === "node" && s.id === dialog.node ? { type: "node", id: to } : s));
+            setSelection((s) =>
+              s?.type === "node" && s.id === dialog.node ? { type: "node", id: to } : s,
+            );
           }}
         />
       ) : (
-        dialog && <ActionDialog key={dialog.type} action={dialog.type} network={name} node={dialog.node} peers={peersOf(dialog.node)} onPaid={setShown} onClose={() => setDialog(undefined)} />
+        dialog && (
+          <ActionDialog
+            key={dialog.type}
+            action={dialog.type}
+            network={name}
+            node={dialog.node}
+            peers={peersOf(dialog.node)}
+            onPaid={setShown}
+            onClose={() => setDialog(undefined)}
+          />
+        )
       )}
     </main>
   );

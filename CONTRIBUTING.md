@@ -50,9 +50,12 @@ Run these before opening a pull request:
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+pnpm --dir apps/desktop format:check
 pnpm --dir apps/desktop check
 pnpm --dir apps/desktop test
 ```
+
+`pnpm --dir apps/desktop format` formats both the Rust and the interface code.
 
 These tests start real nodes and need Docker. They clean up after themselves.
 

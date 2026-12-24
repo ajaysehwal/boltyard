@@ -52,6 +52,7 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir apps/desktop format:check
       - run: pnpm --dir apps/desktop build
       - run: pnpm --dir apps/desktop test
 

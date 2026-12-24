@@ -1,6 +1,14 @@
 import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { api, onEvent } from "./api";
 import type { NodeKind } from "./bindings/NodeKind";
 import { portName } from "./ports";
@@ -20,7 +28,10 @@ let nextToast = 0;
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const dismiss = useCallback((id: number) => setToasts((all) => all.filter((t) => t.id !== id)), []);
+  const dismiss = useCallback(
+    (id: number) => setToasts((all) => all.filter((t) => t.id !== id)),
+    [],
+  );
   const show = useCallback(
     (text: string, error = false, stay = error) => {
       const id = nextToast++;
@@ -35,8 +46,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <div role="status" className="fixed right-4 bottom-4 z-50 flex w-90 flex-col gap-2">
         {toasts.map((t) => (
-          <div key={t.id} className={`flex items-start gap-1 rounded-lg border bg-raised py-1.5 pr-1.5 pl-3.5 text-[13px] shadow-lg ${t.error ? "border-danger/60" : "border-line"}`}>
-            <p className="max-h-48 min-w-0 flex-1 overflow-auto py-1 break-words whitespace-pre-wrap select-text">{t.text}</p>
+          <div
+            key={t.id}
+            className={`flex items-start gap-1 rounded-lg border bg-raised py-1.5 pr-1.5 pl-3.5 text-[13px] shadow-lg ${t.error ? "border-danger/60" : "border-line"}`}
+          >
+            <p className="max-h-48 min-w-0 flex-1 overflow-auto py-1 break-words whitespace-pre-wrap select-text">
+              {t.text}
+            </p>
             <button
               type="button"
               aria-label="Dismiss"
@@ -53,21 +69,32 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   );
 }
 
-export const useNetworks = () => useQuery({ queryKey: ["networks"], queryFn: api.list, refetchInterval: 5000 });
+export const useNetworks = () =>
+  useQuery({ queryKey: ["networks"], queryFn: api.list, refetchInterval: 5000 });
 
 export const useNetwork = (name: string) =>
   useQuery({ queryKey: ["network", name], queryFn: () => api.state(name), refetchInterval: 2000 });
 
 /** Polls quickly, because nodes report what they passed on with a delay. */
 export const usePayments = (network: string, enabled: boolean) =>
-  useQuery({ queryKey: ["payments", network], queryFn: () => api.payments(network), enabled, refetchInterval: 2000 });
+  useQuery({
+    queryKey: ["payments", network],
+    queryFn: () => api.payments(network),
+    enabled,
+    refetchInterval: 2000,
+  });
 
 export const useImages = () => useQuery({ queryKey: ["images"], queryFn: api.images });
 
-export const useSpec = (network: string) => useQuery({ queryKey: ["spec", network], queryFn: () => api.spec(network) });
+export const useSpec = (network: string) =>
+  useQuery({ queryKey: ["spec", network], queryFn: () => api.spec(network) });
 
 export const useCredentials = (network: string, node: string, enabled: boolean) =>
-  useQuery({ queryKey: ["credentials", network, node], queryFn: () => api.credentials(network, node), enabled });
+  useQuery({
+    queryKey: ["credentials", network, node],
+    queryFn: () => api.credentials(network, node),
+    enabled,
+  });
 
 /** Polls while the tunnel is opening, because its address takes a while to work. */
 export const useTunnel = (network: string, node: string, enabled: boolean) =>
@@ -89,15 +116,28 @@ export const useTor = (network: string, node: string, enabled: boolean) =>
 
 /** Polls, because nothing else tells when an app has used its phrase. */
 export const useLncSessions = (network: string, node: string, enabled: boolean) =>
-  useQuery({ queryKey: ["lnc", network, node], queryFn: () => api.lncSessions(network, node), enabled, refetchInterval: 3000 });
+  useQuery({
+    queryKey: ["lnc", network, node],
+    queryFn: () => api.lncSessions(network, node),
+    enabled,
+    refetchInterval: 3000,
+  });
 
 export const useVersions = (kind: NodeKind) =>
-  useQuery({ queryKey: ["versions", kind], queryFn: () => api.availableVersions(kind), staleTime: 600_000, retry: false });
+  useQuery({
+    queryKey: ["versions", kind],
+    queryFn: () => api.availableVersions(kind),
+    staleTime: 600_000,
+    retry: false,
+  });
 
 export function useCopy() {
   const toast = useToast();
   return (label: string, value: string) =>
-    navigator.clipboard.writeText(value).then(() => toast(`${label} copied`), (e) => toast(String(e), true));
+    navigator.clipboard.writeText(value).then(
+      () => toast(`${label} copied`),
+      (e) => toast(String(e), true),
+    );
 }
 
 /** Refetches as soon as the engine reports a change, so polling is only a safety net. */
@@ -107,8 +147,14 @@ export function useEngineEvents() {
   useEffect(() => {
     const stop = onEvent(({ network, node, moved_ports }) => {
       if (moved_ports.length) {
-        const ports = moved_ports.map((p) => `${portName(p.container)} from ${p.from} to ${p.to}`).join(", ");
-        toast(`Another program uses a port of ${node}, so it moved: ${ports}. Update saved addresses.`, false, true);
+        const ports = moved_ports
+          .map((p) => `${portName(p.container)} from ${p.from} to ${p.to}`)
+          .join(", ");
+        toast(
+          `Another program uses a port of ${node}, so it moved: ${ports}. Update saved addresses.`,
+          false,
+          true,
+        );
       }
       client.invalidateQueries({ queryKey: ["networks"] });
       client.invalidateQueries({ queryKey: ["network", network] });
@@ -146,7 +192,8 @@ export function useAction<Args extends unknown[], Result>(
 
 export type Change = "starting" | "stopping" | "restarting";
 
-const named = (call: (network: string) => Promise<void>) => (network: string) => call(network).then(() => network);
+const named = (call: (network: string) => Promise<void>) => (network: string) =>
+  call(network).then(() => network);
 const restart = async (network: string) => {
   await api.down(network);
   await api.up(network);
@@ -156,12 +203,18 @@ const restart = async (network: string) => {
 export function usePower() {
   const pending = useMutationState({
     filters: { mutationKey: ["power"], status: "pending" },
-    select: ({ options, state }) => ({ change: options.mutationKey![1] as Change, network: (state.variables as [string])[0] }),
+    select: ({ options, state }) => ({
+      change: options.mutationKey![1] as Change,
+      network: (state.variables as [string])[0],
+    }),
   });
   return {
     up: useAction(named(api.up), (n) => `${n} is ready`, ["power", "starting" satisfies Change]),
     down: useAction(named(api.down), (n) => `${n} stopped`, ["power", "stopping" satisfies Change]),
-    restart: useAction(named(restart), (n) => `${n} restarted`, ["power", "restarting" satisfies Change]),
+    restart: useAction(named(restart), (n) => `${n} restarted`, [
+      "power",
+      "restarting" satisfies Change,
+    ]),
     /** What a network is in the middle of, if anything. */
     change: (network: string) => pending.find((p) => p.network === network)?.change,
   };

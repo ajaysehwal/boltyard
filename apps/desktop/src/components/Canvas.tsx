@@ -16,12 +16,32 @@ import {
   useNodesState,
 } from "@xyflow/react";
 import { Globe, LayoutGrid } from "lucide-react";
-import { memo, type Ref, type SVGProps, useCallback, useEffect, useImperativeHandle, useMemo, useRef } from "react";
+import {
+  memo,
+  type Ref,
+  type SVGProps,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+} from "react";
 import type { ChannelState } from "../bindings/ChannelState";
 import type { NetworkState } from "../bindings/NetworkState";
 import type { NodeState } from "../bindings/NodeState";
 import type { Route } from "../bindings/Route";
-import { curve, defaultPosition, type Ends, type Flow, flow as flowOf, type Link, links, nearestEnds, type Position, type Side } from "../graph";
+import {
+  curve,
+  defaultPosition,
+  type Ends,
+  type Flow,
+  flow as flowOf,
+  type Link,
+  links,
+  nearestEnds,
+  type Position,
+  type Side,
+} from "../graph";
 import { usePreferences } from "../preferences";
 import { useStored } from "../store";
 import { KindMark, StatusDot, sats } from "../ui";
@@ -68,12 +88,28 @@ const NodeCard = memo(({ data: { state, faded }, selected }: NodeProps<NodeCardT
       </div>
       <dl className="grid grid-cols-[auto_1fr] gap-y-0.5 border-t border-line px-3.5 py-2.5 tabular-nums">
         <dt className="text-muted">{lightning ? "Lightning" : "Height"}</dt>
-        <dd className="text-right">{lightning ? sats(state.balance.lightning_sat) : (state.block_height ?? "–")}</dd>
+        <dd className="text-right">
+          {lightning ? sats(state.balance.lightning_sat) : (state.block_height ?? "–")}
+        </dd>
         <dt className="text-muted">On-chain</dt>
         <dd className="text-right">{sats(state.balance.onchain_sat)}</dd>
       </dl>
-      {lightning && <Handle id="left" type="source" position={HandlePosition.Left} aria-label="Drag to open a channel" />}
-      {lightning && <Handle id="right" type="source" position={HandlePosition.Right} aria-label="Drag to open a channel" />}
+      {lightning && (
+        <Handle
+          id="left"
+          type="source"
+          position={HandlePosition.Left}
+          aria-label="Drag to open a channel"
+        />
+      )}
+      {lightning && (
+        <Handle
+          id="right"
+          type="source"
+          position={HandlePosition.Right}
+          aria-label="Drag to open a channel"
+        />
+      )}
     </div>
   );
 });
@@ -85,47 +121,73 @@ const lines = {
   pending: { stroke: "var(--warn)", strokeDasharray: "7 7" },
 } satisfies Record<ChannelState, SVGProps<SVGPathElement>>;
 
-const ChannelEdge = memo(({ sourceX, sourceY, targetX, targetY, data, selected }: EdgeProps<ChannelEdgeType>) => {
-  if (!data) return null;
-  const { flow, faded, ends } = data;
-  const { channel, index } = data.link;
-  const { path, middle } = curve({ x: sourceX, y: sourceY }, { x: targetX, y: targetY }, ends, index);
-  const label = flow
-    ? { text: `${sats(flow.amount_msat / 1000)} sat`, look: "border-ok font-semibold text-ok" }
-    : { text: channel.state === "pending" ? "pending" : sats(channel.capacity_sat), look: `${selected ? "border-accent" : "border-line-strong"} ${channel.state === "active" ? "" : "text-muted"}` };
-  return (
-    <>
-      <path d={path} className="react-flow__edge-interaction" fill="none" strokeOpacity={0} strokeWidth={18} />
-      {flow ? (
-        <>
-          <path d={path} fill="none" stroke="var(--ok)" strokeOpacity={0.3} strokeWidth={4} />
+const ChannelEdge = memo(
+  ({ sourceX, sourceY, targetX, targetY, data, selected }: EdgeProps<ChannelEdgeType>) => {
+    if (!data) return null;
+    const { flow, faded, ends } = data;
+    const { channel, index } = data.link;
+    const { path, middle } = curve(
+      { x: sourceX, y: sourceY },
+      { x: targetX, y: targetY },
+      ends,
+      index,
+    );
+    const label = flow
+      ? { text: `${sats(flow.amount_msat / 1000)} sat`, look: "border-ok font-semibold text-ok" }
+      : {
+          text: channel.state === "pending" ? "pending" : sats(channel.capacity_sat),
+          look: `${selected ? "border-accent" : "border-line-strong"} ${channel.state === "active" ? "" : "text-muted"}`,
+        };
+    return (
+      <>
+        <path
+          d={path}
+          className="react-flow__edge-interaction"
+          fill="none"
+          strokeOpacity={0}
+          strokeWidth={18}
+        />
+        {flow ? (
+          <>
+            <path d={path} fill="none" stroke="var(--ok)" strokeOpacity={0.3} strokeWidth={4} />
+            <path
+              d={path}
+              fill="none"
+              stroke="var(--ok)"
+              strokeWidth={4}
+              strokeLinecap="round"
+              strokeDasharray="6 8"
+              className="route-flow"
+              // The path is drawn from the opener, so a payment to them runs backwards.
+              style={{ animationDirection: flow.forward ? "normal" : "reverse" }}
+            />
+          </>
+        ) : (
           <path
             d={path}
             fill="none"
-            stroke="var(--ok)"
-            strokeWidth={4}
             strokeLinecap="round"
-            strokeDasharray="6 8"
-            className="route-flow"
-            // The path is drawn from the opener, so a payment to them runs backwards.
-            style={{ animationDirection: flow.forward ? "normal" : "reverse" }}
+            strokeWidth={selected ? 5 : 3}
+            opacity={faded ? 0.25 : 1}
+            {...lines[channel.state]}
           />
-        </>
-      ) : (
-        <path d={path} fill="none" strokeLinecap="round" strokeWidth={selected ? 5 : 3} opacity={faded ? 0.25 : 1} {...lines[channel.state]} />
-      )}
-      <EdgeLabelRenderer>
-        <div
-          // Above the edges, which React Flow raises to 1000 when an attached node is selected.
-          style={{ zIndex: 1001, transform: `translate(-50%, -50%) translate(${middle.x}px, ${middle.y}px)` }}
-          className={`absolute rounded-full border bg-surface px-2 py-0.5 text-[11px] tabular-nums ${label.look} ${faded ? "opacity-40" : ""}`}
-        >
-          {label.text}
-        </div>
-      </EdgeLabelRenderer>
-    </>
-  );
-});
+        )}
+        <EdgeLabelRenderer>
+          <div
+            // Above the edges, which React Flow raises to 1000 when an attached node is selected.
+            style={{
+              zIndex: 1001,
+              transform: `translate(-50%, -50%) translate(${middle.x}px, ${middle.y}px)`,
+            }}
+            className={`absolute rounded-full border bg-surface px-2 py-0.5 text-[11px] tabular-nums ${label.look} ${faded ? "opacity-40" : ""}`}
+          >
+            {label.text}
+          </div>
+        </EdgeLabelRenderer>
+      </>
+    );
+  },
+);
 
 const nodeTypes = { card: NodeCard };
 const edgeTypes = { channel: ChannelEdge };
@@ -177,7 +239,8 @@ export function Canvas({ ref, network, selection, route, onSelect, onConnect, on
   const [nodes, setNodes, onNodesChange] = useNodesState<NodeCardType>([]);
 
   useEffect(() => {
-    const touched = route && new Set([route.from, route.to, ...route.paths.flat().map((h) => h.to)]);
+    const touched =
+      route && new Set([route.from, route.to, ...route.paths.flat().map((h) => h.to)]);
     setNodes((current) => {
       const previous = new Map(current.map((n) => [n.id, n]));
       return network.nodes.map((state) => {
@@ -193,7 +256,10 @@ export function Canvas({ ref, network, selection, route, onSelect, onConnect, on
           position: known?.position ?? layout[state.name] ?? defaultPosition(network, state.name),
           selected: selection?.type === "node" && selection.id === state.name,
           // The same object as before if nothing changed, so that the card is not drawn again.
-          data: known?.data.state === state && known.data.faded === faded ? known.data : { state, faded },
+          data:
+            known?.data.state === state && known.data.faded === faded
+              ? known.data
+              : { state, faded },
         };
       });
     });
@@ -241,7 +307,9 @@ export function Canvas({ ref, network, selection, route, onSelect, onConnect, on
     setLayout({});
     setEnds({});
     setNodes((all) => all.map((n) => ({ ...n, position: defaultPosition(network, n.id) })));
-    requestAnimationFrame(() => flow.current?.fitView({ padding: 0.25, maxZoom: 1.1, duration: 200 }));
+    requestAnimationFrame(() =>
+      flow.current?.fitView({ padding: 0.25, maxZoom: 1.1, duration: 200 }),
+    );
   };
 
   // Independent of where the cards are, so that moving one redraws only the lines attached to it.
@@ -282,13 +350,21 @@ export function Canvas({ ref, network, selection, route, onSelect, onConnect, on
         e.preventDefault();
         // The keyboard's menu key reports no position, so use the middle of the card.
         const card = e.currentTarget.getBoundingClientRect();
-        onMenu(node.id, e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : { x: card.x + card.width / 2, y: card.y + card.height / 2 });
+        onMenu(
+          node.id,
+          e.clientX || e.clientY
+            ? { x: e.clientX, y: e.clientY }
+            : { x: card.x + card.width / 2, y: card.y + card.height / 2 },
+        );
       }}
       onPaneContextMenu={(e) => e.preventDefault()}
       onPaneClick={() => onSelect(undefined)}
       onConnect={({ source, target, sourceHandle, targetHandle }: Connection) => {
         if (source === target) return;
-        setEnds((all) => ({ ...all, [plan(source, target)]: { from: sourceHandle as Side, to: targetHandle as Side } }));
+        setEnds((all) => ({
+          ...all,
+          [plan(source, target)]: { from: sourceHandle as Side, to: targetHandle as Side },
+        }));
         onConnect(source, target);
       }}
       deleteKeyCode={null}

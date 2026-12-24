@@ -20,13 +20,21 @@ const node = (name: string, channels: Channel[]): NodeState => ({
   name,
   kind: "lnd",
   tunnel: false,
-  tor: false, lnc: false,
+  tor: false,
+  lnc: false,
   version: "v0.22.0-beta",
   status: "running",
   error: null,
   ports: {},
   capabilities: null,
-  info: { pubkey: `pk-${name}`, alias: name, version: "", onion: null, block_height: 1, synced: true },
+  info: {
+    pubkey: `pk-${name}`,
+    alias: name,
+    version: "",
+    onion: null,
+    block_height: 1,
+    synced: true,
+  },
   block_height: 1,
   balance: { onchain_sat: 0, onchain_spendable_sat: 0, lightning_sat: 0 },
   channels,
@@ -53,15 +61,32 @@ test("channels to nodes outside the network are skipped", () => {
 test("a payment flows through its own channels only, in its own direction", () => {
   const all = links({
     name: "n",
-    nodes: [node("a", [channel("1", "pk-b", true)]), node("b", []), node("c", [channel("2", "pk-b", true), channel("3", "pk-a", true)])],
+    nodes: [
+      node("a", [channel("1", "pk-b", true)]),
+      node("b", []),
+      node("c", [channel("2", "pk-b", true), channel("3", "pk-a", true)]),
+    ],
   });
   const path = [
     { from: "a", to: "b", channel: "1x1x0", amount_msat: 101 },
     { from: "b", to: "c", channel: "2x1x0", amount_msat: 100 },
   ];
-  const route = { payment_hash: "", from: "a", to: "c", created_at: 0, amount_msat: 100, fee_msat: 1, paths: [path], complete: true };
+  const route = {
+    payment_hash: "",
+    from: "a",
+    to: "c",
+    created_at: 0,
+    amount_msat: 100,
+    fee_msat: 1,
+    paths: [path],
+    complete: true,
+  };
   expect(stops(path)).toEqual(["a", "b", "c"]);
-  expect(all.map((l) => flow(route, l))).toEqual([{ forward: true, amount_msat: 101 }, { forward: false, amount_msat: 100 }, undefined]);
+  expect(all.map((l) => flow(route, l))).toEqual([
+    { forward: true, amount_msat: 101 },
+    { forward: false, amount_msat: 100 },
+    undefined,
+  ]);
 });
 
 test("channels start on the sides that face each other", () => {
@@ -76,7 +101,9 @@ test("a line leaves each card on its own side, wherever the other card is", () =
       for (const to of ["left", "right"] as const) {
         const { path } = curve({ x: 0, y: 0 }, { x, y: 10 }, { from, to }, 0);
         const [startX, , endX] = path.split("C")[1]!.split(/[ ,]/).map(Number);
-        expect([Math.sign(startX!), Math.sign(endX! - x)]).toEqual([from, to].map((side) => (side === "right" ? 1 : -1)));
+        expect([Math.sign(startX!), Math.sign(endX! - x)]).toEqual(
+          [from, to].map((side) => (side === "right" ? 1 : -1)),
+        );
       }
     }
   }

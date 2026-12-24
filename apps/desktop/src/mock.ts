@@ -20,21 +20,51 @@ const hex = (seed: string, length: number) => random(seed, "0123456789abcdef", l
 const base64 = (seed: string, length: number) =>
   random(seed, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_", length);
 const pubkey = (name: string) => `02${hex(name, 64)}`;
-const macaroon = { label: "Admin macaroon (hex)", value: `0201036c6e6402f801030a10${hex("macaroon", 264)}` };
-const walletLink = (host: string) => `lndconnect://${host}?macaroon=AgEDbG5kAvgBAwoQ${base64("macaroon", 180)}`;
+const macaroon = {
+  label: "Admin macaroon (hex)",
+  value: `0201036c6e6402f801030a10${hex("macaroon", 264)}`,
+};
+const walletLink = (host: string) =>
+  `lndconnect://${host}?macaroon=AgEDbG5kAvgBAwoQ${base64("macaroon", 180)}`;
 
-const node = (name: string, kind: NodeKind, lightning_sat = 0, onchain_sat = 10_000_000): NetworkState["nodes"][number] => ({
+const node = (
+  name: string,
+  kind: NodeKind,
+  lightning_sat = 0,
+  onchain_sat = 10_000_000,
+): NetworkState["nodes"][number] => ({
   name,
   kind,
-  version: { bitcoind: "31.3", lnd: "v0.22.0-beta", cln: "v26.12.1", "ldk-server": "e355309" }[kind],
+  version: { bitcoind: "31.3", lnd: "v0.22.0-beta", cln: "v26.12.1", "ldk-server": "e355309" }[
+    kind
+  ],
   status: "running",
   error: null,
   ports: kind === "bitcoind" ? { 18443: 50001 } : { 9735: 50010, 8080: 50012, 10009: 50011 },
   tunnel: false,
   tor: false,
   lnc: false,
-  capabilities: kind === "bitcoind" ? null : { bolt12: false, splicing: false, hold_invoices: true, remote_port: 8080, lnc: kind === "lnd" },
-  info: kind === "bitcoind" ? null : { pubkey: pubkey(name), alias: name, version: "0.22.0-beta", onion: null, block_height: 144, synced: true },
+  capabilities:
+    kind === "bitcoind"
+      ? null
+      : {
+          bolt12: false,
+          splicing: false,
+          hold_invoices: true,
+          remote_port: 8080,
+          lnc: kind === "lnd",
+        },
+  info:
+    kind === "bitcoind"
+      ? null
+      : {
+          pubkey: pubkey(name),
+          alias: name,
+          version: "0.22.0-beta",
+          onion: null,
+          block_height: 144,
+          synced: true,
+        },
   block_height: 144,
   balance: { onchain_sat, onchain_spendable_sat: onchain_sat - 10_000, lightning_sat },
   channels: [],
@@ -59,14 +89,32 @@ const nodes = count
       if (i + 1 < count) n.channels.push(open(`${i}x`, `lnd-${i + 2}`, 1_000_000, 500_000));
       return n;
     })
-  : [node("alice", "lnd", 870_000, 8_500_000), node("bob", "lnd", 750_000), node("carol", "cln", 1_880_000, 8_000_000), node("bitcoind", "bitcoind", 0, 215_000_000_000)];
+  : [
+      node("alice", "lnd", 870_000, 8_500_000),
+      node("bob", "lnd", 750_000),
+      node("carol", "cln", 1_880_000, 8_000_000),
+      node("bitcoind", "bitcoind", 0, 215_000_000_000),
+    ];
 if (!count) {
-  nodes[0]!.channels.push(open("a", "bob", 1_000_000, 750_000), open("b", "carol", 500_000, 120_000));
+  nodes[0]!.channels.push(
+    open("a", "bob", 1_000_000, 750_000),
+    open("b", "carol", 500_000, 120_000),
+  );
   nodes[2]!.channels.push(open("c", "bob", 2_000_000, 1_500_000));
 }
 
-const hop = (channel: string, from: string, to: string, amount_msat: number) => ({ channel: `${channel}x1x0`, from, to, amount_msat });
-const payment = (minutes: number, amount_msat: number, fee_msat: number, path: ReturnType<typeof hop>[]): Route => ({
+const hop = (channel: string, from: string, to: string, amount_msat: number) => ({
+  channel: `${channel}x1x0`,
+  from,
+  to,
+  amount_msat,
+});
+const payment = (
+  minutes: number,
+  amount_msat: number,
+  fee_msat: number,
+  path: ReturnType<typeof hop>[],
+): Route => ({
   payment_hash: hex(`payment ${minutes}`, 64),
   from: path[0]!.from,
   to: path.at(-1)!.to,
@@ -77,15 +125,29 @@ const payment = (minutes: number, amount_msat: number, fee_msat: number, path: R
   complete: true,
 });
 const payments = [
-  payment(2, 80_000_000, 1080, [hop("b", "alice", "carol", 80_001_080), hop("c", "carol", "bob", 80_000_000)]),
+  payment(2, 80_000_000, 1080, [
+    hop("b", "alice", "carol", 80_001_080),
+    hop("c", "carol", "bob", 80_000_000),
+  ]),
   payment(9, 250_000_000, 0, [hop("a", "alice", "bob", 250_000_000)]),
-  payment(14, 25_000_000, 1025, [hop("c", "bob", "carol", 25_001_025), hop("b", "carol", "alice", 25_000_000)]),
+  payment(14, 25_000_000, 1025, [
+    hop("c", "bob", "carol", 25_001_025),
+    hop("b", "carol", "alice", 25_000_000),
+  ]),
   payment(31, 500_000_000, 0, [hop("c", "carol", "bob", 500_000_000)]),
 ];
 
 const words = "blur shift amateur truly style slot length used always decorate";
 const past = (hours: number) => Date.now() / 1000 - hours * 3600;
-const session = (id: string, label: string, access: LncAccess, status: LncStatus, created_at: number, days: number, ended_at: number | null = null): LncSession => ({
+const session = (
+  id: string,
+  label: string,
+  access: LncAccess,
+  status: LncStatus,
+  created_at: number,
+  days: number,
+  ended_at: number | null = null,
+): LncSession => ({
   id,
   label,
   access,
@@ -114,9 +176,15 @@ let published = 0;
 
 mockIPC(
   (cmd, args) => {
-    if (cmd === "list") return networks.map((n) => (n.name === "demo" ? { ...n, nodes: nodes.length, running: n.running && nodes.length } : n));
+    if (cmd === "list")
+      return networks.map((n) =>
+        n.name === "demo" ? { ...n, nodes: nodes.length, running: n.running && nodes.length } : n,
+      );
     const picked = networks.find((n) => n.name === (args as { network?: string }).network);
-    if (picked && (cmd === "up" || cmd === "down")) return new Promise((done) => setTimeout(() => done((picked.running = cmd === "up" ? picked.nodes : 0)), 1500));
+    if (picked && (cmd === "up" || cmd === "down"))
+      return new Promise((done) =>
+        setTimeout(() => done((picked.running = cmd === "up" ? picked.nodes : 0)), 1500),
+      );
     if (cmd === "remove") networks = networks.filter((n) => n !== picked);
     if (cmd === "create") {
       const { name, node } = (args as { spec: NetworkSpec }).spec;
@@ -126,17 +194,35 @@ mockIPC(
     if (cmd === "pay_invoice") return payments[0];
     if (cmd === "network_state") {
       const away = new Set(nodes.filter((n) => n.status !== "running").map((n) => n.info?.pubkey));
-      const state = (n: (typeof nodes)[number], c: (typeof n.channels)[number]) => (c.state === "active" && (away.has(n.info?.pubkey) || away.has(c.peer_pubkey)) ? "inactive" : c.state);
-      return { name: "demo", nodes: nodes.map((n) => ({ ...structuredClone(n), channels: n.channels.map((c) => ({ ...c, state: state(n, c) })) })) };
+      const state = (n: (typeof nodes)[number], c: (typeof n.channels)[number]) =>
+        c.state === "active" && (away.has(n.info?.pubkey) || away.has(c.peer_pubkey))
+          ? "inactive"
+          : c.state;
+      return {
+        name: "demo",
+        nodes: nodes.map((n) => ({
+          ...structuredClone(n),
+          channels: n.channels.map((c) => ({ ...c, state: state(n, c) })),
+        })),
+      };
     }
-    const spec = (name: string, kind: NodeKind) => ({ name, kind, version: kind === "lnd" ? "v0.22.0-beta" : kind === "cln" ? "v26.12.1" : "31.3", tor: false, lnc: false, args: [], env: {} });
+    const spec = (name: string, kind: NodeKind) => ({
+      name,
+      kind,
+      version: kind === "lnd" ? "v0.22.0-beta" : kind === "cln" ? "v26.12.1" : "31.3",
+      tor: false,
+      lnc: false,
+      args: [],
+      env: {},
+    });
     if (cmd === "add_node") {
       const { node: added } = args as { node: { name: string; kind: NodeKind } };
       nodes.push(node(added.name, added.kind));
       return null;
     }
     const target = nodes.find((n) => n.name === (args as { node?: string }).node);
-    if (target && (cmd === "start_node" || cmd === "stop_node")) target.status = cmd === "start_node" ? "running" : "stopped";
+    if (target && (cmd === "start_node" || cmd === "stop_node"))
+      target.status = cmd === "start_node" ? "running" : "stopped";
     if (target && cmd === "rename_node") {
       target.name = (args as { name: string }).name;
       target.status = "stopped";
@@ -154,48 +240,118 @@ mockIPC(
     if (target && cmd === "tor") {
       if (Date.now() < published) return null;
       const host = `${random(target.name, "abcdefghijklmnopqrstuvwxyz234567", 55)}d.onion`;
-      return { url: `https://${host}:8080`, link: walletLink(`${host}:8080`), secret: macaroon, peer: `${pubkey(target.name)}@${host}:9735`, socks: "127.0.0.1:50050" };
+      return {
+        url: `https://${host}:8080`,
+        link: walletLink(`${host}:8080`),
+        secret: macaroon,
+        peer: `${pubkey(target.name)}@${host}:9735`,
+        socks: "127.0.0.1:50050",
+      };
     }
     if (target && cmd === "set_lnc") target.lnc = (args as { on: boolean }).on;
     if (cmd === "lnc_sessions") return sessions;
-    if (cmd === "revoke_lnc_session") sessions = sessions.map((s) => (s.id === (args as { id: string }).id ? { ...s, status: "revoked", phrase: null, ended_at: past(0) } : s));
+    if (cmd === "revoke_lnc_session")
+      sessions = sessions.map((s) =>
+        s.id === (args as { id: string }).id
+          ? { ...s, status: "revoked", phrase: null, ended_at: past(0) }
+          : s,
+      );
     if (cmd === "add_lnc_session") {
       const { label, access, days, mailbox } = (args as { session: NewLncSession }).session;
-      const added = { ...session(`${sessions.length + 1}`, label, access, "waiting", past(0), days), mailbox: mailbox! };
+      const added = {
+        ...session(`${sessions.length + 1}`, label, access, "waiting", past(0), days),
+        mailbox: mailbox!,
+      };
       sessions = [added, ...sessions];
       // An app uses the phrase after a while.
-      setTimeout(() => (sessions = sessions.map((s) => (s.id === added.id && s.status === "waiting" ? { ...s, status: "paired", phrase: null } : s))), 12_000);
+      setTimeout(
+        () =>
+          (sessions = sessions.map((s) =>
+            s.id === added.id && s.status === "waiting"
+              ? { ...s, status: "paired", phrase: null }
+              : s,
+          )),
+        12_000,
+      );
       return added;
     }
-    if (cmd === "draft") return { name: "draft", node: [spec("bitcoind", "bitcoind"), spec("alice", "lnd"), spec("bob", "lnd"), spec("carol", "cln")] };
+    if (cmd === "draft")
+      return {
+        name: "draft",
+        node: [
+          spec("bitcoind", "bitcoind"),
+          spec("alice", "lnd"),
+          spec("bob", "lnd"),
+          spec("carol", "cln"),
+        ],
+      };
     if (cmd === "draft_node") {
       const { kind, taken } = args as { kind: NodeKind; taken: string[] };
-      return spec(["alice", "bob", "carol", "dave", "erin", "frank"].find((n) => !taken.includes(n)) ?? "grace", kind);
+      return spec(
+        ["alice", "bob", "carol", "dave", "erin", "frank"].find((n) => !taken.includes(n)) ??
+          "grace",
+        kind,
+      );
     }
     if (cmd === "spec") return { name: "demo", node: nodes.map((n) => spec(n.name, n.kind)) };
     if (cmd === "images")
       return [
-        { kind: "bitcoind", repository: "bitcoin/bitcoin", version: "31.3", default_version: "31.3" },
-        { kind: "lnd", repository: "lightninglabs/lnd", version: "v0.22.0-beta", default_version: "v0.22.0-beta" },
-        { kind: "cln", repository: "elementsproject/lightningd", version: "v26.12.1", default_version: "v26.12.1" },
+        {
+          kind: "bitcoind",
+          repository: "bitcoin/bitcoin",
+          version: "31.3",
+          default_version: "31.3",
+        },
+        {
+          kind: "lnd",
+          repository: "lightninglabs/lnd",
+          version: "v0.22.0-beta",
+          default_version: "v0.22.0-beta",
+        },
+        {
+          kind: "cln",
+          repository: "elementsproject/lightningd",
+          version: "v26.12.1",
+          default_version: "v26.12.1",
+        },
       ];
-    if (cmd === "available_versions") return ["daily-testing-only", "v0.22.0-beta", "v0.21.8-beta", "v0.20.8-beta", "v0.21.7-beta"];
+    if (cmd === "available_versions")
+      return ["daily-testing-only", "v0.22.0-beta", "v0.21.8-beta", "v0.20.8-beta", "v0.21.7-beta"];
     if (cmd === "credentials")
       return [
         macaroon,
-        { label: "TLS certificate (base64)", value: `LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0t${base64("certificate", 288)}` },
-        { label: "Shell command", value: "docker exec -it boltyard-demo--alice lncli --network=regtest" },
+        {
+          label: "TLS certificate (base64)",
+          value: `LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0t${base64("certificate", 288)}`,
+        },
+        {
+          label: "Shell command",
+          value: "docker exec -it boltyard-demo--alice lncli --network=regtest",
+        },
       ];
     if (cmd === "open_channel") {
       const { from, to, sats } = args as { from: string; to: string; sats: number };
-      const channel = open(`new-${from}-${to}-${nodes.flatMap((n) => n.channels).length}`, nodes.find((n) => n.name === to)!.info!.alias, sats, sats);
+      const channel = open(
+        `new-${from}-${to}-${nodes.flatMap((n) => n.channels).length}`,
+        nodes.find((n) => n.name === to)!.info!.alias,
+        sats,
+        sats,
+      );
       nodes.find((n) => n.name === from)!.channels.push(channel);
       return channel;
     }
-    if (cmd === "create_invoice") return { bolt11: `lnbcrt500u1p4jkmk${random("invoice", "qpzry9x8gf2tvdw0s3jn54khce6mua7l", 224)}`, payment_hash: "" };
+    if (cmd === "create_invoice")
+      return {
+        bolt11: `lnbcrt500u1p4jkmk${random("invoice", "qpzry9x8gf2tvdw0s3jn54khce6mua7l", 224)}`,
+        payment_hash: "",
+      };
     if (cmd === "open_terminal") {
       const { output } = args as { output: { onmessage: (chunk: Uint8Array) => void } };
-      output.onmessage(new TextEncoder().encode("\x1b[2mlncli is set up for this node. Try: lncli getinfo\x1b[0m\r\nalice $ "));
+      output.onmessage(
+        new TextEncoder().encode(
+          "\x1b[2mlncli is set up for this node. Try: lncli getinfo\x1b[0m\r\nalice $ ",
+        ),
+      );
     }
     return null;
   },

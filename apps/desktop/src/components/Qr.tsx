@@ -7,11 +7,19 @@ import { Button } from "../ui";
 function Qr({ label, value }: { label: string; value: string }) {
   const { size, path } = useMemo(() => {
     const { data, size } = encode(value, { ecc: "L", border: 4 });
-    const path = data.flatMap((row, y) => row.map((dark, x) => (dark ? `M${x},${y}h1v1h-1z` : ""))).join("");
+    const path = data
+      .flatMap((row, y) => row.map((dark, x) => (dark ? `M${x},${y}h1v1h-1z` : "")))
+      .join("");
     return { size, path };
   }, [value]);
   return (
-    <svg role="img" aria-label={label} viewBox={`0 0 ${size} ${size}`} shapeRendering="crispEdges" className="mx-auto w-full max-w-72 rounded-lg border border-line bg-white">
+    <svg
+      role="img"
+      aria-label={label}
+      viewBox={`0 0 ${size} ${size}`}
+      shapeRendering="crispEdges"
+      className="mx-auto w-full max-w-72 rounded-lg border border-line bg-white"
+    >
       <path d={path} fill="#000" />
     </svg>
   );

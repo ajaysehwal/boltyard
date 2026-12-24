@@ -1,4 +1,12 @@
-import { ChevronDown, ChevronRight, Copy, LoaderCircle, type LucideIcon, PanelLeft, X } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  LoaderCircle,
+  type LucideIcon,
+  PanelLeft,
+  X,
+} from "lucide-react";
 import {
   type ComponentProps,
   type KeyboardEvent,
@@ -31,7 +39,10 @@ export const offered = ["lnd", "cln"] as const satisfies NodeKind[];
 export function KindMark({ kind }: { kind: NodeKind }) {
   const { short, color } = kinds[kind];
   return (
-    <span aria-hidden className={`shrink-0 rounded bg-current/12 px-1.5 py-0.5 text-[10px] leading-none font-semibold tracking-wide ${color}`}>
+    <span
+      aria-hidden
+      className={`shrink-0 rounded bg-current/12 px-1.5 py-0.5 text-[10px] leading-none font-semibold tracking-wide ${color}`}
+    >
       {short}
     </span>
   );
@@ -45,7 +56,11 @@ const variants = {
 };
 
 /** Colours an icon by what the button does. Only for actions with a well-known colour. */
-export const tones = { ok: "fill-current text-ok", danger: "fill-current text-danger", bitcoin: "text-bitcoin" };
+export const tones = {
+  ok: "fill-current text-ok",
+  danger: "fill-current text-danger",
+  bitcoin: "text-bitcoin",
+};
 
 interface ButtonProps extends ComponentProps<"button"> {
   variant?: keyof typeof variants;
@@ -56,7 +71,16 @@ interface ButtonProps extends ComponentProps<"button"> {
 }
 
 /** Every button in the app. One height, so any two can sit next to each other. */
-export function Button({ variant = "secondary", icon, tone, busy, disabled, children, className = "", ...props }: ButtonProps) {
+export function Button({
+  variant = "secondary",
+  icon,
+  tone,
+  busy,
+  disabled,
+  children,
+  className = "",
+  ...props
+}: ButtonProps) {
   const Icon = busy ? LoaderCircle : icon;
   return (
     <button
@@ -65,15 +89,28 @@ export function Button({ variant = "secondary", icon, tone, busy, disabled, chil
       className={`inline-flex h-8 shrink-0 items-center justify-center gap-2 rounded-md font-medium whitespace-nowrap transition-colors disabled:pointer-events-none ${variant === "primary" ? "" : "disabled:opacity-45"} ${children ? "px-3" : "w-8"} ${variants[variant]} ${className}`}
       {...props}
     >
-      {Icon && <Icon size={15} strokeWidth={2} aria-hidden className={busy ? "animate-spin" : tone && tones[tone]} />}
+      {Icon && (
+        <Icon
+          size={15}
+          strokeWidth={2}
+          aria-hidden
+          className={busy ? "animate-spin" : tone && tones[tone]}
+        />
+      )}
       {children}
     </button>
   );
 }
 
 /** A button that is only an icon. The label is its tooltip and its accessible name. */
-export function IconButton({ label, className = "", ...props }: ButtonProps & { label: string; icon: LucideIcon }) {
-  return <Button variant="ghost" aria-label={label} title={label} className={className} {...props} />;
+export function IconButton({
+  label,
+  className = "",
+  ...props
+}: ButtonProps & { label: string; icon: LucideIcon }) {
+  return (
+    <Button variant="ghost" aria-label={label} title={label} className={className} {...props} />
+  );
 }
 
 const control =
@@ -84,8 +121,9 @@ interface FieldProps extends ComponentProps<"input"> {
 }
 
 /** Pass to a ref to make the surrounding form refuse to submit and explain why. */
-export const invalid = (problem: string | undefined) => (el: HTMLInputElement | HTMLTextAreaElement | null) =>
-  el?.setCustomValidity(problem ?? "");
+export const invalid =
+  (problem: string | undefined) => (el: HTMLInputElement | HTMLTextAreaElement | null) =>
+    el?.setCustomValidity(problem ?? "");
 
 export function Field({ label, className = "", ...props }: FieldProps) {
   const id = useId();
@@ -125,7 +163,9 @@ export function Amount({ label, value, onChange, min = 1, unit = "sat" }: Amount
           value={value ? sats(value) : ""}
           onChange={(e) => onChange(Number(e.target.value.replace(/\D/g, "").slice(0, 15)))}
         />
-        <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-muted">{unit}</span>
+        <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-muted">
+          {unit}
+        </span>
       </div>
     </div>
   );
@@ -167,7 +207,11 @@ export function TextArea({ label, hint, value, placeholder, problem, onChange }:
   );
 }
 
-export function Select({ label, children, ...props }: SelectHTMLAttributes<HTMLSelectElement> & { label: string }) {
+export function Select({
+  label,
+  children,
+  ...props
+}: SelectHTMLAttributes<HTMLSelectElement> & { label: string }) {
   const id = useId();
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
@@ -178,7 +222,11 @@ export function Select({ label, children, ...props }: SelectHTMLAttributes<HTMLS
         <select id={id} className={`${control} appearance-none pr-8`} {...props}>
           {children}
         </select>
-        <ChevronDown size={15} aria-hidden className="pointer-events-none absolute top-2 right-2.5 text-muted" />
+        <ChevronDown
+          size={15}
+          aria-hidden
+          className="pointer-events-none absolute top-2 right-2.5 text-muted"
+        />
       </div>
     </div>
   );
@@ -200,7 +248,12 @@ export function Tabs<T extends string>({ label, tabs, value, onChange }: TabsPro
     (e.currentTarget.children[next] as HTMLElement).focus();
   };
   return (
-    <div role="tablist" aria-label={label} onKeyDown={onKeyDown} className="flex gap-x-[clamp(8px,4.5cqw,20px)] border-b border-line px-4">
+    <div
+      role="tablist"
+      aria-label={label}
+      onKeyDown={onKeyDown}
+      className="flex gap-x-[clamp(8px,4.5cqw,20px)] border-b border-line px-4"
+    >
       {tabs.map((tab) => (
         <button
           key={tab}
@@ -227,9 +280,19 @@ interface SegmentedProps<T extends string> {
   onChange: (value: T) => void;
 }
 
-export function Segmented<T extends string>({ label, options, names, value, onChange }: SegmentedProps<T>) {
+export function Segmented<T extends string>({
+  label,
+  options,
+  names,
+  value,
+  onChange,
+}: SegmentedProps<T>) {
   return (
-    <div role="group" aria-label={label} className="flex self-start rounded-lg border border-line bg-canvas p-0.5">
+    <div
+      role="group"
+      aria-label={label}
+      className="flex self-start rounded-lg border border-line bg-canvas p-0.5"
+    >
       {options.map((option) => (
         <button
           key={option}
@@ -245,10 +308,27 @@ export function Segmented<T extends string>({ label, options, names, value, onCh
   );
 }
 
-export function Switch({ label, checked, onChange }: { label: string; checked: boolean; onChange: (checked: boolean) => void }) {
+export function Switch({
+  label,
+  checked,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
   return (
-    <button type="button" role="switch" aria-label={label} aria-checked={checked} onClick={() => onChange(!checked)} className={`h-5 w-9 rounded-full p-0.5 transition-colors ${checked ? "bg-accent" : "bg-line-strong"}`}>
-      <span className={`block size-4 rounded-full bg-white shadow-sm transition-transform ${checked ? "translate-x-4" : ""}`} />
+    <button
+      type="button"
+      role="switch"
+      aria-label={label}
+      aria-checked={checked}
+      onClick={() => onChange(!checked)}
+      className={`h-5 w-9 rounded-full p-0.5 transition-colors ${checked ? "bg-accent" : "bg-line-strong"}`}
+    >
+      <span
+        className={`block size-4 rounded-full bg-white shadow-sm transition-transform ${checked ? "translate-x-4" : ""}`}
+      />
     </button>
   );
 }
@@ -256,7 +336,15 @@ export function Switch({ label, checked, onChange }: { label: string; checked: b
 const isMac = navigator.userAgent.includes("Mac");
 
 /** The bar on top of every screen. It always has the button that brings the sidebar back. */
-export function Toolbar({ title, detail, children }: { title: string; detail?: string; children?: ReactNode }) {
+export function Toolbar({
+  title,
+  detail,
+  children,
+}: {
+  title: string;
+  detail?: string;
+  children?: ReactNode;
+}) {
   const [{ sidebar }, update] = usePreferences();
   return (
     <header
@@ -264,7 +352,12 @@ export function Toolbar({ title, detail, children }: { title: string; detail?: s
       // Without the sidebar, the macOS window buttons sit on top of this bar.
       className={`flex h-12 shrink-0 items-center gap-2 border-b border-line bg-surface pr-3 transition-[padding] duration-200 ${sidebar || !isMac ? "pl-3" : "pl-21"}`}
     >
-      <IconButton icon={PanelLeft} label={`${sidebar ? "Hide" : "Show"} sidebar (${isMac ? "⌘" : "Ctrl+"}B)`} aria-expanded={sidebar} onClick={() => update({ sidebar: !sidebar })} />
+      <IconButton
+        icon={PanelLeft}
+        label={`${sidebar ? "Hide" : "Show"} sidebar (${isMac ? "⌘" : "Ctrl+"}B)`}
+        aria-expanded={sidebar}
+        onClick={() => update({ sidebar: !sidebar })}
+      />
       <div className="pointer-events-none mr-auto flex min-w-0 items-baseline gap-3 pl-1">
         <h2 className="truncate text-[14px] font-semibold">{title}</h2>
         {detail && <span className="truncate text-muted tabular-nums">{detail}</span>}
@@ -314,14 +407,35 @@ export function ResizeHandle({ label, edge, size, min, max, onResize }: ResizePr
 }
 
 /** A section that folds away, so a list of actions can be scanned without scrolling. */
-export function Fold({ title, icon: Icon, open, onToggle, children }: { title: string; icon: LucideIcon; open: boolean; onToggle: () => void; children: ReactNode }) {
+export function Fold({
+  title,
+  icon: Icon,
+  open,
+  onToggle,
+  children,
+}: {
+  title: string;
+  icon: LucideIcon;
+  open: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}) {
   return (
     <section className="border-b border-line">
       <h3>
-        <button type="button" aria-expanded={open} onClick={onToggle} className="flex h-11 w-full items-center gap-3 px-4 font-medium hover:bg-hover">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={onToggle}
+          className="flex h-11 w-full items-center gap-3 px-4 font-medium hover:bg-hover"
+        >
           <Icon size={15} aria-hidden className="text-muted" />
           {title}
-          <ChevronRight size={15} aria-hidden className={`ml-auto text-muted transition-transform ${open ? "rotate-90" : ""}`} />
+          <ChevronRight
+            size={15}
+            aria-hidden
+            className={`ml-auto text-muted transition-transform ${open ? "rotate-90" : ""}`}
+          />
         </button>
       </h3>
       {open && <div className="px-4 pt-1 pb-4">{children}</div>}
@@ -329,7 +443,15 @@ export function Fold({ title, icon: Icon, open, onToggle, children }: { title: s
   );
 }
 
-export function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+export function Section({
+  title,
+  action,
+  children,
+}: {
+  title: string;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <section className="flex flex-col gap-3 border-b border-line p-4 last:border-b-0">
       <div className="flex items-center justify-between">
@@ -377,7 +499,14 @@ const statusColor: Record<NodeStatus, string> = {
 };
 
 export function StatusDot({ status }: { status: NodeStatus }) {
-  return <span role="img" aria-label={status} title={status} className={`size-2 shrink-0 rounded-full ${statusColor[status]}`} />;
+  return (
+    <span
+      role="img"
+      aria-label={status}
+      title={status}
+      className={`size-2 shrink-0 rounded-full ${statusColor[status]}`}
+    />
+  );
 }
 
 const dialogSizes = { small: "w-104", medium: "w-140", large: "w-190" };
@@ -424,7 +553,15 @@ interface FormProps {
 }
 
 /** The inside of a dialog that asks for something. */
-export function DialogForm({ submit, busy, disabled, danger, onSubmit, onCancel, children }: FormProps & { onCancel: () => void; children: ReactNode }) {
+export function DialogForm({
+  submit,
+  busy,
+  disabled,
+  danger,
+  onSubmit,
+  onCancel,
+  children,
+}: FormProps & { onCancel: () => void; children: ReactNode }) {
   return (
     <form
       onSubmit={(e) => {
@@ -435,7 +572,12 @@ export function DialogForm({ submit, busy, disabled, danger, onSubmit, onCancel,
       <div className="flex flex-col gap-4 p-5">{children}</div>
       <footer className="flex justify-end gap-2 border-t border-line px-5 py-3">
         <Button onClick={onCancel}>Cancel</Button>
-        <Button type="submit" variant={danger ? "danger" : "primary"} busy={busy} disabled={disabled}>
+        <Button
+          type="submit"
+          variant={danger ? "danger" : "primary"}
+          busy={busy}
+          disabled={disabled}
+        >
           {submit}
         </Button>
       </footer>
