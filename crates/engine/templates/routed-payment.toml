@@ -1,5 +1,5 @@
 title = "Routed payment"
-description = "Three nodes in a line. Alice and Carol pay each other through Bob, who takes a fee."
+description = "Alice and Carol pay each other through Bob, who takes a fee."
 node = [
   { name = "alice", kind = "lnd", at = [0, 0] },
   { name = "bob", kind = "lnd", at = [1, 0] },

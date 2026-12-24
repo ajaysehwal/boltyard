@@ -51,6 +51,7 @@ import { Quitting } from "./components/Quitting";
 import { Settings } from "./components/Settings";
 import { SnapshotsDialog, type SnapshotsView } from "./components/Snapshots";
 import { Sidebar } from "./components/Sidebar";
+import { SetupBar } from "./components/Templates";
 import { version } from "./changelog";
 import { links, type Position } from "./graph";
 import { useRestoredLayouts } from "./layout";
@@ -249,9 +250,10 @@ export function App() {
           {...creating}
           taken={all.map((n) => n.name)}
           onClose={() => setCreating(undefined)}
-          onCreated={(name) => {
+          onCreated={(name, channels) => {
             goTo(name);
             setCreating(undefined);
+            if (channels) power.build.run([name, channels]);
           }}
         />
       )}
@@ -564,7 +566,7 @@ function Workspace({
             Mine {mineBlocks <= 1 ? "block" : `${sats(mineBlocks)} blocks`}
           </Button>
         )}
-        {changing === "saving" || changing === "restoring" ? (
+        {changing === "building" || changing === "saving" || changing === "restoring" ? (
           <Button busy className="capitalize">
             {changing}
           </Button>
@@ -612,6 +614,7 @@ function Workspace({
         <div
           className={`relative min-w-0 flex-1 ${hovered ? "after:pointer-events-none after:absolute after:inset-0 after:z-10 after:border-2 after:border-accent after:bg-accent/5" : ""}`}
         >
+          {changing === "building" && <SetupBar network={name} />}
           {route && <RouteBar route={route} onClose={() => setShown(undefined)} />}
           {network && (
             <Canvas

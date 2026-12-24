@@ -1,4 +1,10 @@
-import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  skipToken,
+  useMutation,
+  useMutationState,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { X } from "lucide-react";
 import {
   createContext,
@@ -11,6 +17,8 @@ import {
 } from "react";
 import { api, onEvent } from "./api";
 import type { NodeKind } from "./bindings/NodeKind";
+import type { PlannedChannel } from "./bindings/PlannedChannel";
+import type { SetupProgress } from "./bindings/SetupProgress";
 import { packLayout, unpackLayout } from "./layout";
 import { portName } from "./ports";
 
@@ -227,7 +235,7 @@ export function useRefresh() {
   return { pending: isPending, run: mutate };
 }
 
-export type Change = "starting" | "stopping" | "restarting" | "saving" | "restoring";
+export type Change = "building" | "starting" | "stopping" | "restarting" | "saving" | "restoring";
 
 const named = (call: (network: string) => Promise<void>) => (network: string) =>
   call(network).then(() => network);
@@ -245,8 +253,21 @@ const restore = async (network: string, name: string, saveFirst?: string) => {
   return `${network} is back to ${name}`;
 };
 
-/** Starts, stops, saves and restores networks. Every part of the app sees what is in progress, wherever it began. */
+const setupKey = (network: string) => ["setup", network];
+
+/** How far a network is that is being built. Only `usePower().build` writes it. */
+export const useSetup = (network: string) =>
+  useQuery<SetupProgress>({ queryKey: setupKey(network), queryFn: skipToken }).data;
+
+/** Builds, starts, stops, saves and restores networks. Every part of the app sees what is in progress, wherever it began. */
 export function usePower() {
+  const client = useQueryClient();
+  const build = async (network: string, channels: PlannedChannel[]) => {
+    const show = (progress: SetupProgress) => client.setQueryData(setupKey(network), progress);
+    show({ step: "starting" });
+    await api.setUp(network, channels, show);
+    return network;
+  };
   const pending = useMutationState({
     filters: { mutationKey: ["power"], status: "pending" },
     select: ({ options, state }) => ({
@@ -255,6 +276,7 @@ export function usePower() {
     }),
   });
   return {
+    build: useAction(build, (n) => `${n} is ready`, ["power", "building" satisfies Change]),
     up: useAction(named(api.up), (n) => `${n} is ready`, ["power", "starting" satisfies Change]),
     down: useAction(named(api.down), (n) => `${n} stopped`, ["power", "stopping" satisfies Change]),
     restart: useAction(named(restart), (n) => `${n} restarted`, [

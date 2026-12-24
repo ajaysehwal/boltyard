@@ -1,15 +1,19 @@
 import { useQuery } from "@tanstack/react-query";
-import { Plus, X } from "lucide-react";
+import { ArrowLeft, Plus, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import type { NodeKind } from "../bindings/NodeKind";
 import type { NodeSpec } from "../bindings/NodeSpec";
-import { forgetLayout } from "../layout";
+import type { PlannedChannel } from "../bindings/PlannedChannel";
+import type { Template } from "../bindings/Template";
+import { templatePositions } from "../graph";
+import { forgetLayout, placeNodes } from "../layout";
 import { usePreferences } from "../preferences";
 import { useAction, useSnapshots, useSpec, useToast } from "../store";
 import {
   Amount,
   Button,
+  Dialog,
   firstFree,
   FormDialog,
   IconButton,
@@ -21,6 +25,7 @@ import {
   offered,
   Segmented,
 } from "../ui";
+import { TemplateCards } from "./Templates";
 import { VersionDialog } from "./VersionDialog";
 
 interface CreateProps {
@@ -28,31 +33,66 @@ interface CreateProps {
   /** A network to copy the nodes and their settings from. */
   source?: string;
   onClose: () => void;
-  onCreated: (name: string) => void;
+  /** With the channels to open, if the network comes from a template. */
+  onCreated: (name: string, channels?: PlannedChannel[]) => void;
 }
 
-export function CreateDialog({ taken, source, onClose, onCreated }: CreateProps) {
-  const [name, setName] = useState(() => firstFree("network", taken));
-  const [nodes, setNodes] = useState<NodeSpec[]>([]);
+/** Asks what to start from, then for the details. */
+export function CreateDialog(props: CreateProps) {
+  const [start, setStart] = useState<Template | "empty">();
+  if (!start && !props.source)
+    return (
+      <Dialog title="New network" size="large" onClose={props.onClose}>
+        <TemplateCards onPick={setStart} />
+      </Dialog>
+    );
+  return (
+    <PlanDialog
+      {...props}
+      template={start === "empty" ? undefined : start}
+      onBack={start && (() => setStart(undefined))}
+    />
+  );
+}
+
+/** A node of the new network, and its name in the template, which stays when it is renamed. */
+type Planned = NodeSpec & { origin?: string };
+
+function PlanDialog({
+  taken,
+  source,
+  template,
+  onBack,
+  onClose,
+  onCreated,
+}: CreateProps & { template?: Template; onBack?: () => void }) {
+  const [name, setName] = useState(() =>
+    template && !taken.includes(template.id)
+      ? template.id
+      : firstFree(template?.id ?? "network", taken),
+  );
+  const [nodes, setNodes] = useState<Planned[]>([]);
   const [picking, setPicking] = useState<number>();
   const toast = useToast();
   const create = useAction(api.create);
   // The engine plans the network, so the app and the CLI name and version nodes the same way.
   const draft = useQuery({
-    queryKey: ["draft", source],
+    queryKey: ["draft", source, template?.id],
     queryFn: () =>
       source
         ? api.spec(source)
-        : api.draft("draft", [
-            ["lnd", 2],
-            ["cln", 1],
-          ]),
+        : template
+          ? api.draftTemplate("draft", template.id)
+          : api.draft("draft", [
+              ["lnd", 2],
+              ["cln", 1],
+            ]),
     gcTime: 0,
     staleTime: Number.POSITIVE_INFINITY,
   });
   useEffect(() => {
-    if (draft.data) setNodes(draft.data.node);
-  }, [draft.data]);
+    if (draft.data) setNodes(draft.data.node.map((n) => ({ ...n, origin: template && n.name })));
+  }, [draft.data, template]);
 
   const names = nodes.map((n) => n.name);
   const update = (index: number, changes: Partial<NodeSpec>) =>
@@ -64,16 +104,31 @@ export function CreateDialog({ taken, source, onClose, onCreated }: CreateProps)
     );
   const picked = picking === undefined ? undefined : nodes[picking];
 
+  const renamed = new Map(nodes.flatMap((n) => (n.origin ? [[n.origin, n.name] as const] : [])));
+  /** Those whose nodes are both still there. */
+  const channels = template?.channel.flatMap((c) => {
+    const from = renamed.get(c.from);
+    const to = renamed.get(c.to);
+    return from && to ? [{ ...c, from, to }] : [];
+  });
+  const submit = () =>
+    create.run([{ name, node: nodes.map(({ origin: _, ...node }) => node) }], () => {
+      const added = nodes.filter((n) => !n.origin).map((n) => n.name);
+      if (template) placeNodes(name, templatePositions(template, renamed, added));
+      onCreated(name, channels);
+    });
+
   return (
     <>
       <FormDialog
-        title={source ? `Duplicate ${source}` : "New network"}
+        title={source ? `Duplicate ${source}` : (template?.title ?? "Empty network")}
         size="medium"
+        leading={onBack && <IconButton icon={ArrowLeft} label="Back" onClick={onBack} />}
         submit="Create network"
         busy={create.pending}
         disabled={!nodes.length}
         onClose={onClose}
-        onSubmit={() => create.run([{ name, node: nodes }], () => onCreated(name))}
+        onSubmit={submit}
       >
         <NameField
           problem={taken.includes(name) ? "Another network has this name" : undefined}
@@ -84,6 +139,13 @@ export function CreateDialog({ taken, source, onClose, onCreated }: CreateProps)
         {source && (
           <p className="-mt-2 text-muted">
             Copies the nodes and their settings. Wallets and channels start empty.
+          </p>
+        )}
+        {channels && (
+          <p className="-mt-2 text-muted">
+            {channels.length
+              ? `Starts right away with money in every node and ${channels.length} open channel${channels.length > 1 ? "s" : ""}.`
+              : "Starts right away with money in every node, but no channels, because their nodes are removed."}
           </p>
         )}
         <div className="flex flex-col gap-1.5">

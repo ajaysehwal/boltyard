@@ -1,5 +1,5 @@
 title = "No liquidity"
-description = "Bob is between Alice and Carol, but has no money to pass on. Payments through him fail."
+description = "Bob has no money to pass on, so payments through Bob fail."
 node = [
   { name = "alice", kind = "lnd", at = [0, 0] },
   { name = "bob", kind = "lnd", at = [1, 0] },

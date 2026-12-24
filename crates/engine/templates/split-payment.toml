@@ -1,5 +1,5 @@
 title = "Split payment"
-description = "Two routes from Alice to Dave. A payment above 500,000 sat has to use both."
+description = "Two routes. A payment above 500,000 sat has to use both."
 node = [
   { name = "alice", kind = "lnd", at = [0, 1] },
   { name = "bob", kind = "lnd", at = [1, 0] },

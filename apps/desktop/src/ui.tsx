@@ -572,7 +572,7 @@ export function Dialog({ title, size = "small", leading, onClose, children }: Di
   useEffect(() => {
     ref.current?.showModal();
     // The browser would focus the close button, because it comes first.
-    ref.current?.querySelector("input")?.focus();
+    ref.current?.querySelector<HTMLElement>("input, [data-first]")?.focus();
   }, []);
   return (
     <dialog
@@ -632,9 +632,9 @@ export function DialogForm({
   );
 }
 
-export function FormDialog({ title, size, onClose, ...form }: FormProps & DialogProps) {
+export function FormDialog({ title, size, leading, onClose, ...form }: FormProps & DialogProps) {
   return (
-    <Dialog title={title} size={size} onClose={onClose}>
+    <Dialog title={title} size={size} leading={leading} onClose={onClose}>
       <DialogForm onCancel={onClose} {...form} />
     </Dialog>
   );
