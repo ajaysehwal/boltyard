@@ -198,6 +198,31 @@ export function useAction<Args extends unknown[], Result>(
   );
 }
 
+/** Long enough to see that something happened when everything loads at once. */
+const REFRESH_MS = 400;
+
+/**
+ * Asks for everything on screen again, without waiting for the next poll. Only what differs is
+ * drawn again, so selections, open terminals, unsaved input and the canvas stay as they are.
+ */
+export function useRefresh() {
+  const client = useQueryClient();
+  const toast = useToast();
+  const { mutate, isPending } = useMutation({
+    mutationFn: () =>
+      Promise.all([
+        client.invalidateQueries(
+          // A draft is being edited in a dialog, and published versions come from the internet.
+          { predicate: (q) => q.queryKey[0] !== "versions" && q.queryKey[0] !== "draft" },
+          { throwOnError: true },
+        ),
+        new Promise((done) => setTimeout(done, REFRESH_MS)),
+      ]),
+    onError: (error) => toast(String(error), true),
+  });
+  return { pending: isPending, run: mutate };
+}
+
 export type Change = "starting" | "stopping" | "restarting";
 
 const named = (call: (network: string) => Promise<void>) => (network: string) =>

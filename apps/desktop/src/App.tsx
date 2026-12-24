@@ -7,6 +7,7 @@ import {
   Pickaxe,
   Play,
   Plus,
+  RefreshCw,
   RotateCw,
   ScrollText,
   Settings2,
@@ -57,6 +58,7 @@ import {
   useNetworks,
   usePayments,
   usePower,
+  useRefresh,
   useStored,
 } from "./store";
 import { Button, IconButton, ResizeHandle, sats, Toolbar } from "./ui";
@@ -74,6 +76,8 @@ export function App() {
   const [deleting, setDeleting] = useState<string>();
   const [menu, setMenu] = useState<{ network: string; at: Position }>();
   const power = usePower();
+  const refresh = useRefresh();
+  const { run: runRefresh } = refresh;
   const mine = useAction(
     (n: string, blocks: number) =>
       api.mine(n, blocks).then((height) => `Mined ${n} to height ${height}`),
@@ -88,6 +92,7 @@ export function App() {
       const shortcuts: Record<string, () => void> = {
         k: () => setPalette((open) => !open),
         b: () => update({ sidebar: !sidebar }),
+        r: () => runRefresh(),
         ",": () => setSettings((open) => !open),
       };
       const shortcut = shortcuts[e.key.toLowerCase()];
@@ -98,7 +103,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [sidebar, update]);
+  }, [sidebar, update, runRefresh]);
 
   useEffect(() => {
     if (lastVersion === version) return;
@@ -116,6 +121,7 @@ export function App() {
   const globalActions: Action[] = [
     { group: "Networks", label: "New network", run: () => setCreating({}) },
     ...all.map((n) => ({ group: "Networks", label: `Go to ${n.name}`, run: () => goTo(n.name) })),
+    { group: "Application", label: "Refresh", run: () => runRefresh() },
     { group: "Application", label: "Settings", run: () => setSettings(true) },
     { group: "Application", label: "What's new", run: () => setChangelog(true) },
     ...themes.map((t) => ({
@@ -191,6 +197,7 @@ export function App() {
                 : undefined
             }
             onActions={setActions}
+            refresh={refresh}
             onPalette={() => setPalette(true)}
             onDelete={setDeleting}
           />
@@ -272,12 +279,13 @@ interface WorkspaceProps {
   name: string;
   /** Why nothing can be refreshed right now. */
   offline?: string;
+  refresh: ReturnType<typeof useRefresh>;
   onActions: (actions: Action[]) => void;
   onPalette: () => void;
   onDelete: (network: string) => void;
 }
 
-function Workspace({ name, offline, onActions, onPalette, onDelete }: WorkspaceProps) {
+function Workspace({ name, offline, refresh, onActions, onPalette, onDelete }: WorkspaceProps) {
   const { data: network, error } = useNetwork(name);
   const problem = offline ?? (network || !error ? undefined : String(error));
   const [selection, setSelection] = useState<Selection>();
@@ -523,6 +531,13 @@ function Workspace({ name, offline, onActions, onPalette, onDelete }: WorkspaceP
           </Button>
         )}
         <span aria-hidden className="mx-1 h-5 w-px bg-line" />
+        <IconButton
+          icon={RefreshCw}
+          label="Refresh (⌘R)"
+          aria-busy={refresh.pending}
+          className={refresh.pending ? "[&>svg]:animate-spin" : ""}
+          onClick={() => refresh.run()}
+        />
         <IconButton icon={CommandIcon} label="Commands (⌘K)" onClick={onPalette} />
         <IconButton
           icon={Trash2}
