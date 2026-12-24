@@ -7,6 +7,7 @@ use ts_rs::TS;
 pub struct Capabilities {
     pub bolt12: bool,
     pub splicing: bool,
+    /// Whether it can keep a payment waiting until someone decides about it.
     pub hold_invoices: bool,
     /// Its HTTPS API, for nodes that can be used through a tunnel or Tor.
     pub remote_port: Option<u16>,
@@ -78,7 +79,34 @@ pub struct Invoice {
     pub payment_hash: String,
 }
 
-/// A payment that succeeded. Failures are reported as errors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum HoldStatus {
+    /// Nobody has paid it yet.
+    Waiting,
+    /// The payment has arrived, but the node has not accepted it for good.
+    Held,
+    Settled,
+    /// Cancelled or expired. A payment that was held is back with its sender.
+    Canceled,
+}
+
+/// An invoice whose payment stays on hold until it is settled or cancelled.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HoldInvoice {
+    pub bolt11: String,
+    pub payment_hash: String,
+    #[ts(type = "number")]
+    pub amount_msat: u64,
+    pub memo: String,
+    pub status: HoldStatus,
+    /// Whether Boltyard knows its secret. Other software keeps the ones of its own invoices.
+    pub can_settle: bool,
+}
+
+/// A payment that succeeded, or that the receiver holds. Failures are reported as errors.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Payment {
@@ -87,6 +115,8 @@ pub struct Payment {
     pub amount_msat: u64,
     #[ts(type = "number")]
     pub fee_msat: u64,
+    /// It has arrived, but the receiver can still send it back. The fee is not known yet.
+    pub held: bool,
 }
 
 /// A payment on its way through one channel.

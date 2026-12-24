@@ -7,14 +7,14 @@ use base64::{
 };
 use boltyard_core::{
     Balance, Capabilities, Channel, ChannelState, ContainerSpec, Credential, Driver, Error,
-    Forward, Hop, Invoice, LightningNode, NodeAccess, NodeContext, NodeInfo, Payment, Result,
-    SentPayment,
+    Forward, HoldInvoice, HoldStatus, Hop, Invoice, LightningNode, NodeAccess, NodeContext,
+    NodeInfo, Payment, Result, SentPayment,
 };
 use reqwest::Method;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
-use crate::{P2P_PORT, bitcoind, http};
+use crate::{P2P_PORT, bitcoind, http, preimage};
 
 const REST_PORT: u16 = 8080;
 const GRPC_PORT: u16 = 10009;
@@ -216,6 +216,30 @@ fn sent(payment: &Value) -> SentPayment {
     }
 }
 
+/// `None` for an ordinary invoice.
+fn hold_invoice(raw: &Value, secret: &str) -> Option<HoldInvoice> {
+    let payment_hash = hex::encode(BASE64.decode(text(&raw["r_hash"])).ok()?);
+    let can_settle = preimage::find(secret, uint(&raw["add_index"]), &payment_hash).is_some();
+    // LND knows the secret of its ordinary invoices from the start.
+    let is_unknown = text(&raw["r_preimage"]).is_empty() && raw["is_amp"] != true;
+    if !can_settle && !is_unknown {
+        return None;
+    }
+    Some(HoldInvoice {
+        bolt11: text(&raw["payment_request"]),
+        payment_hash,
+        amount_msat: uint(&raw["value_msat"]),
+        memo: text(&raw["memo"]),
+        status: match raw["state"].as_str()? {
+            "OPEN" => HoldStatus::Waiting,
+            "ACCEPTED" => HoldStatus::Held,
+            "SETTLED" => HoldStatus::Settled,
+            _ => HoldStatus::Canceled,
+        },
+        can_settle,
+    })
+}
+
 impl LndNode {
     fn request(&self, method: Method, path: &str) -> reqwest::RequestBuilder {
         self.http
@@ -415,6 +439,48 @@ impl LightningNode for LndNode {
         })
     }
 
+    async fn create_hold_invoice(&self, amount_msat: u64, memo: &str) -> Result<Invoice> {
+        let path = "/v1/invoices?reversed=true&num_max_invoices=1";
+        let last = uint(&self.get(path).await?["last_index_offset"]);
+        let hash = preimage::hash(&preimage::derive(&self.macaroon, last + 1));
+        let body = json!({
+            "hash": BASE64.encode(&hash),
+            "value_msat": amount_msat.to_string(),
+            "memo": memo,
+        });
+        let reply = self.post("/v2/invoices/hodl", body).await?;
+        Ok(Invoice {
+            bolt11: text(&reply["payment_request"]),
+            payment_hash: hex::encode(hash),
+        })
+    }
+
+    async fn hold_invoices(&self) -> Result<Vec<HoldInvoice>> {
+        let path = format!("/v1/invoices?reversed=true&num_max_invoices={HISTORY}");
+        let reply = self.get(&path).await?;
+        let invoices = array(&reply["invoices"]).iter().rev();
+        Ok(invoices
+            .filter_map(|raw| hold_invoice(raw, &self.macaroon))
+            .collect())
+    }
+
+    async fn settle_invoice(&self, payment_hash: &str) -> Result<()> {
+        let raw = self.get(&format!("/v1/invoice/{payment_hash}")).await?;
+        let preimage = preimage::find(&self.macaroon, uint(&raw["add_index"]), payment_hash)
+            .ok_or_else(|| {
+                Error::invalid("only the software that created this invoice can settle it")
+            })?;
+        let body = json!({ "preimage": BASE64.encode(preimage) });
+        self.post("/v2/invoices/settle", body).await.map(drop)
+    }
+
+    async fn cancel_invoice(&self, payment_hash: &str) -> Result<()> {
+        let hash = hex::decode(payment_hash)
+            .map_err(|e| Error::invalid(format!("bad payment hash: {e}")))?;
+        let body = json!({ "payment_hash": BASE64.encode(hash) });
+        self.post("/v2/invoices/cancel", body).await.map(drop)
+    }
+
     async fn pay_invoice(&self, bolt11: &str) -> Result<Payment> {
         let request = self.request(Method::POST, "/v2/router/send").json(&json!({
             "payment_request": bolt11,
@@ -432,6 +498,7 @@ impl LightningNode for LndNode {
             payment_hash: text(&result["payment_hash"]),
             amount_msat: uint(&result["value_msat"]),
             fee_msat: uint(&result["fee_msat"]),
+            held: false,
         })
     }
 

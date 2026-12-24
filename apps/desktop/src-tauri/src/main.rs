@@ -10,7 +10,9 @@ use std::{
     },
 };
 
-use boltyard_core::{Channel, Credential, Invoice, NetworkSpec, NodeKind, NodeSpec, Payment};
+use boltyard_core::{
+    Channel, Credential, HoldInvoice, Invoice, NetworkSpec, NodeKind, NodeSpec, Payment,
+};
 use boltyard_engine::{
     Engine, ImageSettings, LncSession, NetworkState, NetworkSummary, NewLncSession, Route,
     Terminal, TerminalInput, Tor, Tunnel, default_home,
@@ -511,13 +513,56 @@ async fn create_invoice(
     node: String,
     sats: u64,
     memo: String,
+    hold: bool,
 ) -> CommandResult<Invoice> {
     let msat = sats.checked_mul(1000).ok_or("amount is too large")?;
-    app.engine(&handle)
-        .await?
-        .create_invoice(&network, &node, msat, &memo)
-        .await
-        .map_err(message)
+    let engine = app.engine(&handle).await?;
+    let created = match hold {
+        true => {
+            engine
+                .create_hold_invoice(&network, &node, msat, &memo)
+                .await
+        }
+        false => engine.create_invoice(&network, &node, msat, &memo).await,
+    };
+    created.map_err(message)
+}
+
+#[tauri::command]
+async fn hold_invoices(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+) -> CommandResult<Vec<HoldInvoice>> {
+    let engine = app.engine(&handle).await?;
+    engine.hold_invoices(&network, &node).await.map_err(message)
+}
+
+#[tauri::command]
+async fn settle_invoice(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+    hash: String,
+) -> CommandResult<()> {
+    let engine = app.engine(&handle).await?;
+    let settled = engine.settle_invoice(&network, &node, &hash).await;
+    settled.map_err(message)
+}
+
+#[tauri::command]
+async fn cancel_invoice(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+    hash: String,
+) -> CommandResult<()> {
+    let engine = app.engine(&handle).await?;
+    let canceled = engine.cancel_invoice(&network, &node, &hash).await;
+    canceled.map_err(message)
 }
 
 #[tauri::command]
@@ -745,6 +790,9 @@ fn main() {
             open_channel,
             close_channel,
             create_invoice,
+            hold_invoices,
+            settle_invoice,
+            cancel_invoice,
             pay_invoice,
             payments,
             start_logs,

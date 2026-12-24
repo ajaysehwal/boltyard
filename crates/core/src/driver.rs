@@ -3,8 +3,8 @@ use std::{collections::BTreeMap, sync::Arc};
 use async_trait::async_trait;
 
 use crate::{
-    Balance, Capabilities, Channel, Credential, Error, Forward, Invoice, NodeInfo, NodeSpec,
-    Payment, Result, SentPayment,
+    Balance, Capabilities, Channel, Credential, Error, Forward, HoldInvoice, Invoice, NodeInfo,
+    NodeSpec, Payment, Result, SentPayment,
 };
 
 /// A container to run, described without reference to any container engine.
@@ -68,6 +68,10 @@ pub trait Driver: Send + Sync {
     }
 }
 
+fn no_hold_invoices() -> Error {
+    Error::invalid("only LND nodes can create hold invoices")
+}
+
 /// The operations every Lightning node supports, whatever its implementation.
 #[async_trait]
 pub trait LightningNode: Send + Sync {
@@ -80,6 +84,23 @@ pub trait LightningNode: Send + Sync {
     async fn channels(&self) -> Result<Vec<Channel>>;
     async fn close_channel(&self, channel: &Channel, force: bool) -> Result<()>;
     async fn create_invoice(&self, amount_msat: u64, memo: &str) -> Result<Invoice>;
+    /// Creates an invoice whose payment waits for [`LightningNode::settle_invoice`] or
+    /// [`LightningNode::cancel_invoice`].
+    async fn create_hold_invoice(&self, _amount_msat: u64, _memo: &str) -> Result<Invoice> {
+        Err(no_hold_invoices())
+    }
+    /// The latest hold invoices, the newest first.
+    async fn hold_invoices(&self) -> Result<Vec<HoldInvoice>> {
+        Ok(Vec::new())
+    }
+    /// Accepts a payment that is on hold.
+    async fn settle_invoice(&self, _payment_hash: &str) -> Result<()> {
+        Err(no_hold_invoices())
+    }
+    /// Sends a payment that is on hold back, or closes an invoice that nobody has paid.
+    async fn cancel_invoice(&self, _payment_hash: &str) -> Result<()> {
+        Err(no_hold_invoices())
+    }
     /// Pays an invoice and waits for the final outcome.
     async fn pay_invoice(&self, bolt11: &str) -> Result<Payment>;
     /// Successful payments this node sent. Empty if the implementation does not say how they went.

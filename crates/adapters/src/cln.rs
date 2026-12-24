@@ -356,6 +356,7 @@ impl LightningNode for ClnNode {
             payment_hash: text(&invoice["payment_hash"]),
             amount_msat,
             fee_msat: sent.saturating_sub(amount_msat),
+            held: false,
         })
     }
 

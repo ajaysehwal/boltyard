@@ -35,7 +35,8 @@ impl Driver for LdkServer {
         Capabilities {
             bolt12: true,
             splicing: true,
-            hold_invoices: true,
+            // It has them, but Boltyard does not use them yet.
+            hold_invoices: false,
             remote_port: None,
             lnc: false,
         }
@@ -300,6 +301,7 @@ impl LightningNode for LdkNode {
                         payment_hash: id,
                         amount_msat: payment.amount_msat.unwrap_or(0),
                         fee_msat: payment.fee_paid_msat.unwrap_or(0),
+                        held: false,
                     });
                 }
                 if payment.status == PaymentStatus::Failed as i32 {

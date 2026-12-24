@@ -5,7 +5,7 @@ use std::{
 };
 
 use anyhow::{Context, bail};
-use boltyard_core::{NetworkSpec, NodeKind};
+use boltyard_core::{HoldInvoice, NetworkSpec, NodeKind};
 use boltyard_engine::{
     Engine, LncAccess, LncSession, LncStatus, NetworkState, NewLncSession, NodeStatus, Route,
     Snapshot, default_home,
@@ -214,6 +214,25 @@ enum Command {
         sats: u64,
         #[arg(long, default_value = "")]
         memo: String,
+        /// Keep the payment on hold until `settle` or `cancel`. LND only.
+        #[arg(long)]
+        hold: bool,
+    },
+    /// List the latest hold invoices of a node.
+    HoldLs { network: String, node: String },
+    /// Accept a payment that is on hold.
+    Settle {
+        network: String,
+        node: String,
+        /// As shown by `hold-ls`.
+        payment_hash: String,
+    },
+    /// Send a payment that is on hold back, or close a hold invoice that nobody has paid.
+    Cancel {
+        network: String,
+        node: String,
+        /// As shown by `hold-ls`.
+        payment_hash: String,
     },
     /// Pay an invoice.
     Pay {
@@ -637,10 +656,62 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
             node,
             sats,
             memo,
+            hold,
         } => {
             let msat = sats.checked_mul(1000).context("amount is too large")?;
-            let invoice = engine.create_invoice(&network, &node, msat, &memo).await?;
+            let invoice = match hold {
+                true => {
+                    engine
+                        .create_hold_invoice(&network, &node, msat, &memo)
+                        .await?
+                }
+                false => engine.create_invoice(&network, &node, msat, &memo).await?,
+            };
             done(json, &invoice, || invoice.bolt11.clone())
+        }
+        Command::HoldLs { network, node } => {
+            let invoices = engine.hold_invoices(&network, &node).await?;
+            let line = |i: &HoldInvoice| {
+                let status = format!("{:?}", i.status).to_lowercase();
+                format!(
+                    "{} {status:<9}{:>12} sat  {}",
+                    i.payment_hash,
+                    i.amount_msat / 1000,
+                    i.memo
+                )
+            };
+            done(json, &invoices, || match invoices.is_empty() {
+                true => "no hold invoices".into(),
+                false => invoices.iter().map(line).collect::<Vec<_>>().join("\n"),
+            })
+        }
+        Command::Settle {
+            network,
+            node,
+            payment_hash,
+        } => {
+            engine
+                .settle_invoice(&network, &node, &payment_hash)
+                .await?;
+            done(
+                json,
+                &serde_json::json!({ "settled": payment_hash }),
+                || format!("settled {payment_hash}"),
+            )
+        }
+        Command::Cancel {
+            network,
+            node,
+            payment_hash,
+        } => {
+            engine
+                .cancel_invoice(&network, &node, &payment_hash)
+                .await?;
+            done(
+                json,
+                &serde_json::json!({ "canceled": payment_hash }),
+                || format!("canceled {payment_hash}"),
+            )
         }
         Command::Pay {
             network,
@@ -649,6 +720,12 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
         } => {
             let payment = engine.pay_invoice(&network, &node, &invoice).await?;
             done(json, &payment, || {
+                if payment.held {
+                    return format!(
+                        "{} msat on hold until the receiver settles or cancels",
+                        payment.amount_msat
+                    );
+                }
                 format!(
                     "paid {} msat, fee {} msat",
                     payment.amount_msat, payment.fee_msat

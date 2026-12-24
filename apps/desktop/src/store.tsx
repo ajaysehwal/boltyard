@@ -123,6 +123,14 @@ export const useLncSessions = (network: string, node: string, enabled: boolean) 
     refetchInterval: 3000,
   });
 
+/** Polls, because nothing else tells when a payment has arrived. */
+export const useHoldInvoices = (network: string, node: string) =>
+  useQuery({
+    queryKey: ["hold", network, node],
+    queryFn: () => api.holdInvoices(network, node),
+    refetchInterval: 2000,
+  });
+
 export const useVersions = (kind: NodeKind) =>
   useQuery({
     queryKey: ["versions", kind],
