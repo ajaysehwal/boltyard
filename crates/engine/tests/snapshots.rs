@@ -90,6 +90,20 @@ async fn pay(engine: &Engine, network: &str, from: &str, to: &str, sats: u64) ->
     }
 }
 
+/// The state once bob has received a payment. The sender is told first, and the channel changes later.
+async fn settled(engine: &Engine, network: &str, sats: u64) -> Result<NetworkState> {
+    for _ in 0..40 {
+        let state = engine.state(network).await?;
+        let nodes = essence(&state);
+        let done = |n: &Essence| n.2.iter().map(|c| c.1).sum::<u64>() / 1000 == n.1;
+        if nodes["bob"].1 == sats && nodes.values().all(done) {
+            return Ok(state);
+        }
+        sleep(Duration::from_millis(250)).await;
+    }
+    panic!("the payment never settled");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs Docker"]
 async fn a_network_can_go_back_again_and_again() {
@@ -101,7 +115,7 @@ async fn a_network_can_go_back_again_and_again() {
             .open_channel(network, "alice", "bob", 1_000_000)
             .await?;
         pay(engine, network, "alice", "bob", 100_000).await?;
-        let before = engine.state(network).await?;
+        let before = settled(engine, network, 100_000).await?;
 
         let snapshot = engine.save_snapshot(network, "funded").await?;
         assert!(snapshot.size_bytes > 1_000_000, "{snapshot:?}");
