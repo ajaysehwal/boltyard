@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { api, onEvent } from "./api";
@@ -121,10 +121,12 @@ export function useEngineEvents() {
 export function useAction<Args extends unknown[], Result>(
   call: (...args: Args) => Promise<Result>,
   success?: string | ((result: Result) => string),
+  key?: string[],
 ) {
   const client = useQueryClient();
   const toast = useToast();
   const { mutate, isPending } = useMutation({
+    mutationKey: key,
     mutationFn: (args: Args) => call(...args),
     onSuccess: (result) => {
       if (success) toast(typeof success === "string" ? success : success(result));
@@ -140,6 +142,29 @@ export function useAction<Args extends unknown[], Result>(
     }),
     [mutate, isPending],
   );
+}
+
+export type Change = "starting" | "stopping" | "restarting";
+
+const named = (call: (network: string) => Promise<void>) => (network: string) => call(network).then(() => network);
+const restart = async (network: string) => {
+  await api.down(network);
+  await api.up(network);
+};
+
+/** Starts and stops networks. Every part of the app sees what is in progress, wherever it began. */
+export function usePower() {
+  const pending = useMutationState({
+    filters: { mutationKey: ["power"], status: "pending" },
+    select: ({ options, state }) => ({ change: options.mutationKey![1] as Change, network: (state.variables as [string])[0] }),
+  });
+  return {
+    up: useAction(named(api.up), (n) => `${n} is ready`, ["power", "starting" satisfies Change]),
+    down: useAction(named(api.down), (n) => `${n} stopped`, ["power", "stopping" satisfies Change]),
+    restart: useAction(named(restart), (n) => `${n} restarted`, ["power", "restarting" satisfies Change]),
+    /** What a network is in the middle of, if anything. */
+    change: (network: string) => pending.find((p) => p.network === network)?.change,
+  };
 }
 
 /** State that survives restarts. Falls back to the default when the stored value is unreadable. */

@@ -1,5 +1,8 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
+import type { LncAccess } from "./bindings/LncAccess";
 import type { LncSession } from "./bindings/LncSession";
+import type { LncStatus } from "./bindings/LncStatus";
+import type { NetworkSpec } from "./bindings/NetworkSpec";
 import type { NetworkState } from "./bindings/NetworkState";
 import type { NewLncSession } from "./bindings/NewLncSession";
 import type { NodeKind } from "./bindings/NodeKind";
@@ -81,14 +84,44 @@ const payments = [
 ];
 
 const words = "blur shift amateur truly style slot length used always decorate";
-let sessions: LncSession[] = [];
+const past = (hours: number) => Date.now() / 1000 - hours * 3600;
+const session = (id: string, label: string, access: LncAccess, status: LncStatus, created_at: number, days: number, ended_at: number | null = null): LncSession => ({
+  id,
+  label,
+  access,
+  status,
+  phrase: status === "waiting" ? words : null,
+  mailbox: "mailbox.terminal.lightning.today:443",
+  created_at,
+  pair_before: created_at + 600,
+  expires_at: created_at + days * 86400,
+  ended_at,
+});
+let sessions = [
+  session("1", "Shop dashboard", "read-only", "paired", past(5), 30),
+  session("2", "Zeus on my phone", "admin", "paired", past(50), 90),
+  session("3", "Checkout test", "admin", "revoked", past(75), 7, past(26)),
+  session("4", "Old laptop", "read-only", "unused", past(80), 7, past(80) + 600),
+];
+
+let networks = [
+  { name: "demo", nodes: 4, running: 4 },
+  { name: "staging", nodes: 4, running: 0 },
+];
 
 /** When the onion address starts to work, a few seconds after turning Tor on. */
 let published = 0;
 
 mockIPC(
   (cmd, args) => {
-    if (cmd === "list") return [{ name: "demo", nodes: nodes.length, running: nodes.length }, { name: "staging", nodes: 4, running: 0 }];
+    if (cmd === "list") return networks.map((n) => (n.name === "demo" ? { ...n, nodes: nodes.length, running: n.running && nodes.length } : n));
+    const picked = networks.find((n) => n.name === (args as { network?: string }).network);
+    if (picked && (cmd === "up" || cmd === "down")) return new Promise((done) => setTimeout(() => done((picked.running = cmd === "up" ? picked.nodes : 0)), 1500));
+    if (cmd === "remove") networks = networks.filter((n) => n !== picked);
+    if (cmd === "create") {
+      const { name, node } = (args as { spec: NetworkSpec }).spec;
+      networks.push({ name, nodes: node.length, running: 0 });
+    }
     if (cmd === "payments") return payments;
     if (cmd === "pay_invoice") return payments[0];
     if (cmd === "network_state") {
@@ -125,14 +158,14 @@ mockIPC(
     }
     if (target && cmd === "set_lnc") target.lnc = (args as { on: boolean }).on;
     if (cmd === "lnc_sessions") return sessions;
-    if (cmd === "revoke_lnc_session") sessions = sessions.filter((s) => s.id !== (args as { id: string }).id);
+    if (cmd === "revoke_lnc_session") sessions = sessions.map((s) => (s.id === (args as { id: string }).id ? { ...s, status: "revoked", phrase: null, ended_at: past(0) } : s));
     if (cmd === "add_lnc_session") {
       const { label, access, days, mailbox } = (args as { session: NewLncSession }).session;
-      const now = Date.now() / 1000;
-      // The app before it has used its phrase by now.
-      sessions = sessions.map((s) => ({ ...s, phrase: null }));
-      sessions.unshift({ id: `${sessions.length}`, label, access, phrase: words, mailbox: mailbox!, pair_before: now + 600, expires_at: now + days * 86400 });
-      return sessions[0];
+      const added = { ...session(`${sessions.length + 1}`, label, access, "waiting", past(0), days), mailbox: mailbox! };
+      sessions = [added, ...sessions];
+      // An app uses the phrase after a while.
+      setTimeout(() => (sessions = sessions.map((s) => (s.id === added.id && s.status === "waiting" ? { ...s, status: "paired", phrase: null } : s))), 12_000);
+      return added;
     }
     if (cmd === "draft") return { name: "draft", node: [spec("bitcoind", "bitcoind"), spec("alice", "lnd"), spec("bob", "lnd"), spec("carol", "cln")] };
     if (cmd === "draft_node") {

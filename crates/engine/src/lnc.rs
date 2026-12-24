@@ -44,6 +44,19 @@ pub struct NewLncSession {
     pub any_certificate: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum LncStatus {
+    /// No app has used the phrase yet.
+    Waiting,
+    Paired,
+    Revoked,
+    Expired,
+    /// No app used the phrase in time.
+    Unused,
+}
+
 /// Permission for one app to use a node.
 #[derive(Debug, Clone, Serialize, TS)]
 #[ts(export)]
@@ -51,14 +64,21 @@ pub struct LncSession {
     pub id: String,
     pub label: String,
     pub access: LncAccess,
-    /// What to enter in the app. `None` once an app has used it, because it works only once.
+    pub status: LncStatus,
+    /// What to enter in the app. Only while waiting for one, because it works only once.
     pub phrase: Option<String>,
     pub mailbox: String,
-    /// When the phrase stops working if no app uses it. In seconds since 1970, as are the others.
+    /// In seconds since 1970, as are the others.
+    #[ts(type = "number")]
+    pub created_at: u64,
+    /// When the phrase stops working if no app uses it.
     #[ts(type = "number")]
     pub pair_before: u64,
     #[ts(type = "number")]
     pub expires_at: u64,
+    /// When it was revoked, expired or went unused. `None` while it can be used.
+    #[ts(type = "number | null")]
+    pub ended_at: Option<u64>,
     #[serde(skip)]
     #[ts(skip)]
     key: String,
@@ -197,6 +217,9 @@ struct RawSession {
     session_type: String,
     expiry_timestamp_seconds: String,
     created_at: String,
+    /// Zero if it was not revoked.
+    #[serde(default)]
+    revoked_at: String,
     mailbox_server_addr: String,
     pairing_secret_mnemonic: String,
     local_public_key: String,
@@ -204,28 +227,44 @@ struct RawSession {
 }
 
 impl RawSession {
-    /// `None` if it is over, or was made by hand with permissions that Boltyard does not know.
-    fn usable(self, now: u64) -> Option<LncSession> {
+    /// `None` if it was made by hand with permissions that Boltyard does not know.
+    fn read(self, now: u64) -> Option<LncSession> {
         let access = match self.session_type.as_str() {
             "TYPE_MACAROON_READONLY" => LncAccess::ReadOnly,
             "TYPE_MACAROON_ADMIN" => LncAccess::Admin,
             _ => return None,
         };
         let paired = !self.remote_public_key.is_empty();
-        let pair_before = self.created_at.parse::<u64>().ok()? + PAIRING_TIME.as_secs();
+        let created_at: u64 = self.created_at.parse().ok()?;
+        let pair_before = created_at + PAIRING_TIME.as_secs();
         let expires_at = self.expiry_timestamp_seconds.parse().ok()?;
-        let open = matches!(
-            self.session_state.as_str(),
-            "STATE_CREATED" | "STATE_IN_USE"
-        );
-        (open && now < expires_at && (paired || now < pair_before)).then_some(LncSession {
+        // It ends at the first of these. Lightning Terminal also revokes sessions that ran out.
+        let (limit, ran_out) = if paired {
+            (expires_at, LncStatus::Expired)
+        } else {
+            (pair_before.min(expires_at), LncStatus::Unused)
+        };
+        let revoked = self.session_state == "STATE_REVOKED";
+        let revoked_at = self.revoked_at.parse().ok().filter(|at| *at > 0);
+        let revoked_at = revoked.then(|| revoked_at.unwrap_or(limit));
+        let (status, ended_at) = match revoked_at {
+            Some(at) if at < limit => (LncStatus::Revoked, Some(at)),
+            Some(_) => (ran_out, Some(limit)),
+            None if now >= limit || self.session_state == "STATE_EXPIRED" => (ran_out, Some(limit)),
+            None if paired => (LncStatus::Paired, None),
+            None => (LncStatus::Waiting, None),
+        };
+        Some(LncSession {
             id: self.id,
             label: self.label,
             access,
-            phrase: (!paired).then_some(self.pairing_secret_mnemonic),
+            status,
+            phrase: (status == LncStatus::Waiting).then_some(self.pairing_secret_mnemonic),
             mailbox: self.mailbox_server_addr,
+            created_at,
             pair_before,
             expires_at,
+            ended_at,
             key: self.local_public_key,
         })
     }
@@ -245,12 +284,12 @@ pub fn added(output: &str) -> Result<LncSession> {
     let added: Added = parse(output)?;
     added
         .session
-        .usable(now())
+        .read(now())
         .ok_or_else(|| Error::Runtime("Lightning Terminal created an unusable session".into()))
 }
 
-/// The sessions in the output of [`list`] that can still be used, newest first.
-pub fn usable(output: &str) -> Result<Vec<LncSession>> {
+/// The sessions in the output of [`list`], newest first.
+pub fn sessions(output: &str) -> Result<Vec<LncSession>> {
     #[derive(Deserialize)]
     struct Listed {
         sessions: Vec<RawSession>,
@@ -260,9 +299,9 @@ pub fn usable(output: &str) -> Result<Vec<LncSession>> {
     let mut sessions: Vec<_> = listed
         .sessions
         .into_iter()
-        .filter_map(|s| s.usable(now))
+        .filter_map(|s| s.read(now))
         .collect();
-    sessions.sort_by_key(|s| std::cmp::Reverse(s.pair_before));
+    sessions.sort_by_key(|s| std::cmp::Reverse(s.created_at));
     Ok(sessions)
 }
 
@@ -288,6 +327,7 @@ mod tests {
             session_type: "TYPE_MACAROON_ADMIN".into(),
             expiry_timestamp_seconds: "10000".into(),
             created_at: "1000".into(),
+            revoked_at: "0".into(),
             mailbox_server_addr: MAILBOX.into(),
             pairing_secret_mnemonic: "ten words".into(),
             local_public_key: "02".into(),
@@ -334,15 +374,43 @@ mod tests {
 
     #[test]
     fn a_phrase_is_shown_only_while_it_works() {
-        let session = raw("STATE_CREATED", "").usable(1500).unwrap();
+        let session = raw("STATE_CREATED", "").read(1500).unwrap();
         assert_eq!(session.phrase.as_deref(), Some("ten words"));
-        assert_eq!(session.pair_before, 1600);
-        assert!(raw("STATE_CREATED", "").usable(1600).is_none());
+        assert_eq!((session.pair_before, session.ended_at), (1600, None));
+        assert_eq!(raw("STATE_CREATED", "").read(1600).unwrap().phrase, None);
+        assert_eq!(raw("STATE_CREATED", "03").read(1500).unwrap().phrase, None);
+    }
 
-        let paired = raw("STATE_CREATED", "03").usable(5000).unwrap();
-        assert_eq!(paired.phrase, None);
-        assert!(raw("STATE_CREATED", "03").usable(10000).is_none());
-        assert!(raw("STATE_REVOKED", "03").usable(5000).is_none());
+    #[test]
+    fn ended_sessions_say_why_and_when() {
+        let read = |state: &str, app: &str, revoked_at: &str, now| {
+            let mut raw = raw(state, app);
+            raw.revoked_at = revoked_at.into();
+            let session = raw.read(now).unwrap();
+            (session.status, session.ended_at)
+        };
+        use LncStatus::*;
+        assert_eq!(read("STATE_CREATED", "03", "0", 9999), (Paired, None));
+        assert_eq!(
+            read("STATE_CREATED", "03", "0", 10000),
+            (Expired, Some(10000))
+        );
+        assert_eq!(read("STATE_CREATED", "", "0", 5000), (Unused, Some(1600)));
+        for app in ["", "03"] {
+            assert_eq!(
+                read("STATE_REVOKED", app, "1200", 20000),
+                (Revoked, Some(1200))
+            );
+        }
+        // Lightning Terminal revoked these by itself.
+        assert_eq!(
+            read("STATE_REVOKED", "", "1601", 5000),
+            (Unused, Some(1600))
+        );
+        assert_eq!(
+            read("STATE_REVOKED", "03", "10001", 20000),
+            (Expired, Some(10000))
+        );
     }
 
     #[test]

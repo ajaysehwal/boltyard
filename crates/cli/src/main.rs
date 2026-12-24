@@ -7,7 +7,8 @@ use std::{
 use anyhow::{Context, bail};
 use boltyard_core::{NetworkSpec, NodeKind};
 use boltyard_engine::{
-    Engine, LncAccess, LncSession, NetworkState, NewLncSession, NodeStatus, Route, default_home,
+    Engine, LncAccess, LncSession, LncStatus, NetworkState, NewLncSession, NodeStatus, Route,
+    default_home,
 };
 use clap::{Parser, Subcommand};
 use futures_util::StreamExt;
@@ -115,7 +116,13 @@ enum Command {
         any_certificate: bool,
     },
     /// List the apps that can use a node through Lightning Node Connect.
-    LncLs { network: String, node: String },
+    LncLs {
+        network: String,
+        node: String,
+        /// Include sessions that were revoked, expired or never used.
+        #[arg(long)]
+        all: bool,
+    },
     /// Disconnect an app from a node for good.
     LncRevoke {
         network: String,
@@ -430,16 +437,23 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
                 )
             })
         }
-        Command::LncLs { network, node } => {
-            let sessions = engine.lnc_sessions(&network, &node).await?;
+        Command::LncLs { network, node, all } => {
+            let mut sessions = engine.lnc_sessions(&network, &node).await?;
+            sessions.retain(|s| all || s.ended_at.is_none());
             let line = |s: &LncSession| {
                 let access = match s.access {
                     LncAccess::ReadOnly => "read-only",
                     LncAccess::Admin => "admin",
                 };
-                let phrase = s.phrase.as_deref().unwrap_or("paired");
+                let status = match s.status {
+                    LncStatus::Waiting => s.phrase.as_deref().unwrap_or("waiting"),
+                    LncStatus::Paired => "paired",
+                    LncStatus::Revoked => "revoked",
+                    LncStatus::Expired => "expired",
+                    LncStatus::Unused => "never used",
+                };
                 format!(
-                    "{}  {:<20}{access:<11}{}  {phrase}",
+                    "{}  {:<20}{access:<11}{}  {status}",
                     s.id, s.label, s.mailbox
                 )
             };

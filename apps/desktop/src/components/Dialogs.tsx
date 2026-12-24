@@ -19,14 +19,22 @@ function firstFree(taken: string[]) {
   return `network-${n}`;
 }
 
-export function CreateDialog({ taken, onClose, onCreated }: { taken: string[]; onClose: () => void; onCreated: (name: string) => void }) {
+interface CreateProps {
+  taken: string[];
+  /** A network to copy the nodes and their settings from. */
+  source?: string;
+  onClose: () => void;
+  onCreated: (name: string) => void;
+}
+
+export function CreateDialog({ taken, source, onClose, onCreated }: CreateProps) {
   const [name, setName] = useState(() => firstFree(taken));
   const [nodes, setNodes] = useState<NodeSpec[]>([]);
   const [picking, setPicking] = useState<number>();
   const toast = useToast();
   const create = useAction(api.create);
   // The engine plans the network, so the app and the CLI name and version nodes the same way.
-  const draft = useQuery({ queryKey: ["draft"], queryFn: () => api.draft("draft", [["lnd", 2], ["cln", 1]]), gcTime: 0, staleTime: Number.POSITIVE_INFINITY });
+  const draft = useQuery({ queryKey: ["draft", source], queryFn: () => (source ? api.spec(source) : api.draft("draft", [["lnd", 2], ["cln", 1]])), gcTime: 0, staleTime: Number.POSITIVE_INFINITY });
   useEffect(() => {
     if (draft.data) setNodes(draft.data.node);
   }, [draft.data]);
@@ -38,8 +46,9 @@ export function CreateDialog({ taken, onClose, onCreated }: { taken: string[]; o
 
   return (
     <>
-      <FormDialog title="New network" wide submit="Create network" busy={create.pending} disabled={!nodes.length} onClose={onClose} onSubmit={() => create.run([{ name, node: nodes }], () => onCreated(name))}>
-        <Field label="Name" required maxLength={32} pattern={NAME} title={NAME_HELP} value={name} onFocus={(e) => e.target.select()} onChange={(e) => setName(e.target.value)} />
+      <FormDialog title={source ? `Duplicate ${source}` : "New network"} size="medium" submit="Create network" busy={create.pending} disabled={!nodes.length} onClose={onClose} onSubmit={() => create.run([{ name, node: nodes }], () => onCreated(name))}>
+        <Field label="Name" required maxLength={32} pattern={NAME} title={NAME_HELP} ref={invalid(taken.includes(name) ? "Another network has this name" : undefined)} value={name} onFocus={(e) => e.target.select()} onChange={(e) => setName(e.target.value)} />
+        {source && <p className="-mt-2 text-muted">Copies the nodes and their settings. Wallets and channels start empty.</p>}
         <div className="flex flex-col gap-1.5">
           <span className="text-muted">Nodes</span>
           <ul className="max-h-80 divide-y divide-line overflow-y-auto rounded-lg border border-line">

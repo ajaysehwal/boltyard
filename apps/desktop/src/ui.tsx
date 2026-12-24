@@ -1,6 +1,5 @@
 import { ChevronDown, ChevronRight, Copy, LoaderCircle, type LucideIcon, PanelLeft, X } from "lucide-react";
 import {
-  type ButtonHTMLAttributes,
   type ComponentProps,
   type KeyboardEvent,
   type PointerEvent,
@@ -48,7 +47,7 @@ const variants = {
 /** Colours an icon by what the button does. Only for actions with a well-known colour. */
 export const tones = { ok: "fill-current text-ok", danger: "fill-current text-danger", bitcoin: "text-bitcoin" };
 
-interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+interface ButtonProps extends ComponentProps<"button"> {
   variant?: keyof typeof variants;
   icon?: LucideIcon;
   tone?: keyof typeof tones;
@@ -237,7 +236,7 @@ export function Segmented<T extends string>({ label, options, names, value, onCh
           type="button"
           aria-pressed={option === value}
           onClick={() => onChange(option)}
-          className={`h-6.5 rounded-md px-3 font-medium capitalize ${option === value ? "bg-raised shadow-sm" : "text-muted hover:text-text"}`}
+          className={`h-6.5 rounded-md px-3 font-medium first-letter:uppercase ${option === value ? "bg-raised shadow-sm" : "text-muted hover:text-text"}`}
         >
           {names?.[option] ?? option}
         </button>
@@ -381,14 +380,18 @@ export function StatusDot({ status }: { status: NodeStatus }) {
   return <span role="img" aria-label={status} title={status} className={`size-2 shrink-0 rounded-full ${statusColor[status]}`} />;
 }
 
+const dialogSizes = { small: "w-104", medium: "w-140", large: "w-190" };
+
 interface DialogProps {
   title: string;
-  wide?: boolean;
+  size?: keyof typeof dialogSizes;
+  /** Goes before the title, such as a way back. */
+  leading?: ReactNode;
   onClose: () => void;
   children: ReactNode;
 }
 
-export function Dialog({ title, wide, onClose, children }: DialogProps) {
+export function Dialog({ title, size = "small", leading, onClose, children }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     ref.current?.showModal();
@@ -400,10 +403,11 @@ export function Dialog({ title, wide, onClose, children }: DialogProps) {
       ref={ref}
       aria-label={title}
       onClose={onClose}
-      className={`${wide ? "w-140" : "w-104"} rounded-xl border border-line bg-surface p-0 text-text shadow-2xl`}
+      className={`${dialogSizes[size]} rounded-xl border border-line bg-surface p-0 text-text shadow-2xl`}
     >
-      <header className="flex h-13 items-center justify-between border-b border-line pr-2.5 pl-5">
-        <h2 className="text-[15px] font-semibold">{title}</h2>
+      <header className="flex h-13 items-center justify-between gap-2 border-b border-line pr-2.5 pl-5">
+        {leading && <span className="-ml-2.5">{leading}</span>}
+        <h2 className="mr-auto truncate text-[15px] font-semibold">{title}</h2>
         <IconButton icon={X} label="Close" onClick={onClose} />
       </header>
       {children}
@@ -411,7 +415,7 @@ export function Dialog({ title, wide, onClose, children }: DialogProps) {
   );
 }
 
-interface FormDialogProps extends DialogProps {
+interface FormProps {
   submit: string;
   busy: boolean;
   disabled?: boolean;
@@ -419,23 +423,30 @@ interface FormDialogProps extends DialogProps {
   onSubmit: () => void;
 }
 
-export function FormDialog({ submit, busy, disabled, danger, onSubmit, children, ...dialog }: FormDialogProps) {
+/** The inside of a dialog that asks for something. */
+export function DialogForm({ submit, busy, disabled, danger, onSubmit, onCancel, children }: FormProps & { onCancel: () => void; children: ReactNode }) {
   return (
-    <Dialog {...dialog}>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          onSubmit();
-        }}
-      >
-        <div className="flex flex-col gap-4 p-5">{children}</div>
-        <footer className="flex justify-end gap-2 border-t border-line px-5 py-3">
-          <Button onClick={dialog.onClose}>Cancel</Button>
-          <Button type="submit" variant={danger ? "danger" : "primary"} busy={busy} disabled={disabled}>
-            {submit}
-          </Button>
-        </footer>
-      </form>
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSubmit();
+      }}
+    >
+      <div className="flex flex-col gap-4 p-5">{children}</div>
+      <footer className="flex justify-end gap-2 border-t border-line px-5 py-3">
+        <Button onClick={onCancel}>Cancel</Button>
+        <Button type="submit" variant={danger ? "danger" : "primary"} busy={busy} disabled={disabled}>
+          {submit}
+        </Button>
+      </footer>
+    </form>
+  );
+}
+
+export function FormDialog({ title, size, onClose, ...form }: FormProps & DialogProps) {
+  return (
+    <Dialog title={title} size={size} onClose={onClose}>
+      <DialogForm onCancel={onClose} {...form} />
     </Dialog>
   );
 }

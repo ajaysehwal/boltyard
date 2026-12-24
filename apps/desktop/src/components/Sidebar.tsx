@@ -1,13 +1,20 @@
-import { Plus, Settings as SettingsIcon } from "lucide-react";
+import { LoaderCircle, Plus, Settings as SettingsIcon } from "lucide-react";
 import type { NetworkSummary } from "../bindings/NetworkSummary";
+import type { Position } from "../graph";
 import { usePreferences } from "../preferences";
+import type { Change } from "../store";
 import { IconButton, StatusDot } from "../ui";
 
 interface Props {
   networks: NetworkSummary[];
   selected?: string;
   settings: boolean;
+  /** The network whose menu is open. */
+  menu?: string;
+  /** What a network is in the middle of, if anything. */
+  change: (name: string) => Change | undefined;
   onSelect: (name: string) => void;
+  onMenu: (name: string, at: Position) => void;
   onCreate: () => void;
   onSettings: () => void;
 }
@@ -15,7 +22,7 @@ interface Props {
 const item = (selected: boolean) =>
   `flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left ${selected ? "bg-hover font-medium" : "text-muted hover:bg-hover/60 hover:text-text"}`;
 
-export function Sidebar({ networks, selected, settings, onSelect, onCreate, onSettings }: Props) {
+export function Sidebar({ networks, selected, settings, menu, change, onSelect, onMenu, onCreate, onSettings }: Props) {
   const [{ sidebar }] = usePreferences();
   return (
     // The content keeps its width while the outer box closes, so nothing reflows as it slides.
@@ -30,10 +37,26 @@ export function Sidebar({ networks, selected, settings, onSelect, onCreate, onSe
         <ul className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-2">
           {networks.map((n) => {
             const current = !settings && n.name === selected;
+            const changing = change(n.name);
             return (
               <li key={n.name}>
-                <button type="button" aria-current={current} onClick={() => onSelect(n.name)} className={item(current)}>
-                  <StatusDot status={n.running === 0 ? "stopped" : n.running < n.nodes ? "starting" : "running"} />
+                <button
+                  type="button"
+                  aria-current={current}
+                  onClick={() => onSelect(n.name)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    // The keyboard opens it without a position.
+                    const box = e.currentTarget.getBoundingClientRect();
+                    onMenu(n.name, e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : { x: box.left + 24, y: box.bottom });
+                  }}
+                  className={`${item(current)} ${menu === n.name ? "ring-1 ring-line-strong ring-inset" : ""}`}
+                >
+                  {changing ? (
+                    <LoaderCircle size={12} role="img" aria-label={changing} className="-mx-0.5 shrink-0 animate-spin text-accent" />
+                  ) : (
+                    <StatusDot status={n.running === 0 ? "stopped" : n.running < n.nodes ? "starting" : "running"} />
+                  )}
                   <span className="flex-1 truncate">{n.name}</span>
                   <span title={`${n.nodes} nodes`} className="text-muted tabular-nums">{n.nodes}</span>
                 </button>
