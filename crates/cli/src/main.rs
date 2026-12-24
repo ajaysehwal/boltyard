@@ -277,7 +277,10 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
             let networks = engine.list().await?;
             let lines = networks
                 .iter()
-                .map(|n| format!("{:<24}{}/{} running", n.name, n.running, n.nodes))
+                .map(|n| match &n.error {
+                    Some(error) => format!("{:<24}{error}", n.name),
+                    None => format!("{:<24}{}/{} running", n.name, n.running, n.nodes),
+                })
                 .collect::<Vec<_>>();
             done(json, &networks, || lines.join("\n"))
         }

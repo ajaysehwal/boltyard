@@ -1,6 +1,6 @@
 use std::{
     sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use async_trait::async_trait;
@@ -18,8 +18,6 @@ const GRPC_PORT: u16 = 9736;
 const DATA_DIR: &str = "/root/.lightning";
 const CERT_PATH: &str = "/root/.lightning/regtest/server.pem";
 const PAYMENT_TIMEOUT_SECS: u32 = 60;
-/// Long enough for a payment to run into its own, more informative, timeout first.
-const CALL_TIMEOUT: Duration = Duration::from_secs(90);
 
 pub struct Cln;
 
@@ -204,7 +202,6 @@ impl ClnNode {
             .http
             .post(format!("{}/v1/{method}", self.url))
             .header("Rune", &self.rune)
-            .timeout(CALL_TIMEOUT)
             .json(&params);
         let response = request
             .send()

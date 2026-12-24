@@ -105,8 +105,8 @@ let sessions = [
 ];
 
 let networks = [
-  { name: "demo", nodes: 4, running: 4 },
-  { name: "staging", nodes: 4, running: 0 },
+  { name: "demo", nodes: 4, running: 4, error: null },
+  { name: "staging", nodes: 4, running: 0, error: null },
 ];
 
 /** When the onion address starts to work, a few seconds after turning Tor on. */
@@ -120,7 +120,7 @@ mockIPC(
     if (cmd === "remove") networks = networks.filter((n) => n !== picked);
     if (cmd === "create") {
       const { name, node } = (args as { spec: NetworkSpec }).spec;
-      networks.push({ name, nodes: node.length, running: 0 });
+      networks.push({ name, nodes: node.length, running: 0, error: null });
     }
     if (cmd === "payments") return payments;
     if (cmd === "pay_invoice") return payments[0];

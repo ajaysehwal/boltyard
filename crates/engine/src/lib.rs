@@ -33,7 +33,7 @@ use futures_util::{
 };
 use tokio::{
     sync::{Mutex, OwnedMutexGuard, broadcast, watch},
-    time::{Instant, sleep},
+    time::{Instant, sleep, timeout, timeout_at},
 };
 
 pub use lnc::{LncAccess, LncSession, LncStatus, MAILBOX as LNC_MAILBOX, NewLncSession};
@@ -55,6 +55,8 @@ const START_TIMEOUT: Duration = Duration::from_secs(120);
 const TUNNEL_TIMEOUT: Duration = Duration::from_secs(120);
 const TOR_TIMEOUT: Duration = Duration::from_secs(180);
 const SETTLE_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a view of a network waits for a node that accepts connections but never answers.
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
 const RETRY_INTERVAL: Duration = Duration::from_millis(150);
 
 type NodeKey = (String, String);
@@ -104,7 +106,6 @@ fn lightning_driver(spec: &NodeSpec) -> Result<&'static dyn Driver> {
         .ok_or_else(|| Error::invalid(format!("`{}` is not a Lightning node", spec.name)))
 }
 
-/// The port of the API that can be used from outside this computer.
 fn lightning_container(node: &NodeSpec, bitcoind_host: &str) -> Result<ContainerSpec> {
     let tor_host = Helper::Tor.host(&node.name);
     Ok(lightning_driver(node)?.container(&NodeContext {
@@ -114,6 +115,7 @@ fn lightning_container(node: &NodeSpec, bitcoind_host: &str) -> Result<Container
     }))
 }
 
+/// The port of the API that can be used from outside this computer.
 fn remote_port(spec: &NodeSpec) -> Result<u16> {
     lightning_driver(spec)?
         .capabilities()
@@ -140,8 +142,9 @@ where
 {
     let deadline = Instant::now() + timeout;
     let mut last_error = None;
-    while Instant::now() < deadline {
-        match check().await {
+    // A check that hangs must not outlast the deadline.
+    while let Ok(checked) = timeout_at(deadline, check()).await {
+        match checked {
             Ok(Some(value)) => return Ok(value),
             Ok(None) => last_error = None,
             Err(e @ Error::Unreachable { .. }) => last_error = Some(e),
@@ -152,6 +155,13 @@ where
     Err(Error::Timeout(
         last_error.map_or_else(|| what.into(), |e| format!("{what} ({e})")),
     ))
+}
+
+/// Gives up on a node that takes too long, so that it never holds up a view of the others.
+async fn answer<T>(node: &str, work: impl Future<Output = Result<T>>) -> Result<T> {
+    timeout(ANSWER_TIMEOUT, work)
+        .await
+        .unwrap_or_else(|_| Err(Error::unreachable(node, "it does not answer")))
 }
 
 async fn is_synced(node: &dyn LightningNode, height: u32) -> Result<Option<()>> {
@@ -214,7 +224,13 @@ impl Engine {
     }
 
     pub fn create(&self, spec: &NetworkSpec) -> Result<()> {
-        self.store.create(spec)?;
+        let mut spec = spec.clone();
+        for node in &mut spec.nodes {
+            // Only says where a renamed node keeps its data, and a new network has none yet. In a
+            // copy of another network, it could clash with a new node.
+            node.volume = None;
+        }
+        self.store.create(&spec)?;
         self.memory.forget_network(&spec.name);
         Ok(())
     }
@@ -243,29 +259,31 @@ impl Engine {
 
     /// Adds a node to a network. It starts the next time the network is brought up.
     pub fn add_node(&self, network: &str, node: NodeSpec) -> Result<()> {
-        let mut spec = self.store.load(network)?;
         let name = node.name.clone();
-        spec.add(node)?;
-        self.memory.forget(network, &name);
-        self.store.save(&spec)
+        self.store.update(network, |spec| {
+            spec.add(node)?;
+            self.memory.forget(network, &name);
+            Ok(())
+        })
     }
 
     /// Replaces a node's settings. They take effect the next time the network is brought up.
     pub fn configure_node(&self, network: &str, mut node: NodeSpec) -> Result<()> {
-        let mut spec = self.store.load(network)?;
-        let current = spec.node(&node.name)?;
-        // Not a setting: pointing it elsewhere would lose the node's wallet.
-        node.volume = current.volume.clone();
-        if current.kind != node.kind {
-            return Err(Error::invalid(format!(
-                "`{}` cannot become another implementation, because its data would not fit",
-                node.name
-            )));
-        }
-        for existing in spec.nodes.iter_mut().filter(|n| n.name == node.name) {
-            *existing = node.clone();
-        }
-        self.store.save(&spec)
+        self.store.update(network, |spec| {
+            let current = spec.node(&node.name)?;
+            // Not a setting: pointing it elsewhere would lose the node's wallet.
+            node.volume = current.volume.clone();
+            if current.kind != node.kind {
+                return Err(Error::invalid(format!(
+                    "`{}` cannot become another implementation, because its data would not fit",
+                    node.name
+                )));
+            }
+            for existing in spec.nodes.iter_mut().filter(|n| n.name == node.name) {
+                *existing = node.clone();
+            }
+            Ok(())
+        })
     }
 
     pub fn set_node_version(&self, network: &str, node: &str, version: &str) -> Result<()> {
@@ -283,7 +301,7 @@ impl Engine {
     /// Permanently deletes one node and its data. Its channels are lost to their other side too.
     pub async fn remove_node(&self, network: &str, node: &str) -> Result<()> {
         let _guard = self.change(network).await;
-        let mut spec = self.store.load(network)?;
+        let spec = self.store.load(network)?;
         let target = spec.node(node)?;
         if !target.kind.is_lightning() {
             return Err(Error::invalid(format!(
@@ -298,8 +316,10 @@ impl Engine {
             .lock()
             .await
             .remove(&(network.into(), node.into()));
-        spec.nodes.retain(|n| n.name != node);
-        self.store.save(&spec)?;
+        self.store.update(network, |spec| {
+            spec.nodes.retain(|n| n.name != node);
+            Ok(())
+        })?;
         self.memory.forget(network, node);
         self.emit(network, node, NodeStatus::Stopped);
         Ok(())
@@ -308,8 +328,8 @@ impl Engine {
     /// Stops a node and renames it. It keeps its wallet, channels and host ports.
     pub async fn rename_node(&self, network: &str, node: &str, name: &str) -> Result<()> {
         let _guard = self.change(network).await;
-        let mut spec = self.store.load(network)?;
-        spec.rename(node, name)?;
+        // Tried on a copy first, so that nothing stops for a name that cannot be used.
+        self.store.load(network)?.rename(node, name)?;
         if node == name {
             return Ok(());
         }
@@ -322,7 +342,7 @@ impl Engine {
         self.remove_helpers(network, node).await?;
         // First, so that the new name is never shown without its channels.
         self.memory.rename(network, node, name);
-        self.store.save(&spec)?;
+        self.store.update(network, |spec| spec.rename(node, name))?;
         self.emit(network, name, NodeStatus::Stopped);
         Ok(())
     }
@@ -397,13 +417,20 @@ impl Engine {
     pub async fn list(&self) -> Result<Vec<NetworkSummary>> {
         let running = self.runtime.running().await?;
         let summarize = |name: String| {
-            Ok(NetworkSummary {
-                running: running.get(&name).map_or(0, Vec::len),
-                nodes: self.store.load(&name)?.nodes.len(),
+            let running = running.get(&name).map_or(0, Vec::len);
+            // One file that cannot be used must not hide the other networks.
+            let (nodes, error) = match self.store.load(&name) {
+                Ok(spec) => (spec.nodes.len(), None),
+                Err(e) => (running, Some(e.to_string())),
+            };
+            NetworkSummary {
                 name,
-            })
+                nodes,
+                running,
+                error,
+            }
         };
-        self.store.list()?.into_iter().map(summarize).collect()
+        Ok(self.store.list()?.into_iter().map(summarize).collect())
     }
 
     /// Starts every node and returns once all of them are usable.
@@ -636,10 +663,31 @@ impl Engine {
     pub async fn shutdown(&self) -> Result<()> {
         self.shutting_down.send_replace(true);
         let networks = self.store.list()?;
-        join_all(networks.iter().map(|n| self.down(n)))
+        let stop = async |network: &String| match self.store.load(network) {
+            Ok(_) => self.down(network).await,
+            Err(_) => self.down_without_file(network).await,
+        };
+        join_all(networks.iter().map(stop))
             .await
             .into_iter()
             .collect()
+    }
+
+    /// Stops what runs of a network whose file cannot be used.
+    async fn down_without_file(&self, network: &str) -> Result<()> {
+        let _guard = self.change(network).await;
+        let running = self.runtime.running().await?;
+        let nodes = running.get(network).map_or(&[][..], Vec::as_slice);
+        // Goes last, as in `down`. Without the file, only its usual name tells which one it is.
+        let (chain, lightning): (Vec<_>, Vec<_>) = nodes.iter().partition(|n| *n == "bitcoind");
+        for group in [lightning, chain] {
+            try_join_all(group.into_iter().map(|n| async move {
+                self.halt(network, n).await?;
+                self.stop_helpers(network, n).await
+            }))
+            .await?;
+        }
+        Ok(())
     }
 
     /// Gives up on `work` when the engine shuts down, because it can take minutes.
@@ -736,12 +784,13 @@ impl Engine {
         change: impl Fn(&mut NodeSpec),
     ) -> Result<()> {
         let _guard = self.change(network).await;
-        let mut spec = self.store.load(network)?;
-        spec.node(node)?;
-        for existing in spec.nodes.iter_mut().filter(|n| n.name == node) {
-            change(existing);
-        }
-        self.store.save(&spec)?;
+        self.store.update(network, |spec| {
+            spec.node(node)?;
+            for existing in spec.nodes.iter_mut().filter(|n| n.name == node) {
+                change(existing);
+            }
+            Ok(())
+        })?;
         if self.runtime.running_ports(network, node).await?.is_some() {
             self.start_one(network, node).await?;
         }
@@ -1080,11 +1129,13 @@ impl Engine {
         };
         state.ports = ports;
         state.status = NodeStatus::Running;
-        let filled = match driver(node.kind) {
-            None => self.fill_chain(spec, &mut state).await,
-            Some(_) => self.fill_lightning(spec, node, &mut state).await,
-        };
-        if let Err(e) = filled {
+        let filled = answer(&node.name, async {
+            match driver(node.kind) {
+                None => self.fill_chain(spec, &mut state).await,
+                Some(_) => self.fill_lightning(spec, node, &mut state).await,
+            }
+        });
+        if let Err(e) = filled.await {
             state.status = NodeStatus::Starting;
             state.error = Some(e.to_string());
         }
@@ -1296,7 +1347,7 @@ impl Engine {
                 forwards,
             })
         };
-        match read.await {
+        match answer(&node.name, read).await {
             Err(Error::Unreachable { .. }) => Ok(None),
             history => history.map(Some),
         }
