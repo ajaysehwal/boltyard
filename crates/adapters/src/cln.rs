@@ -94,7 +94,7 @@ impl Driver for Cln {
             name: name.into(),
             url: format!("https://127.0.0.1:{}", access.host_port(REST_PORT)?),
             rune: rune(access).await.map_err(starting)?,
-            http: http::pinned_client(name, &cert)?,
+            http: http::pinned_client(name, &cert).map_err(starting)?,
         };
         node.info().await.map_err(starting)?;
         Ok(Arc::new(node))

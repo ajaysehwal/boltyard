@@ -103,7 +103,7 @@ impl Driver for Lnd {
     }
 
     async fn connect(&self, name: &str, access: &dyn NodeAccess) -> Result<Arc<dyn LightningNode>> {
-        // Both files appear partway through startup.
+        // Both files appear partway through startup, and are empty for a moment.
         let starting = |e| Error::unreachable(name, e);
         let cert = access.read_file(CERT_PATH).await.map_err(starting)?;
         let macaroon = access.read_file(MACAROON_PATH).await.map_err(starting)?;
@@ -111,7 +111,7 @@ impl Driver for Lnd {
             name: name.into(),
             url: format!("https://127.0.0.1:{}", access.host_port(REST_PORT)?),
             macaroon: hex::encode(macaroon),
-            http: http::pinned_client(name, &cert)?,
+            http: http::pinned_client(name, &cert).map_err(starting)?,
             routable: Mutex::default(),
         };
         node.info().await.map_err(starting)?;

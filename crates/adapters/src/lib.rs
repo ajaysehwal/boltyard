@@ -72,3 +72,39 @@ pub fn cli(kind: NodeKind) -> (&'static str, &'static str) {
         ),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use async_trait::async_trait;
+    use boltyard_core::{Error, NodeAccess, NodeKind, Result};
+
+    /// A node that has created its files, but not written them yet.
+    struct HalfStarted;
+
+    #[async_trait]
+    impl NodeAccess for HalfStarted {
+        async fn read_file(&self, _path: &str) -> Result<Vec<u8>> {
+            Ok(Vec::new())
+        }
+
+        fn host_port(&self, _container_port: u16) -> Result<u16> {
+            Ok(1)
+        }
+
+        async fn exec(&self, _command: &[&str]) -> Result<String> {
+            Ok(r#"{"rune":"rune","runes":[{"rune":"rune"}]}"#.into())
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unfinished_certificate_means_the_node_is_still_starting() {
+        for kind in [NodeKind::Lnd, NodeKind::Cln, NodeKind::LdkServer] {
+            let driver = super::driver(kind).unwrap();
+            let error = driver.connect("alice", &HalfStarted).await.err().unwrap();
+            assert!(
+                matches!(error, Error::Unreachable { .. }),
+                "{kind:?}: {error:?}"
+            );
+        }
+    }
+}
