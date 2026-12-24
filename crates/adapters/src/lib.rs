@@ -5,6 +5,7 @@ mod cln;
 mod http;
 mod ldk_server;
 mod lnd;
+mod preimage;
 
 use boltyard_core::{Driver, NodeKind, NodeSpec};
 

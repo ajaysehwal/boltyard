@@ -22,6 +22,7 @@ import {
 import { ActionForm, Actions } from "./Actions";
 import { Config } from "./Config";
 import type { DockTab } from "./Dock";
+import { OpenHoldInvoices } from "./Hold";
 import { LightningNodeConnect } from "./Lnc";
 import { PaymentList } from "./Payments";
 import { QrToggle } from "./Qr";
@@ -70,6 +71,7 @@ export function NodeInspector({
   onRoute,
 }: InspectorProps) {
   const running = node.status === "running";
+  const holds = !!node.capabilities?.hold_invoices;
   const available: readonly InspectorTab[] =
     node.kind === "bitcoind" ? tabs.filter((t) => t !== "payments") : tabs;
   const tab = available.includes(picked) ? picked : "info";
@@ -112,7 +114,16 @@ export function NodeInspector({
           (node.kind === "bitcoind" ? (
             <Miner network={network} />
           ) : (
-            <Actions network={network} node={node.name} peers={peers} onPaid={onPaid} />
+            <>
+              {holds && <OpenHoldInvoices network={network} node={node.name} />}
+              <Actions
+                network={network}
+                node={node.name}
+                peers={peers}
+                holds={holds}
+                onPaid={onPaid}
+              />
+            </>
           ))}
         {tab === "payments" && running && (
           <Section title="Latest payments">

@@ -3,7 +3,11 @@
 /**
  * What a node implementation supports. Clients branch on these, never on the node kind.
  */
-export type Capabilities = { bolt12: boolean, splicing: boolean, hold_invoices: boolean, 
+export type Capabilities = { bolt12: boolean, splicing: boolean, 
+/**
+ * Whether it can keep a payment waiting until someone decides about it.
+ */
+hold_invoices: boolean, 
 /**
  * Its HTTPS API, for nodes that can be used through a tunnel or Tor.
  */

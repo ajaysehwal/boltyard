@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { Channel } from "./bindings/Channel";
 import type { Credential } from "./bindings/Credential";
 import type { Event } from "./bindings/Event";
+import type { HoldInvoice } from "./bindings/HoldInvoice";
 import type { ImageSettings } from "./bindings/ImageSettings";
 import type { Invoice } from "./bindings/Invoice";
 import type { LncSession } from "./bindings/LncSession";
@@ -47,8 +48,17 @@ export const api = {
     invoke<Channel>("open_channel", { network, from, to, sats }),
   closeChannel: (network: string, node: string, outpoint: string, force: boolean) =>
     invoke<void>("close_channel", { network, node, outpoint, force }),
-  createInvoice: (network: string, node: string, sats: number, memo: string) =>
-    invoke<Invoice>("create_invoice", { network, node, sats, memo }),
+  createInvoice: (network: string, node: string, sats: number, memo: string, hold: boolean) =>
+    invoke<Invoice>("create_invoice", { network, node, sats, memo, hold }),
+  /** The latest ones, newest first. */
+  holdInvoices: (network: string, node: string) =>
+    invoke<HoldInvoice[]>("hold_invoices", { network, node }),
+  /** Accepts a payment that is on hold. */
+  settleInvoice: (network: string, node: string, hash: string) =>
+    invoke<void>("settle_invoice", { network, node, hash }),
+  /** Sends a payment that is on hold back, or closes an invoice that nobody has paid. */
+  cancelInvoice: (network: string, node: string, hash: string) =>
+    invoke<void>("cancel_invoice", { network, node, hash }),
   payInvoice: (network: string, node: string, bolt11: string) =>
     invoke<Payment>("pay_invoice", { network, node, bolt11 }),
   /** The latest payments, and the way they went. */

@@ -11,7 +11,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { api } from "../api";
 import { usePreferences } from "../preferences";
 import { useAction, useStored, useToast } from "../store";
-import { Amount, Button, Dialog, Field, Fold, Select, sats } from "../ui";
+import { Amount, Button, Dialog, Field, Fold, Segmented, Select, sats } from "../ui";
 import { QrToggle } from "./Qr";
 
 interface FormProps {
@@ -45,6 +45,8 @@ interface ActionProps {
   node: string;
   /** Other Lightning nodes of the network. */
   peers: string[];
+  /** Whether the node can create hold invoices. */
+  holds: boolean;
   /** Called with the payment hash of a paid invoice. */
   onPaid?: (hash: string) => void;
   /** Called when there is nothing left to do or to show. */
@@ -97,9 +99,10 @@ export function ActionDialog({
 
 function Pay({ network, node, onPaid, onDone }: ActionProps) {
   const [bolt11, setBolt11] = useState("");
-  const pay = useAction(
-    api.payInvoice,
-    (p) => `Paid ${sats(p.amount_msat / 1000)} sat, fee ${sats(p.fee_msat)} msat`,
+  const pay = useAction(api.payInvoice, (p) =>
+    p.held
+      ? `${sats(p.amount_msat / 1000)} sat on hold until the receiver settles or cancels`
+      : `Paid ${sats(p.amount_msat / 1000)} sat, fee ${sats(p.fee_msat)} msat`,
   );
   return (
     <ActionForm
@@ -109,7 +112,7 @@ function Pay({ network, node, onPaid, onDone }: ActionProps) {
       onSubmit={() =>
         pay.run(
           [network, node, bolt11.trim()],
-          (p) => (setBolt11(""), onPaid?.(p.payment_hash), onDone?.()),
+          (p) => (setBolt11(""), p.held || onPaid?.(p.payment_hash), onDone?.()),
         )
       }
     >
@@ -154,10 +157,14 @@ function CopyInvoice({ bolt11, onDone }: { bolt11: string; onDone?: () => void }
   );
 }
 
-function Receive({ network, node, onDone }: ActionProps) {
+const invoiceTypes = ["standard", "hold"] as const;
+
+function Receive({ network, node, holds, onDone }: ActionProps) {
   const [{ invoiceSat }] = usePreferences();
   const [amount, setAmount] = useState(invoiceSat);
   const [memo, setMemo] = useState("");
+  const [type, setType] = useState<(typeof invoiceTypes)[number]>("standard");
+  const hold = holds && type === "hold";
   const [created, setCreated] = useState<string>();
   const invoice = useAction(api.createInvoice);
   if (created) {
@@ -165,6 +172,7 @@ function Receive({ network, node, onDone }: ActionProps) {
       <div className="flex flex-col gap-3">
         <p>
           <span className="font-semibold tabular-nums">{sats(amount)} sat</span> to {node}
+          {hold && ", on hold"}
           {memo && <span className="block break-words text-muted">{memo}</span>}
         </p>
         <p className="truncate rounded-md border border-line bg-canvas px-3 py-2 font-mono text-[12px] select-text">
@@ -184,8 +192,18 @@ function Receive({ network, node, onDone }: ActionProps) {
     <ActionForm
       submit="Create invoice"
       busy={invoice.pending}
-      onSubmit={() => invoice.run([network, node, amount, memo], (i) => setCreated(i.bolt11))}
+      onSubmit={() => invoice.run([network, node, amount, memo, hold], (i) => setCreated(i.bolt11))}
     >
+      {holds && (
+        <div className="flex flex-col gap-1.5">
+          <Segmented label="Invoice type" options={invoiceTypes} value={type} onChange={setType} />
+          {hold && (
+            <p className="text-muted">
+              The payment stays on hold until you settle or cancel it in the Actions tab.
+            </p>
+          )}
+        </div>
+      )}
       <Amount label="Amount" value={amount} onChange={setAmount} />
       <Field
         label="Memo (optional)"

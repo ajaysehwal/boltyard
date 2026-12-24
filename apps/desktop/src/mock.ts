@@ -1,4 +1,5 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
+import type { HoldInvoice } from "./bindings/HoldInvoice";
 import type { LncAccess } from "./bindings/LncAccess";
 import type { LncSession } from "./bindings/LncSession";
 import type { LncStatus } from "./bindings/LncStatus";
@@ -50,7 +51,7 @@ const node = (
       : {
           bolt12: false,
           splicing: false,
-          hold_invoices: true,
+          hold_invoices: kind === "lnd",
           remote_port: 8080,
           lnc: kind === "lnd",
         },
@@ -166,6 +167,14 @@ let sessions = [
   session("4", "Old laptop", "read-only", "unused", past(80), 7, past(80) + 600),
 ];
 
+type HoldRequest = {
+  node: string;
+  sats: number;
+  memo: string;
+  hold: boolean;
+};
+let holds: (HoldInvoice & { node: string })[] = [];
+
 let networks = [
   { name: "demo", nodes: 4, running: 4, error: null },
   { name: "staging", nodes: 4, running: 0, error: null },
@@ -191,7 +200,14 @@ mockIPC(
       networks.push({ name, nodes: node.length, running: 0, error: null });
     }
     if (cmd === "payments") return payments;
-    if (cmd === "pay_invoice") return payments[0];
+    if (cmd === "pay_invoice") return { ...payments[0], held: false };
+    if (cmd === "hold_invoices")
+      return holds.filter((h) => h.node === (args as { node: string }).node);
+    if (cmd === "settle_invoice" || cmd === "cancel_invoice") {
+      const { hash } = args as { hash: string };
+      holds = holds.filter((h) => h.payment_hash !== hash);
+      return null;
+    }
     if (cmd === "network_state") {
       const away = new Set(nodes.filter((n) => n.status !== "running").map((n) => n.info?.pubkey));
       const state = (n: (typeof nodes)[number], c: (typeof n.channels)[number]) =>
@@ -340,11 +356,24 @@ mockIPC(
       nodes.find((n) => n.name === from)!.channels.push(channel);
       return channel;
     }
-    if (cmd === "create_invoice")
-      return {
-        bolt11: `lnbcrt500u1p4jkmk${random("invoice", "qpzry9x8gf2tvdw0s3jn54khce6mua7l", 224)}`,
-        payment_hash: "",
-      };
+    if (cmd === "create_invoice") {
+      const { node, sats, memo, hold } = args as HoldRequest;
+      const bolt11 = `lnbcrt500u1p4jkmk${random("invoice", "qpzry9x8gf2tvdw0s3jn54khce6mua7l", 224)}`;
+      const payment_hash = hex(`hold-${Date.now()}`, 64);
+      if (hold) {
+        const invoice = { node, bolt11, payment_hash, amount_msat: sats * 1000, memo };
+        holds = [{ ...invoice, status: "waiting", can_settle: true }, ...holds];
+        // Somebody pays it after a while.
+        setTimeout(
+          () =>
+            (holds = holds.map((h) =>
+              h.payment_hash === payment_hash ? { ...h, status: "held" } : h,
+            )),
+          6000,
+        );
+      }
+      return { bolt11, payment_hash };
+    }
     if (cmd === "open_terminal") {
       const { output } = args as { output: { onmessage: (chunk: Uint8Array) => void } };
       output.onmessage(

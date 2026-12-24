@@ -2,6 +2,7 @@
 //!
 //! The CLI and the desktop app are both thin layers over [`Engine`].
 
+mod hold;
 mod lnc;
 mod memory;
 mod routes;
@@ -1316,7 +1317,16 @@ impl Engine {
 
     pub async fn pay_invoice(&self, network: &str, node: &str, bolt11: &str) -> Result<Payment> {
         let spec = self.store.load(network)?;
-        self.node(&spec, node).await?.pay_invoice(bolt11).await
+        let payer = self.node(&spec, node).await?;
+        // A payment that is on hold can take forever, so it counts as done once it has arrived.
+        let Some((receiver, invoice)) = self.find_hold_invoice(&spec, bolt11).await else {
+            return payer.pay_invoice(bolt11).await;
+        };
+        tokio::select! {
+            // Nodes go on with a payment when nobody waits for it any more.
+            result = payer.pay_invoice(bolt11) => result,
+            payment = hold::arrival(&*receiver, invoice) => payment,
+        }
     }
 
     /// The latest payments between the network's running nodes, and the way they went.
