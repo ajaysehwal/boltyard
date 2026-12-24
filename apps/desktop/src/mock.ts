@@ -173,7 +173,25 @@ type HoldRequest = {
   memo: string;
   hold: boolean;
 };
-let holds: (HoldInvoice & { node: string })[] = [];
+const held = (
+  sats: number,
+  memo: string,
+  status: HoldInvoice["status"],
+  can_settle = true,
+): HoldInvoice & { node: string } => ({
+  node: "alice",
+  bolt11: `lnbcrt${sats}`,
+  payment_hash: hex(memo || `${sats}`, 64),
+  amount_msat: sats * 1000,
+  memo,
+  status,
+  can_settle,
+});
+let holds = [
+  held(50_000, "", "waiting"),
+  held(120_000, "Order 1042", "held"),
+  held(2_500_000, "Deposit for the spring workshop", "held", false),
+];
 
 let networks = [
   { name: "demo", nodes: 4, running: 4, error: null },
