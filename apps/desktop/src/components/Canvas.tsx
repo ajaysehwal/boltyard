@@ -36,6 +36,7 @@ import {
   type Ends,
   type Flow,
   flow as flowOf,
+  freePosition,
   type Link,
   links,
   nearestEnds,
@@ -236,6 +237,18 @@ export function Canvas({ ref, network, selection, route, onSelect, onConnect, on
       route && new Set([route.from, route.to, ...route.paths.flat().map((h) => h.to)]);
     setNodes((current) => {
       const previous = new Map(current.map((n) => [n.id, n]));
+      const placed = new Map(
+        network.nodes.flatMap(({ name }) => {
+          const position = previous.get(name)?.position ?? layout[name];
+          return position ? [[name, position] as const] : [];
+        }),
+      );
+      const place = (name: string) => {
+        const position =
+          placed.get(name) ?? freePosition(defaultPosition(network, name), [...placed.values()]);
+        placed.set(name, position);
+        return position;
+      };
       return network.nodes.map((state) => {
         const known = previous.get(state.name);
         const faded = !!touched && !touched.has(state.name);
@@ -243,10 +256,10 @@ export function Canvas({ ref, network, selection, route, onSelect, onConnect, on
           ...known,
           id: state.name,
           type: "card",
-          initialWidth: CARD.width,
-          initialHeight: CARD.height,
+          // Known in advance, so that cards outside the window count when everything is fitted in.
+          measured: known?.measured ?? CARD,
           handles: state.kind === "bitcoind" ? undefined : handles,
-          position: known?.position ?? layout[state.name] ?? defaultPosition(network, state.name),
+          position: place(state.name),
           selected: selection?.type === "node" && selection.id === state.name,
           // The same object as before if nothing changed, so that the card is not drawn again.
           data:
@@ -301,7 +314,7 @@ export function Canvas({ ref, network, selection, route, onSelect, onConnect, on
     setEnds({});
     setNodes((all) => all.map((n) => ({ ...n, position: defaultPosition(network, n.id) })));
     requestAnimationFrame(() =>
-      flow.current?.fitView({ padding: 0.25, maxZoom: 1.1, duration: 200 }),
+      flow.current?.fitView({ padding: "10%", maxZoom: 1.1, duration: 200 }),
     );
   };
 
@@ -362,7 +375,7 @@ export function Canvas({ ref, network, selection, route, onSelect, onConnect, on
       }}
       deleteKeyCode={null}
       fitView
-      fitViewOptions={{ padding: 0.25, maxZoom: 1.1 }}
+      fitViewOptions={{ padding: "10%", maxZoom: 1.1 }}
       minZoom={0.2}
       maxZoom={2}
       onlyRenderVisibleElements

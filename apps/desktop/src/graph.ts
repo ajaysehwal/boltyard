@@ -2,6 +2,7 @@ import type { Channel } from "./bindings/Channel";
 import type { NetworkState } from "./bindings/NetworkState";
 import type { Route } from "./bindings/Route";
 import type { RouteHop } from "./bindings/RouteHop";
+import type { Template } from "./bindings/Template";
 
 export interface Link {
   id: string;
@@ -116,4 +117,33 @@ export function defaultPosition(network: NetworkState, name: string): Position {
   const column = index % columns;
   // The stagger keeps a channel from running straight through the cards between its ends.
   return { x: column * 400, y: Math.floor(index / columns) * 190 + (column % 2) * 40 };
+}
+
+/** Positions for a network from a template. `names` has the new name of every node that is left. */
+export function templatePositions(
+  { node }: Template,
+  names: Map<string, string>,
+  added: string[],
+): Record<string, Position> {
+  const at = (column: number, row: number) => ({ x: column * 400, y: row * 95 });
+  const columns = Math.max(...node.map((n) => n.at[0])) + 1;
+  const below = Math.max(...node.map((n) => n.at[1])) + 2;
+  const bitcoind = below + 2 * Math.ceil(added.length / columns);
+  return Object.fromEntries([
+    ...node.flatMap((n) => {
+      const name = names.get(n.name);
+      return name ? [[name, at(...n.at)]] : [];
+    }),
+    ...added.map((name, i) => [name, at(i % columns, below + 2 * Math.floor(i / columns))]),
+    ["bitcoind", at((columns - 1) / 2, bitcoind + 0.3)],
+  ]);
+}
+
+/** The nearest position at or below the wanted one where a card covers no other. */
+export function freePosition(wanted: Position, taken: Position[]): Position {
+  const covers = ({ x, y }: Position) =>
+    taken.some((t) => Math.abs(t.x - x) < 240 && Math.abs(t.y - y) < 125);
+  let { y } = wanted;
+  while (covers({ x: wanted.x, y })) y += 95;
+  return { x: wanted.x, y };
 }

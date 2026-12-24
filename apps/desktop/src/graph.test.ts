@@ -2,7 +2,17 @@ import { expect, test } from "vitest";
 import type { Channel } from "./bindings/Channel";
 import type { NetworkState } from "./bindings/NetworkState";
 import type { NodeState } from "./bindings/NodeState";
-import { curve, defaultPosition, flow, links, nearestEnds, stops } from "./graph";
+import type { Template } from "./bindings/Template";
+import {
+  curve,
+  defaultPosition,
+  flow,
+  freePosition,
+  links,
+  nearestEnds,
+  stops,
+  templatePositions,
+} from "./graph";
 
 const channel = (id: string, peer: string, opened_by_us: boolean): Channel => ({
   id,
@@ -114,4 +124,37 @@ test("default positions never overlap", () => {
   nodes.push({ ...node("btc", []), kind: "bitcoind" });
   const spots = nodes.map((n) => JSON.stringify(defaultPosition({ name: "n", nodes }, n.name)));
   expect(new Set(spots).size).toBe(spots.length);
+});
+
+test("nodes of a template keep their place when others are renamed, removed or added", () => {
+  const template: Template = {
+    id: "t",
+    title: "",
+    description: "",
+    node: [
+      { name: "alice", kind: "lnd", at: [0, 0] },
+      { name: "bob", kind: "lnd", at: [1, 0] },
+      { name: "carol", kind: "lnd", at: [1, 2] },
+    ],
+    channel: [],
+  };
+  const names = new Map([
+    ["alice", "bob"],
+    ["carol", "carol"],
+  ]);
+  const positions = templatePositions(template, names, ["dave"]);
+  expect(positions.bob).toEqual({ x: 0, y: 0 });
+  expect(positions.carol).toEqual({ x: 400, y: 190 });
+  expect(positions.dave).toEqual({ x: 0, y: 380 });
+  expect(positions.bitcoind!.y).toBeGreaterThan(positions.dave!.y + 150);
+  expect(Object.keys(positions)).toHaveLength(4);
+});
+
+test("a node without a place never covers another one", () => {
+  const taken = [
+    { x: 0, y: 0 },
+    { x: 0, y: 190 },
+  ];
+  expect(freePosition({ x: 400, y: 0 }, taken)).toEqual({ x: 400, y: 0 });
+  expect(freePosition({ x: 0, y: 40 }, taken)).toEqual({ x: 0, y: 325 });
 });
