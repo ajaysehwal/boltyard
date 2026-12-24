@@ -113,6 +113,24 @@ export function IconButton({
   );
 }
 
+/**
+ * The second click for what cannot be undone. Takes the place of the first button, and has the focus
+ * until it is clicked or dismissed.
+ */
+export function ConfirmButton({ onDismiss, ...props }: ButtonProps & { onDismiss: () => void }) {
+  return (
+    <Button
+      autoFocus
+      variant="danger"
+      onBlur={onDismiss}
+      // Safari's engine takes the focus from a button that is pressed, so it would be gone before
+      // the click.
+      onMouseDown={(e) => e.preventDefault()}
+      {...props}
+    />
+  );
+}
+
 const control =
   "h-8 w-full rounded-md border border-line-strong bg-canvas px-3 select-text placeholder:text-muted/70 focus:border-accent focus:outline-none";
 

@@ -18,6 +18,7 @@ import type { NodeState } from "../bindings/NodeState";
 import { useAction, useCopy, useLncSessions } from "../store";
 import {
   Button,
+  ConfirmButton,
   Dialog,
   DialogForm,
   Field,
@@ -305,15 +306,13 @@ function SessionRow({
               <IconButton icon={KeyRound} label={`Show the phrase for ${label}`} onClick={onPair} />
             )}
             {sure || revoke.pending ? (
-              <Button
-                autoFocus
-                variant="danger"
+              <ConfirmButton
                 busy={revoke.pending}
-                onBlur={() => setSure(false)}
+                onDismiss={() => setSure(false)}
                 onClick={() => revoke.run([], () => setSure(false))}
               >
                 Revoke
-              </Button>
+              </ConfirmButton>
             ) : (
               <IconButton icon={Unplug} label={`Revoke ${label}`} onClick={() => setSure(true)} />
             )}
