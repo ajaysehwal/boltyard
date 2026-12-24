@@ -54,6 +54,9 @@ impl Driver for Lnd {
             "--debuglevel=info",
             // Announce channels right away instead of batching for 90 seconds.
             "--trickledelay=500",
+            // Looking for more peers connects again to ones it already has, which takes their channels
+            // offline for a moment.
+            "--nobootstrap",
         ]
         .map(String::from)
         .into();
