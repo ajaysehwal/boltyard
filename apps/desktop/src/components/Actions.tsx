@@ -178,12 +178,13 @@ function Receive({ network, node, holds, onDone }: ActionProps) {
         <p className="truncate rounded-md border border-line bg-canvas px-3 py-2 font-mono text-[12px] select-text">
           {created}
         </p>
-        <CopyInvoice bolt11={created} onDone={onDone} />
         {/* Uppercase makes a coarser code that scans more easily. Invoices ignore case. */}
         <QrToggle
           label={`QR code of an invoice for ${sats(amount)} sat`}
           value={created.toUpperCase()}
-        />
+        >
+          <CopyInvoice bolt11={created} onDone={onDone} />
+        </QrToggle>
         <Button onClick={() => setCreated(undefined)}>New invoice</Button>
       </div>
     );
