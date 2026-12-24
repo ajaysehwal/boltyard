@@ -1,14 +1,14 @@
 use std::{
     io::{IsTerminal, Write},
     path::PathBuf,
-    time::Instant,
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, bail};
 use boltyard_core::{NetworkSpec, NodeKind};
 use boltyard_engine::{
     Engine, LncAccess, LncSession, LncStatus, NetworkState, NewLncSession, NodeStatus, Route,
-    default_home,
+    Snapshot, default_home,
 };
 use clap::{Parser, Subcommand};
 use futures_util::StreamExt;
@@ -49,7 +49,7 @@ enum Command {
     Up { network: String },
     /// Stop a network, keeping its data.
     Down { network: String },
-    /// Delete a network and all of its data.
+    /// Delete a network, all of its data and its snapshots.
     Rm {
         network: String,
         /// Do not ask for confirmation.
@@ -58,6 +58,32 @@ enum Command {
     },
     /// Show nodes, balances and channels.
     Status { network: String },
+    /// Save the state of a whole network under a name. Running nodes stop for a moment.
+    Snapshot { network: String, name: String },
+    /// List the snapshots of a network, the newest first.
+    Snapshots { network: String },
+    /// Put a network back to how it was in a snapshot. What happened since is lost.
+    Restore {
+        network: String,
+        snapshot: String,
+        /// Do not ask for confirmation.
+        #[arg(long, short)]
+        yes: bool,
+    },
+    /// Give a snapshot another name.
+    RenameSnapshot {
+        network: String,
+        snapshot: String,
+        name: String,
+    },
+    /// Delete a snapshot. The network stays as it is.
+    RemoveSnapshot {
+        network: String,
+        snapshot: String,
+        /// Do not ask for confirmation.
+        #[arg(long, short)]
+        yes: bool,
+    },
     /// Add a node to a network: lnd, cln or ldk-server.
     AddNode {
         network: String,
@@ -309,8 +335,16 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
             })
         }
         Command::Rm { network, yes } => {
-            engine.spec(&network)?;
-            if !yes && !confirm(&format!("Delete `{network}` and all of its data?"))? {
+            let snapshots = match engine.snapshots(&network)?.len() {
+                0 => String::new(),
+                1 => ", including 1 snapshot".into(),
+                n => format!(", including {n} snapshots"),
+            };
+            if !yes
+                && !confirm(&format!(
+                    "Delete `{network}` and all of its data{snapshots}?"
+                ))?
+            {
                 bail!("cancelled");
             }
             engine.remove(&network).await?;
@@ -490,6 +524,73 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
             let state = engine.state(&network).await?;
             done(json, &state, || render(&state))
         }
+        Command::Snapshot { network, name } => {
+            let started = Instant::now();
+            let snapshot = engine.save_snapshot(&network, &name).await?;
+            done(json, &snapshot, || {
+                format!(
+                    "{name} saved, {} ({:.1}s)",
+                    megabytes(snapshot.size_bytes),
+                    started.elapsed().as_secs_f32()
+                )
+            })
+        }
+        Command::Snapshots { network } => {
+            let snapshots = engine.snapshots(&network)?;
+            let line = |s: &Snapshot| {
+                let (age, size) = (age(s.created_at), megabytes(s.size_bytes));
+                format!("{:<33}{age:<16}{size:>10}", s.name)
+            };
+            done(json, &snapshots, || match snapshots.is_empty() {
+                true => format!("no snapshots, save one with: boltyard snapshot {network} <name>"),
+                false => snapshots.iter().map(line).collect::<Vec<_>>().join("\n"),
+            })
+        }
+        Command::Restore {
+            network,
+            snapshot,
+            yes,
+        } => {
+            let mut question =
+                format!("Replace the current state of `{network}` with `{snapshot}`?");
+            if engine.spec(&network)?.nodes.iter().any(|n| n.lnc) {
+                question += " Apps that were revoked since then can connect again.";
+            }
+            if !yes && !confirm(&question)? {
+                bail!("cancelled");
+            }
+            let started = Instant::now();
+            engine.restore_snapshot(&network, &snapshot).await?;
+            done(json, &serde_json::json!({ "snapshot": snapshot }), || {
+                format!(
+                    "{network} is back to {snapshot} ({:.1}s)",
+                    started.elapsed().as_secs_f32()
+                )
+            })
+        }
+        Command::RenameSnapshot {
+            network,
+            snapshot,
+            name,
+        } => {
+            engine.rename_snapshot(&network, &snapshot, &name).await?;
+            done(json, &serde_json::json!({ "snapshot": name }), || {
+                format!("{snapshot} is now {name}")
+            })
+        }
+        Command::RemoveSnapshot {
+            network,
+            snapshot,
+            yes,
+        } => {
+            if !yes && !confirm(&format!("Delete the snapshot `{snapshot}`?"))? {
+                bail!("cancelled");
+            }
+            engine.remove_snapshot(&network, &snapshot).await?;
+            done(json, &serde_json::json!({ "snapshot": snapshot }), || {
+                format!("{snapshot} deleted")
+            })
+        }
         Command::Mine { network, blocks } => {
             let height = engine.mine(&network, blocks).await?;
             done(json, &serde_json::json!({ "height": height }), || {
@@ -604,6 +705,22 @@ fn confirm(question: &str) -> anyhow::Result<bool> {
     let mut answer = String::new();
     std::io::stdin().read_line(&mut answer)?;
     Ok(answer.trim().eq_ignore_ascii_case("y"))
+}
+
+fn megabytes(bytes: u64) -> String {
+    format!("{:.0} MB", bytes as f64 / 1e6)
+}
+
+/// How long ago something happened, in the largest unit that fits.
+fn age(since: u64) -> String {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let secs = now.unwrap_or_default().as_secs().saturating_sub(since);
+    match secs {
+        0..60 => "just now".into(),
+        60..3600 => format!("{} min ago", secs / 60),
+        3600..86400 => format!("{} h ago", secs / 3600),
+        _ => format!("{} d ago", secs / 86400),
+    }
 }
 
 fn render_route(route: &Route) -> String {

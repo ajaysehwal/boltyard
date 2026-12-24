@@ -15,7 +15,7 @@ use tracing::warn;
 use crate::state::{NodeState, NodeStatus};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct Seen {
+pub(crate) struct Seen {
     info: NodeInfo,
     balance: Balance,
     #[serde(default)]
@@ -23,7 +23,7 @@ struct Seen {
 }
 
 /// By node name.
-type Nodes = BTreeMap<String, Seen>;
+pub(crate) type Nodes = BTreeMap<String, Seen>;
 
 /// One file per network. It only holds copies, so problems with it are logged and never stop
 /// anything from working.
@@ -66,6 +66,17 @@ impl Memory {
 
     pub fn forget_network(&self, network: &str) {
         self.update(network, Nodes::clear);
+    }
+
+    /// Everything known about a network, to be put back with [`Memory::replace`].
+    pub fn recall(&self, network: &str) -> Nodes {
+        let mut known = Nodes::new();
+        self.update(network, |seen| known.clone_from(seen));
+        known
+    }
+
+    pub fn replace(&self, network: &str, nodes: Nodes) {
+        self.update(network, |seen| *seen = nodes);
     }
 
     fn update(&self, network: &str, change: impl FnOnce(&mut Nodes)) {

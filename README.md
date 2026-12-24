@@ -29,6 +29,7 @@ built with Rust and Tauri.
 - **Any version.** Run any published tag of the official images, or an image of your own, per node.
 - **Remote access.** Reach a node from a phone through a Cloudflare tunnel or a Tor onion service.
 - **Lightning Node Connect.** Pair apps with an LND node by a phrase, and revoke each one on its own.
+- **Snapshots.** Save a whole network, with its channels and balances, and go back to it for every test.
 - **Persistent.** Wallets, channels and host ports survive restarts, renames and version changes.
 - **Clean exit.** Quitting the app shuts down every network and keeps its data.
 - **Scriptable.** Networks are TOML files, and every command can print JSON.
@@ -125,6 +126,25 @@ boltyard status demo --json
 
 `boltyard help` lists every command.
 
+### Snapshots
+
+A snapshot saves a whole network under a name, so that every test can start from the same wallets, channels
+and balances:
+
+```bash
+boltyard snapshot demo funded
+boltyard restore demo funded --yes      # as often as needed
+boltyard snapshots demo                 # names, dates and sizes
+```
+
+- Both commands stop running nodes for a moment and start them again, which takes a few seconds.
+- A restore brings back every node, also its version and settings. If it cannot copy the data, the network
+  stays as it is and keeps running.
+- The block height can be one higher afterwards, because every start mines a block.
+- Apps that were revoked in Lightning Node Connect after the snapshot can connect again.
+- Snapshots contain private keys. They stay on this computer and are deleted with their network. One of a
+  small network takes about 20 MB.
+
 <details>
 <summary>LDK Server</summary>
 
@@ -139,6 +159,7 @@ docker build -t boltyard/ldk-server:e355309 images/ldk-server
 ## Configuration
 
 Networks are stored in `~/.boltyard/networks`, and default versions in `~/.boltyard/settings.toml`.
+`~/.boltyard/snapshots` describes snapshots, whose data is in Docker volumes.
 `~/.boltyard/seen` holds what nodes last reported, so that channels stay visible while nodes are stopped.
 Set `BOLTYARD_HOME` to use another folder. Changes apply the next time a node starts.
 

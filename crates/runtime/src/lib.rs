@@ -4,9 +4,10 @@
 //! labels, so there is no database that can disagree with what is really running.
 
 mod ports;
+mod volumes;
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
     io::Read,
     pin::Pin,
@@ -28,8 +29,8 @@ use bollard::{
         BuildImageOptionsBuilder, CreateContainerOptionsBuilder, CreateImageOptionsBuilder,
         DownloadFromContainerOptionsBuilder, InspectContainerOptions, InspectImageOptions,
         ListContainersOptionsBuilder, LogsOptionsBuilder, RemoveContainerOptionsBuilder,
-        RemoveVolumeOptions, RenameContainerOptionsBuilder, ResizeExecOptionsBuilder,
-        StartContainerOptions, StopContainerOptionsBuilder,
+        RenameContainerOptionsBuilder, ResizeExecOptionsBuilder, StartContainerOptions,
+        StopContainerOptionsBuilder,
     },
 };
 use boltyard_core::{ContainerSpec, Error, Result};
@@ -42,6 +43,7 @@ use tokio::{
 
 pub use ports::Ports;
 use ports::{Claims, choose, is_free, mentioned};
+pub use volumes::Data;
 
 const LABEL_NETWORK: &str = "dev.boltyard.network";
 const LABEL_NODE: &str = "dev.boltyard.node";
@@ -385,14 +387,7 @@ impl Runtime {
             let ports = self.claim(name, container_ports, before, &refused).await?;
             if !reuse || ports != *before {
                 self.remove_container(name).await?;
-                let bindings = port_bindings(&ports);
-                body.exposed_ports = Some(bindings.keys().cloned().collect());
-                body.host_config.get_or_insert_default().port_bindings = Some(bindings);
-                let options = CreateContainerOptionsBuilder::new().name(name).build();
-                self.docker
-                    .create_container(Some(options), body.clone())
-                    .await
-                    .map_err(docker_err)?;
+                self.create_container(name, &mut body, &ports).await?;
             }
             let Err(error) = self.start(name).await else {
                 return Ok(ports);
@@ -405,6 +400,47 @@ impl Runtime {
             refused.extend(busy);
             reuse = false;
         }
+    }
+
+    async fn create_container(
+        &self,
+        name: &str,
+        body: &mut ContainerCreateBody,
+        ports: &Ports,
+    ) -> Result<()> {
+        let bindings = port_bindings(ports);
+        body.exposed_ports = Some(bindings.keys().cloned().collect());
+        body.host_config.get_or_insert_default().port_bindings = Some(bindings);
+        let options = CreateContainerOptionsBuilder::new().name(name).build();
+        self.docker
+            .create_container(Some(options), body.clone())
+            .await
+            .map_err(docker_err)?;
+        Ok(())
+    }
+
+    /// Gives a stopped node other data, without starting it. It keeps its host ports.
+    pub async fn replace_data(
+        &self,
+        network: &str,
+        node: &str,
+        volume: &str,
+        spec: &ContainerSpec,
+    ) -> Result<()> {
+        let name = object_name(network, node);
+        let Some(info) = self.inspect(&name).await? else {
+            return Ok(());
+        };
+        let ports = published_ports(&info);
+        // Without the image there is nothing to create, and only the host ports can change.
+        let image = self.ensure_image(&spec.image).await;
+        self.remove_container(&name).await?;
+        if image.is_ok() && ports.keys().eq(spec.ports.iter().collect::<BTreeSet<_>>()) {
+            let volume = object_name(network, volume);
+            let mut body = node_body(network, node, &volume, spec, spec_hash(spec));
+            self.create_container(&name, &mut body, &ports).await?;
+        }
+        Ok(())
     }
 
     /// Chooses host ports for nodes that have none yet, in this order.
@@ -749,13 +785,7 @@ impl Runtime {
         let name = object_name(network, node);
         self.remove_container(&name).await?;
         self.release_ports(&name).await;
-        let volume = object_name(network, volume);
-        optional(
-            self.docker
-                .remove_volume(&volume, None::<RemoveVolumeOptions>)
-                .await,
-        )?;
-        Ok(())
+        self.remove_volume(network, volume).await
     }
 
     /// Starts a node's helper, unless it is running already. Restarting one keeps its host port.
