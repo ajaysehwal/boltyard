@@ -14,8 +14,11 @@ import type { NewLncSession } from "./bindings/NewLncSession";
 import type { NodeKind } from "./bindings/NodeKind";
 import type { NodeSpec } from "./bindings/NodeSpec";
 import type { Payment } from "./bindings/Payment";
+import type { PlannedChannel } from "./bindings/PlannedChannel";
 import type { Route } from "./bindings/Route";
+import type { SetupProgress } from "./bindings/SetupProgress";
 import type { Snapshot } from "./bindings/Snapshot";
+import type { Template } from "./bindings/Template";
 import type { Tor } from "./bindings/Tor";
 import type { Tunnel } from "./bindings/Tunnel";
 
@@ -26,6 +29,20 @@ export const api = {
   /** A network that is planned but not created, with names and versions from the settings. */
   draft: (name: string, counts: [NodeKind, number][]) =>
     invoke<NetworkSpec>("draft", { name, counts }),
+  /** Ready-made networks. */
+  templates: () => invoke<Template[]>("templates"),
+  draftTemplate: (name: string, template: string) =>
+    invoke<NetworkSpec>("draft_template", { name, template }),
+  /** Starts a new network, gives every node money and opens the channels. */
+  setUp: (
+    network: string,
+    channels: PlannedChannel[],
+    onProgress: (progress: SetupProgress) => void,
+  ) => {
+    const progress = new Stream<SetupProgress>();
+    progress.onmessage = onProgress;
+    return invoke<void>("set_up", { network, channels, progress });
+  },
   draftNode: (kind: NodeKind, taken: string[]) => invoke<NodeSpec>("draft_node", { kind, taken }),
   spec: (network: string) => invoke<NetworkSpec>("spec", { network }),
   addNode: (network: string, node: NodeSpec) => invoke<void>("add_node", { network, node }),

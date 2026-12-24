@@ -14,8 +14,8 @@ use boltyard_core::{
     Channel, Credential, HoldInvoice, Invoice, NetworkSpec, NodeKind, NodeSpec, Payment,
 };
 use boltyard_engine::{
-    Engine, ImageSettings, LncSession, NetworkState, NetworkSummary, NewLncSession, Route,
-    Snapshot, Terminal, TerminalInput, Tor, Tunnel, default_home,
+    Engine, ImageSettings, LncSession, NetworkState, NetworkSummary, NewLncSession, PlannedChannel,
+    Route, SetupProgress, Snapshot, Template, Terminal, TerminalInput, Tor, Tunnel, default_home,
 };
 use futures_util::StreamExt;
 use tauri::{
@@ -102,6 +102,40 @@ async fn draft(
     app.engine(&handle)
         .await?
         .draft(&name, &counts)
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn templates(app: State<'_, App>, handle: AppHandle) -> CommandResult<&'static [Template]> {
+    Ok(app.engine(&handle).await?.templates())
+}
+
+#[tauri::command]
+async fn draft_template(
+    app: State<'_, App>,
+    handle: AppHandle,
+    name: String,
+    template: String,
+) -> CommandResult<NetworkSpec> {
+    let drafted = app.engine(&handle).await?.draft_template(&name, &template);
+    drafted.map(|(spec, _)| spec).map_err(message)
+}
+
+#[tauri::command]
+async fn set_up(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    channels: Vec<PlannedChannel>,
+    progress: ipc::Channel<SetupProgress>,
+) -> CommandResult<()> {
+    app.engine(&handle)
+        .await?
+        .set_up(&network, &channels, |step| {
+            // Fails only once the page is gone, and the network is still worth finishing.
+            let _ = progress.send(step);
+        })
+        .await
         .map_err(message)
 }
 
@@ -851,6 +885,9 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             list,
             create,
+            templates,
+            draft_template,
+            set_up,
             network_state,
             up,
             down,
@@ -917,6 +954,13 @@ mod tests {
         let counts = r#"[["lnd",2],["cln",1]]"#;
         let counts: Vec<(NodeKind, usize)> = serde_json::from_str(counts).unwrap();
         assert_eq!(counts, [(NodeKind::Lnd, 2), (NodeKind::Cln, 1)]);
+
+        let channel = r#"{"from":"alice","to":"bob","capacity_sat":1000000,"push_sat":500000}"#;
+        let channel: PlannedChannel = serde_json::from_str(channel).unwrap();
+        assert_eq!(
+            (channel.capacity_sat, channel.push_sat),
+            (1_000_000, 500_000)
+        );
 
         let spec = r#"{"name":"demo","node":[
             {"name":"bitcoind","kind":"bitcoind","version":"31.3"},

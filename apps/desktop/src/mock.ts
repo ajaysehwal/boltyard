@@ -7,8 +7,11 @@ import type { NetworkSpec } from "./bindings/NetworkSpec";
 import type { NetworkState } from "./bindings/NetworkState";
 import type { NewLncSession } from "./bindings/NewLncSession";
 import type { NodeKind } from "./bindings/NodeKind";
+import type { PlannedChannel } from "./bindings/PlannedChannel";
+import type { SetupProgress } from "./bindings/SetupProgress";
 import type { Route } from "./bindings/Route";
 import type { Snapshot } from "./bindings/Snapshot";
+import type { Template } from "./bindings/Template";
 
 /** Fake data so the UI can be worked on in a plain browser. Never part of a release build. */
 const random = (seed: string, alphabet: string, length: number) => {
@@ -200,6 +203,58 @@ let snapshots: (Snapshot & { layout?: string })[] = [
   { name: "funded", created_at: past(52), size_bytes: 19_600_000 },
 ];
 
+/** The real templates. They are simple enough to be read without a TOML parser. */
+const files = import.meta.glob<string>("../../../crates/engine/templates/*.toml", {
+  query: "?raw",
+  import: "default",
+  eager: true,
+});
+const templates = ["first-payment", "routed-payment", "mixed", "shop"]
+  .concat("split-payment", "no-liquidity", "large")
+  .map((id): Template => {
+    const text = files[`../../../crates/engine/templates/${id}.toml`]!;
+    const json = text
+      .replace(/(\d)_(?=\d)/g, "$1")
+      .replace(/(\w+) = /g, '"$1": ')
+      .replace(/,(?=\s*\])/g, "")
+      .trim()
+      .replace(/\n(?=")/g, ",\n");
+    const { channel, ...rest } = JSON.parse(`{${json}}`) as Template;
+    return { ...rest, id, channel: channel.map((c) => ({ ...c, push_sat: c.push_sat ?? 0 })) };
+  });
+
+const create = node;
+
+/** Networks that were created here, apart from those that are always there. */
+const built = new Map<string, NetworkState>();
+const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+/** With `?setup=fail`, the second round of channels fails. */
+async function setUp(
+  network: (typeof networks)[number],
+  channels: PlannedChannel[],
+  report: (progress: SetupProgress) => void,
+) {
+  const state = built.get(network.name)!;
+  report({ step: "starting" });
+  await wait(1500);
+  network.running = network.nodes;
+  for (const n of state.nodes) n.status = "running";
+  report({ step: "funding" });
+  await wait(1200);
+  for (let done = 0; done < channels.length; done++) {
+    report({ step: "opening", done, total: channels.length });
+    await wait(700);
+    if (done && location.search.includes("setup=fail"))
+      throw `the channel from ${channels[done]!.from} to ${channels[done]!.to} failed: timed out waiting for both ends to activate the channel`;
+    const { from, to, capacity_sat, push_sat } = channels[done]!;
+    const channel = open(`${network.name}${done}`, to, capacity_sat, capacity_sat - push_sat);
+    state.nodes.find((n) => n.name === from)!.channels.push(channel);
+  }
+  report({ step: "announcing" });
+  await wait(1200);
+}
+
 let networks = [
   { name: "demo", nodes: 4, running: 4, error: null },
   { name: "staging", nodes: 4, running: 0, error: null },
@@ -223,6 +278,8 @@ mockIPC(
     if (cmd === "create") {
       const { name, node } = (args as { spec: NetworkSpec }).spec;
       networks.push({ name, nodes: node.length, running: 0, error: null });
+      const planned = node.map((n) => ({ ...create(n.name, n.kind), status: "stopped" as const }));
+      built.set(name, { name, nodes: planned });
     }
     if (cmd === "snapshots") return picked === networks[0] ? snapshots : [];
     if (cmd === "save_snapshot") {
@@ -251,6 +308,16 @@ mockIPC(
       holds = holds.filter((h) => h.payment_hash !== hash);
       return null;
     }
+    if (cmd === "templates") return templates;
+    if (cmd === "set_up") {
+      const { channels, progress } = args as {
+        channels: PlannedChannel[];
+        progress: { onmessage: (progress: SetupProgress) => void };
+      };
+      return setUp(picked!, channels, (p) => progress.onmessage(p));
+    }
+    if (cmd === "network_state" && built.has(picked?.name ?? ""))
+      return structuredClone(built.get(picked!.name));
     if (cmd === "network_state") {
       const away = new Set(nodes.filter((n) => n.status !== "running").map((n) => n.info?.pubkey));
       const state = (n: (typeof nodes)[number], c: (typeof n.channels)[number]) =>
@@ -333,6 +400,13 @@ mockIPC(
         12_000,
       );
       return added;
+    }
+    if (cmd === "draft_template") {
+      const template = templates.find((t) => t.id === (args as { template: string }).template)!;
+      return {
+        name: "draft",
+        node: [spec("bitcoind", "bitcoind"), ...template.node.map((n) => spec(n.name, n.kind))],
+      };
     }
     if (cmd === "draft")
       return {

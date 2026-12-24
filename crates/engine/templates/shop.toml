@@ -1,5 +1,5 @@
 title = "Shop"
-description = "Three customers who reach a shop through a hub, for checkouts and refunds."
+description = "Three customers who pay a shop through a hub."
 node = [
   { name = "customer-1", kind = "lnd", at = [0, 0] },
   { name = "customer-2", kind = "lnd", at = [0, 2] },

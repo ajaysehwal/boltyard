@@ -30,6 +30,7 @@ built with Rust and Tauri.
 - **Any version.** Run any published tag of the official images, or an image of your own, per node.
 - **Remote access.** Reach a node from a phone through a Cloudflare tunnel or a Tor onion service.
 - **Lightning Node Connect.** Pair apps with an LND node by a phrase, and revoke each one on its own.
+- **Templates.** Start with a ready-made network that has money and open channels, such as a shop with customers.
 - **Snapshots.** Save a whole network, with its channels and balances, and go back to it for every test.
 - **Persistent.** Wallets, channels and host ports survive restarts, renames and version changes.
 - **Clean exit.** Quitting the app shuts down every network and keeps its data.
@@ -147,6 +148,9 @@ boltyard new checkout --template shop
 | `split-payment`  | 2 routes, each too small for a large payment             | Payments in parts                     |
 | `no-liquidity`   | 3 nodes, the one in the middle has nothing to pass on    | Payments that fail                    |
 | `large`          | 8 nodes, 12 channels                                     | Pathfinding and the graph             |
+
+In the app, **New network** shows the same templates. Nodes can be renamed, removed or added before it is
+created.
 
 Every network is built from scratch on this computer with keys of its own. Templates are small text files in
 [crates/engine/templates](crates/engine/templates).

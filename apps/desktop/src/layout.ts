@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import type { Position } from "./graph";
 
 /** Where the canvas of a network keeps the positions of its nodes and the ends of its channels. */
 export const layoutKey = (network: string) => `layout/${network}`;
@@ -21,6 +22,13 @@ export const useRestoredLayouts = () =>
 /** The layout of a network as text, to be saved with a snapshot. */
 export const packLayout = (network: string) =>
   JSON.stringify(keys.map((key) => localStorage.getItem(key(network))));
+
+/** Decides where the nodes of a new network go, before its canvas is drawn for the first time. */
+export function placeNodes(network: string, positions: Record<string, Position>) {
+  // An earlier network with this name may have been deleted from the command line.
+  forgetLayout(network);
+  localStorage.setItem(layoutKey(network), JSON.stringify(positions));
+}
 
 /** Puts back what `packLayout` returned. */
 export function unpackLayout(network: string, packed: string) {
