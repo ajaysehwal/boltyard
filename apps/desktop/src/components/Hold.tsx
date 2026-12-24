@@ -3,7 +3,7 @@ import { useState } from "react";
 import { api } from "../api";
 import type { HoldInvoice } from "../bindings/HoldInvoice";
 import { useAction, useCopy, useHoldInvoices } from "../store";
-import { Button, IconButton, Section, sats } from "../ui";
+import { Button, ConfirmButton, IconButton, Section, sats } from "../ui";
 
 /** Hold invoices that still need a decision. Settled ones are among the payments. */
 export function OpenHoldInvoices({ network, node }: { network: string; node: string }) {
@@ -97,15 +97,13 @@ function OpenInvoice({
       <td>
         <div className="flex justify-end gap-1">
           {sure || cancel.pending ? (
-            <Button
-              autoFocus
-              variant="danger"
+            <ConfirmButton
               busy={cancel.pending}
-              onBlur={() => setSure(false)}
+              onDismiss={() => setSure(false)}
               onClick={() => cancel.run([network, node, hash])}
             >
               Cancel
-            </Button>
+            </ConfirmButton>
           ) : (
             <>
               {held && can_settle && (
