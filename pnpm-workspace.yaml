@@ -1,2 +1,5 @@
 packages:
   - apps/*
+
+# `pnpm add` saves exact versions, so upgrades are always deliberate.
+savePrefix: ""
