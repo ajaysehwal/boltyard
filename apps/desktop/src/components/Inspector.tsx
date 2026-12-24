@@ -1,5 +1,5 @@
 import { Globe, LoaderCircle, ScrollText, SquareTerminal, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { NodeState } from "../bindings/NodeState";
 import type { Route } from "../bindings/Route";
@@ -191,16 +191,17 @@ function TorAccess({ network, node }: NodeProps) {
 
 function Connect({ network, node }: NodeProps) {
   const credentials = useCredentials(network, node.name, true);
+  const remote = !!node.capabilities?.remote_port;
+  const tunnel = useRef<HTMLDivElement>(null);
+  const hadTunnel = useRef(node.tunnel);
+  // It can be opened from elsewhere, such as the menu of the node, and is below the fold.
+  useEffect(() => {
+    if (node.tunnel && !hadTunnel.current) tunnel.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    hadTunnel.current = node.tunnel;
+  }, [node.tunnel]);
   const peer = node.info && node.ports[9735] ? `${node.info.pubkey}@127.0.0.1:${node.ports[9735]}` : undefined;
   return (
     <>
-      {node.capabilities?.remote_port && (
-        <>
-          <RemoteAccess network={network} node={node} />
-          <TorAccess network={network} node={node} />
-        </>
-      )}
-      {node.capabilities?.lnc && <LightningNodeConnect network={network} node={node} />}
       <Section title="Addresses on this computer">
         {Object.entries(node.ports).map(([inside, outside]) =>
           Number(inside) === 9735 && peer ? (
@@ -215,6 +216,13 @@ function Connect({ network, node }: NodeProps) {
         {credentials.error && <p className="break-words text-warn select-text">{String(credentials.error)}</p>}
         {credentials.data?.map((c) => <CopyRow key={c.label} label={c.label} value={c.value} />)}
       </Section>
+      {remote && <TorAccess network={network} node={node} />}
+      {node.capabilities?.lnc && <LightningNodeConnect network={network} node={node} />}
+      {remote && (
+        <div ref={tunnel}>
+          <RemoteAccess network={network} node={node} />
+        </div>
+      )}
     </>
   );
 }
