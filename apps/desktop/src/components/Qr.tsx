@@ -1,5 +1,5 @@
 import { QrCode } from "lucide-react";
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { encode } from "uqr";
 import { Button } from "../ui";
 
@@ -25,14 +25,24 @@ function Qr({ label, value }: { label: string; value: string }) {
   );
 }
 
+interface ToggleProps {
+  label: string;
+  value: string;
+  /** A button to share the row with, such as one that copies the same value. */
+  children?: ReactNode;
+}
+
 /** A QR code that stays out of the way until a phone needs it. */
-export function QrToggle({ label, value }: { label: string; value: string }) {
+export function QrToggle({ label, value, children }: ToggleProps) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button icon={QrCode} aria-expanded={open} onClick={() => setOpen(!open)}>
-        {open ? "Hide QR code" : "Show QR code"}
-      </Button>
+      <div className={`grid gap-2 ${children ? "grid-cols-2" : ""}`}>
+        {children}
+        <Button icon={QrCode} aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? "Hide QR" : "Show QR"}
+        </Button>
+      </div>
       {open && <Qr label={label} value={value} />}
     </>
   );
