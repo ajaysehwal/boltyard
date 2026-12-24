@@ -16,9 +16,16 @@ built with Rust and Tauri.
 
 <img alt="A network of three Lightning nodes and Bitcoin Core, next to the ways to connect to one of the nodes" src="docs/overview.webp">
 
-[Features](#features) · [Performance](#performance) · [Install](#install) · [Command line](#command-line) ·
-[Configuration](#configuration) · [Remote access](#remote-access) · [Architecture](#architecture) ·
-[Comparison](#comparison-with-polar) · [Contributing](CONTRIBUTING.md)
+[Demo](#demo) · [Features](#features) · [Performance](#performance) · [Install](#install) ·
+[Command line](#command-line) · [Configuration](#configuration) · [Remote access](#remote-access) ·
+[Architecture](#architecture) · [Comparison](#comparison-with-polar) · [Contributing](CONTRIBUTING.md)
+
+## Demo
+
+Build a network from a template, follow a payment, hold an invoice, and go back to a snapshot. The nodes
+are real, and waiting times are shortened. Select the picture to watch, 1:48 with sound.
+
+<a href="docs/demo.mp4"><img alt="Watch the demo: a coffee shop network of five Lightning nodes with open channels" src="docs/demo.webp"></a>
 
 ## Features
 
