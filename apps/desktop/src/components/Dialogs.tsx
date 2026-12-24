@@ -4,31 +4,24 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import type { NodeKind } from "../bindings/NodeKind";
 import type { NodeSpec } from "../bindings/NodeSpec";
+import { forgetLayout } from "../layout";
 import { usePreferences } from "../preferences";
-import { useAction, useSpec, useToast } from "../store";
+import { useAction, useSnapshots, useSpec, useToast } from "../store";
 import {
   Amount,
   Button,
-  Field,
+  firstFree,
   FormDialog,
   IconButton,
   invalid,
   KindMark,
   kinds,
+  NAME,
+  NameField,
   offered,
   Segmented,
 } from "../ui";
-import { forgetCanvas } from "./Canvas";
 import { VersionDialog } from "./VersionDialog";
-
-const NAME = "[a-z0-9]+(-[a-z0-9]+)*";
-const NAME_HELP = "Lowercase letters, digits and single hyphens";
-
-function firstFree(taken: string[]) {
-  let n = 1;
-  while (taken.includes(`network-${n}`)) n++;
-  return `network-${n}`;
-}
 
 interface CreateProps {
   taken: string[];
@@ -39,7 +32,7 @@ interface CreateProps {
 }
 
 export function CreateDialog({ taken, source, onClose, onCreated }: CreateProps) {
-  const [name, setName] = useState(() => firstFree(taken));
+  const [name, setName] = useState(() => firstFree("network", taken));
   const [nodes, setNodes] = useState<NodeSpec[]>([]);
   const [picking, setPicking] = useState<number>();
   const toast = useToast();
@@ -82,13 +75,8 @@ export function CreateDialog({ taken, source, onClose, onCreated }: CreateProps)
         onClose={onClose}
         onSubmit={() => create.run([{ name, node: nodes }], () => onCreated(name))}
       >
-        <Field
-          label="Name"
-          required
-          maxLength={32}
-          pattern={NAME}
-          title={NAME_HELP}
-          ref={invalid(taken.includes(name) ? "Another network has this name" : undefined)}
+        <NameField
+          problem={taken.includes(name) ? "Another network has this name" : undefined}
           value={name}
           onFocus={(e) => e.target.select()}
           onChange={(e) => setName(e.target.value)}
@@ -112,10 +100,7 @@ export function CreateDialog({ taken, source, onClose, onCreated }: CreateProps)
                     names.indexOf(node.name) !== i ? "Another node has this name" : undefined,
                   )}
                   aria-label={`Name of node ${i + 1}`}
-                  required
-                  maxLength={32}
-                  pattern={NAME}
-                  title={NAME_HELP}
+                  {...NAME}
                   autoComplete="off"
                   spellCheck={false}
                   value={node.name}
@@ -203,13 +188,8 @@ export function AddNodeDialog({
         value={kind}
         onChange={setKind}
       />
-      <Field
-        label="Name"
-        required
-        maxLength={32}
-        pattern={NAME}
-        title={NAME_HELP}
-        ref={invalid(taken.includes(name) ? "Another node has this name" : undefined)}
+      <NameField
+        problem={taken.includes(name) ? "Another node has this name" : undefined}
         value={name}
         onChange={(e) => setRenamed(e.target.value)}
       />
@@ -251,6 +231,7 @@ export function ChannelDialog({
 
 export function DeleteDialog({ network, onClose }: { network: string; onClose: () => void }) {
   const remove = useAction(api.remove, `${network} deleted`);
+  const snapshots = useSnapshots(network).data?.length;
   return (
     <FormDialog
       title={`Delete ${network}?`}
@@ -258,10 +239,12 @@ export function DeleteDialog({ network, onClose }: { network: string; onClose: (
       danger
       busy={remove.pending}
       onClose={onClose}
-      onSubmit={() => remove.run([network], () => (forgetCanvas(network), onClose()))}
+      onSubmit={() => remove.run([network], () => (forgetLayout(network), onClose()))}
     >
       <p className="text-muted">
-        This removes its containers, channels and balances. It cannot be undone.
+        This removes its containers, channels and balances
+        {!!snapshots && (snapshots > 1 ? `, and its ${snapshots} snapshots` : ", and its snapshot")}
+        . It cannot be undone.
       </p>
     </FormDialog>
   );
@@ -303,15 +286,8 @@ export function RenameNodeDialog({
       onClose={onClose}
       onSubmit={() => rename.run([name], onClose)}
     >
-      <Field
-        label="Name"
-        required
-        maxLength={32}
-        pattern={NAME}
-        title={NAME_HELP}
-        ref={invalid(
-          name !== node && taken.includes(name) ? "Another node has this name" : undefined,
-        )}
+      <NameField
+        problem={name !== node && taken.includes(name) ? "Another node has this name" : undefined}
         onFocus={(e) => e.target.select()}
         value={name}
         onChange={(e) => setName(e.target.value)}

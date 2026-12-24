@@ -42,6 +42,7 @@ import {
   type Position,
   type Side,
 } from "../graph";
+import { endsKey, layoutKey } from "../layout";
 import { usePreferences } from "../preferences";
 import { useStored } from "../store";
 import { KindMark, StatusDot, sats } from "../ui";
@@ -219,16 +220,8 @@ interface Props {
   onMenu: (node: string, at: Position) => void;
 }
 
-const layoutKey = (network: string) => `layout/${network}`;
-const endsKey = (network: string) => `ends/${network}`;
 /** Where the ends of a channel are kept until it has an ID. */
 const plan = (from: string, to: string) => `${from}/${to}`;
-
-/** For a deleted network, so that a new one with its name starts fresh. */
-export function forgetCanvas(network: string) {
-  localStorage.removeItem(layoutKey(network));
-  localStorage.removeItem(endsKey(network));
-}
 
 export function Canvas({ ref, network, selection, route, onSelect, onConnect, onMenu }: Props) {
   const [layout, setLayout] = useStored<Record<string, Position>>(layoutKey(network.name), {});

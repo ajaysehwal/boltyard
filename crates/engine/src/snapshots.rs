@@ -41,6 +41,9 @@ struct Saved {
     id: String,
     created_at: u64,
     size_bytes: u64,
+    /// How the app draws the network. Only the app knows what it means.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    layout: Option<String>,
     network: NetworkSpec,
     #[serde(default)]
     seen: Nodes,
@@ -202,7 +205,14 @@ impl Engine {
 
     /// Saves the state of a whole network. Nodes that are running stop for a moment, because their
     /// data only fits together while nothing changes it.
-    pub async fn save_snapshot(&self, network: &str, name: &str) -> Result<Snapshot> {
+    ///
+    /// A client can add its own `layout`, which [`Engine::restore_snapshot`] gives back.
+    pub async fn save_snapshot(
+        &self,
+        network: &str,
+        name: &str,
+        layout: Option<String>,
+    ) -> Result<Snapshot> {
         let _guard = self.change(network).await;
         let spec = self.store.load(network)?;
         self.snapshots.free_path(network, name)?;
@@ -218,6 +228,7 @@ impl Engine {
             id: now.as_micros().to_string(),
             created_at: now.as_secs(),
             size_bytes: 0,
+            layout,
             seen: self.memory.recall(network),
             network: spec.clone(),
         };
@@ -246,7 +257,9 @@ impl Engine {
     ///
     /// The data is copied to new volumes while the network goes on as before. Only then does the
     /// network switch to them, in one step, so a failure never leaves a mix of old and new.
-    pub async fn restore_snapshot(&self, network: &str, name: &str) -> Result<()> {
+    ///
+    /// Returns the layout that it was saved with, if any.
+    pub async fn restore_snapshot(&self, network: &str, name: &str) -> Result<Option<String>> {
         let _guard = self.change(network).await;
         let current = self.store.load(network)?;
         let saved = self.snapshots.load(network, name)?;
@@ -280,11 +293,11 @@ impl Engine {
 
         self.memory.replace(network, saved.seen);
         self.leave_behind(&current, &restored).await?;
-        if running.is_empty() {
-            return Ok(());
+        if !running.is_empty() {
+            let nodes: Vec<_> = restored.lightning_nodes().collect();
+            self.until_shutdown(self.start(&restored, &nodes)).await?;
         }
-        let nodes: Vec<_> = restored.lightning_nodes().collect();
-        self.until_shutdown(self.start(&restored, &nodes)).await
+        Ok(saved.layout)
     }
 
     pub async fn rename_snapshot(&self, network: &str, from: &str, to: &str) -> Result<()> {
@@ -402,6 +415,7 @@ mod tests {
             id: created_at.to_string(),
             created_at,
             size_bytes: 2048,
+            layout: Some("{}".into()),
             network: NetworkSpec::generate("demo", &[(NodeKind::Lnd, 2)]),
             seen: Nodes::new(),
         }

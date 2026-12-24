@@ -155,6 +155,28 @@ export function Field({ label, className = "", ...props }: FieldProps) {
   );
 }
 
+/** Names of networks, nodes and snapshots all follow the same rules. */
+export const NAME = {
+  required: true,
+  maxLength: 32,
+  pattern: "[a-z0-9]+(-[a-z0-9]+)*",
+  title: "Lowercase letters, digits and single hyphens",
+};
+
+export function firstFree(prefix: string, taken: string[]) {
+  let n = 1;
+  while (taken.includes(`${prefix}-${n}`)) n++;
+  return `${prefix}-${n}`;
+}
+
+export function NameField({
+  label = "Name",
+  problem,
+  ...props
+}: Partial<FieldProps> & { problem?: string }) {
+  return <Field label={label} ref={invalid(problem)} {...NAME} {...props} />;
+}
+
 interface AmountProps {
   label: string;
   value: number;
@@ -526,6 +548,13 @@ export function StatusDot({ status }: { status: NodeStatus }) {
     />
   );
 }
+
+/** Fills a list that has nothing to show yet. */
+export const Empty = ({ children }: { children: ReactNode }) => (
+  <p className="grid h-full place-items-center px-16 text-center break-words text-muted select-text">
+    {children}
+  </p>
+);
 
 const dialogSizes = { small: "w-104", medium: "w-140", large: "w-190" };
 

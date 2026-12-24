@@ -545,7 +545,7 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
         }
         Command::Snapshot { network, name } => {
             let started = Instant::now();
-            let snapshot = engine.save_snapshot(&network, &name).await?;
+            let snapshot = engine.save_snapshot(&network, &name, None).await?;
             done(json, &snapshot, || {
                 format!(
                     "{name} saved, {} ({:.1}s)",
