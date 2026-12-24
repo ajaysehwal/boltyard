@@ -36,7 +36,7 @@ use tokio::{
     time::{Instant, sleep},
 };
 
-pub use lnc::{LncAccess, LncSession, MAILBOX as LNC_MAILBOX, NewLncSession};
+pub use lnc::{LncAccess, LncSession, LncStatus, MAILBOX as LNC_MAILBOX, NewLncSession};
 use memory::Memory;
 use routes::History;
 pub use routes::{Route, RouteHop};
@@ -857,10 +857,10 @@ impl Engine {
         self.ensure_helper(network, node, Helper::Lnc).await
     }
 
-    /// Sessions that apps can use, or already do, newest first.
+    /// Every session, also those that have ended, newest first.
     pub async fn lnc_sessions(&self, network: &str, node: &str) -> Result<Vec<LncSession>> {
         self.ensure_lnc(network, node).await?;
-        lnc::usable(&self.lnc_exec(network, node, lnc::list()).await?)
+        lnc::sessions(&self.lnc_exec(network, node, lnc::list()).await?)
     }
 
     /// Lets one app use a node. Its phrase has to be used within ten minutes.
@@ -878,9 +878,9 @@ impl Engine {
     /// Disconnects an app for good.
     pub async fn revoke_lnc_session(&self, network: &str, node: &str, id: &str) -> Result<()> {
         let sessions = self.lnc_sessions(network, node).await?;
-        let session = sessions.iter().find(|s| s.id == id);
+        let session = sessions.iter().find(|s| s.id == id && s.ended_at.is_none());
         let session = session.ok_or_else(|| Error::NotFound {
-            what: "session",
+            what: "open session",
             name: id.into(),
         })?;
         self.lnc_exec(network, node, lnc::revoke(session)).await?;

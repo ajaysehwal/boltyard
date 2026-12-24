@@ -177,11 +177,12 @@ still connect to each other directly, so this tests Tor support but does not mak
 ### Lightning Node Connect
 
 Apps built with [`lnc-web`](https://github.com/lightninglabs/lnc-web) connect to an LND node with a
-pairing phrase instead of an address, a certificate and a macaroon. Create one in the **Connect** tab, or:
+pairing phrase instead of an address, a certificate and a macaroon. The **Connect** tab lists the sessions
+of a node, also those that have ended, and creates and revokes them. So does the command line:
 
 ```sh
 boltyard lnc-add demo alice --label "My app" --admin
-boltyard lnc-ls demo alice
+boltyard lnc-ls demo alice --all
 boltyard lnc-revoke demo alice <id>
 ```
 

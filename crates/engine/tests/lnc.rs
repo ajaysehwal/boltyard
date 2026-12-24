@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use boltyard_core::{NodeKind, Result};
-use boltyard_engine::{Engine, LNC_MAILBOX, LncAccess, NewLncSession, NodeStatus};
+use boltyard_engine::{Engine, LNC_MAILBOX, LncAccess, LncStatus, NewLncSession, NodeStatus};
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs Docker and the internet"]
@@ -29,9 +29,11 @@ fn session(label: &str, access: LncAccess) -> NewLncSession {
     }
 }
 
+/// The names of the open ones.
 async fn labels(engine: &Engine, network: &str, node: &str) -> Result<Vec<String>> {
     let sessions = engine.lnc_sessions(network, node).await?;
-    Ok(sessions.into_iter().map(|s| s.label).collect())
+    let open = sessions.into_iter().filter(|s| s.ended_at.is_none());
+    Ok(open.map(|s| s.label).collect())
 }
 
 async fn run(engine: &Engine, network: &str) -> Result<()> {
@@ -95,10 +97,14 @@ async fn run(engine: &Engine, network: &str) -> Result<()> {
     engine.rename_node(network, "alice", "shop").await?;
     engine.up(network).await?;
     let sessions = engine.lnc_sessions(network, "shop").await?;
+    let find = |id: &str| sessions.iter().find(|s| s.id == id).unwrap();
+    assert_eq!(find(&added.id).phrase, added.phrase);
+    let revoked = find(&viewer.id);
     assert_eq!(
-        (&sessions[0].id, &sessions[0].phrase),
-        (&added.id, &added.phrase)
+        (revoked.status, &revoked.phrase),
+        (LncStatus::Revoked, &None)
     );
+    assert!(revoked.ended_at.is_some());
 
     engine.set_lnc(network, "shop", false).await?;
     assert!(engine.lnc_sessions(network, "shop").await.is_err());

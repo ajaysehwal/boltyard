@@ -60,7 +60,7 @@ export const api = {
   setTor: (network: string, node: string, on: boolean) => invoke<void>("set_tor", { network, node, on }),
   /** Restarts the node if it is running. */
   setLnc: (network: string, node: string, on: boolean) => invoke<void>("set_lnc", { network, node, on }),
-  /** Apps that can use the node, newest first. */
+  /** Every session, also those that have ended, newest first. */
   lncSessions: (network: string, node: string) => invoke<LncSession[]>("lnc_sessions", { network, node }),
   addLncSession: (network: string, node: string, session: NewLncSession) => invoke<LncSession>("add_lnc_session", { network, node, session }),
   revokeLncSession: (network: string, node: string, id: string) => invoke<void>("revoke_lnc_session", { network, node, id }),

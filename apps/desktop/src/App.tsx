@@ -1,6 +1,7 @@
-import { Command as CommandIcon, Globe, GlobeOff, Pencil, Pickaxe, Play, Plus, RotateCw, ScrollText, Settings2, Square, SquareTerminal, Trash2 } from "lucide-react";
+import { Command as CommandIcon, CopyPlus, Globe, GlobeOff, Pencil, Pickaxe, Play, Plus, RotateCw, ScrollText, Settings2, Smartphone, Square, SquareTerminal, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import type { NetworkSummary } from "./bindings/NetworkSummary";
 import type { NodeKind } from "./bindings/NodeKind";
 import type { NodeState } from "./bindings/NodeState";
 import type { Route } from "./bindings/Route";
@@ -9,6 +10,7 @@ import { Canvas, type CanvasHandle, type Selection } from "./components/Canvas";
 import { AddNodeDialog, ChannelDialog, CreateDialog, DeleteDialog, RemoveNodeDialog, RenameNodeDialog } from "./components/Dialogs";
 import { Dock, type DockTab, sameTab } from "./components/Dock";
 import { ChannelInspector, type InspectorTab, NodeInspector } from "./components/Inspector";
+import { LncDialog } from "./components/Lnc";
 import { Menu, type MenuItem } from "./components/Menu";
 import { NodeTray } from "./components/NodeTray";
 import { type Action, Palette } from "./components/Palette";
@@ -18,16 +20,20 @@ import { Settings } from "./components/Settings";
 import { Sidebar } from "./components/Sidebar";
 import { links, type Position } from "./graph";
 import { themes, usePreferences } from "./preferences";
-import { useAction, useEngineEvents, useNetwork, useNetworks, usePayments, useStored } from "./store";
+import { useAction, useEngineEvents, useNetwork, useNetworks, usePayments, usePower, useStored } from "./store";
 import { Button, IconButton, ResizeHandle, sats, Toolbar } from "./ui";
 
 export function App() {
   useEngineEvents();
   const networks = useNetworks();
   const [picked, setPicked] = useStored<string | null>("network", null);
-  const [{ sidebar }, update] = usePreferences();
+  const [{ sidebar, mineBlocks }, update] = usePreferences();
   const [settings, setSettings] = useState(false);
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState<{ source?: string }>();
+  const [deleting, setDeleting] = useState<string>();
+  const [menu, setMenu] = useState<{ network: string; at: Position }>();
+  const power = usePower();
+  const mine = useAction((n: string, blocks: number) => api.mine(n, blocks).then((height) => `Mined ${n} to height ${height}`), (text) => text);
   const [palette, setPalette] = useState(false);
   const [actions, setActions] = useState<Action[]>([]);
 
@@ -56,17 +62,45 @@ export function App() {
     setSettings(false);
   };
   const globalActions: Action[] = [
-    { group: "Networks", label: "New network", run: () => setCreating(true) },
+    { group: "Networks", label: "New network", run: () => setCreating({}) },
     ...all.map((n) => ({ group: "Networks", label: `Go to ${n.name}`, run: () => goTo(n.name) })),
     { group: "Application", label: "Settings", run: () => setSettings(true) },
     ...themes.map((t) => ({ group: "Application", label: `Use ${t} theme`, run: () => update({ theme: t }) })),
     { group: "Application", label: sidebar ? "Hide sidebar" : "Show sidebar", run: () => update({ sidebar: !sidebar }) },
   ];
 
+  const menuNetwork = all.find((n) => n.name === menu?.network);
+  const menuGroups = ({ name, running }: NetworkSummary): MenuItem[][] => {
+    const busy = !!power.change(name);
+    return [
+      busy
+        ? []
+        : running
+          ? [
+              mineItem(mineBlocks, (blocks) => mine.run([name, blocks])),
+              { label: "Restart", icon: RotateCw, run: () => power.restart.run([name]) },
+              { label: "Stop", icon: Square, tone: "danger", run: () => power.down.run([name]) },
+            ]
+          : [{ label: "Start", icon: Play, tone: "ok", run: () => power.up.run([name]) }],
+      [{ label: "Duplicate…", icon: CopyPlus, run: () => setCreating({ source: name }) }],
+      busy ? [] : [{ label: "Delete…", icon: Trash2, danger: true, run: () => setDeleting(name) }],
+    ];
+  };
+
   return (
     <div className="flex h-full">
       <Quitting />
-      <Sidebar networks={all} selected={current?.name} settings={settings} onSelect={goTo} onCreate={() => setCreating(true)} onSettings={() => setSettings(true)} />
+      <Sidebar
+        networks={all}
+        selected={current?.name}
+        settings={settings}
+        menu={menu?.network}
+        change={power.change}
+        onSelect={goTo}
+        onMenu={(network, at) => setMenu({ network, at })}
+        onCreate={() => setCreating({})}
+        onSettings={() => setSettings(true)}
+      />
       {settings && <Settings />}
       {/* Hidden rather than removed behind the settings, so open terminals keep running. */}
       <div className={settings ? "hidden" : "contents"}>
@@ -77,14 +111,14 @@ export function App() {
             </Button>
           </Message>
         ) : current ? (
-          <Workspace key={current.name} name={current.name} onActions={setActions} onPalette={() => setPalette(true)} />
+          <Workspace key={current.name} name={current.name} onActions={setActions} onPalette={() => setPalette(true)} onDelete={setDeleting} />
         ) : networks.isPending ? (
           <main className="flex-1">
             <Toolbar title="" />
           </main>
         ) : (
           <Message title="Create your first network" detail="Bitcoin Core and Lightning nodes, running locally and ready to pay each other in seconds.">
-            <Button variant="primary" icon={Plus} onClick={() => setCreating(true)}>
+            <Button variant="primary" icon={Plus} onClick={() => setCreating({})}>
               New network
             </Button>
           </Message>
@@ -93,17 +127,27 @@ export function App() {
       {palette && <Palette actions={[...(current && !settings ? actions : []), ...globalActions]} onClose={() => setPalette(false)} />}
       {creating && (
         <CreateDialog
+          {...creating}
           taken={all.map((n) => n.name)}
-          onClose={() => setCreating(false)}
+          onClose={() => setCreating(undefined)}
           onCreated={(name) => {
             goTo(name);
-            setCreating(false);
+            setCreating(undefined);
           }}
         />
       )}
+      {deleting && <DeleteDialog network={deleting} onClose={() => setDeleting(undefined)} />}
+      {menu && menuNetwork && <Menu label={menu.network} at={menu.at} groups={menuGroups(menuNetwork)} onClose={() => setMenu(undefined)} />}
     </div>
   );
 }
+
+const mineItem = (blocks: number, run: (blocks: number) => void): MenuItem => ({
+  label: blocks <= 1 ? "Mine block" : `Mine ${sats(blocks)} blocks`,
+  icon: Pickaxe,
+  tone: "bitcoin",
+  run: () => run(blocks || 1),
+});
 
 function Message({ title, detail, children }: { title: string; detail: string; children: React.ReactNode }) {
   return (
@@ -122,9 +166,10 @@ interface WorkspaceProps {
   name: string;
   onActions: (actions: Action[]) => void;
   onPalette: () => void;
+  onDelete: (network: string) => void;
 }
 
-function Workspace({ name, onActions, onPalette }: WorkspaceProps) {
+function Workspace({ name, onActions, onPalette, onDelete }: WorkspaceProps) {
   const { data: network } = useNetwork(name);
   const [selection, setSelection] = useState<Selection>();
   const [connecting, setConnecting] = useState<{ from: string; to: string }>();
@@ -134,21 +179,19 @@ function Workspace({ name, onActions, onPalette }: WorkspaceProps) {
   const [adding, setAdding] = useState<NodeKind>();
   const canvas = useRef<CanvasHandle>(null);
   const planning = useRef<Promise<unknown>>(Promise.resolve());
-  const [deleting, setDeleting] = useState(false);
   const [dock, setDock] = useState<{ tabs: DockTab[]; active?: DockTab }>({ tabs: [] });
   // Kept across nodes, so comparing one tab between several nodes takes one click each.
   const [tab, setTab] = useStored<InspectorTab>("inspector", "info");
   /** The payment whose route the canvas shows. */
   const [shown, setShown] = useState<string>();
   const [menu, setMenu] = useState<{ node: string; at: Position }>();
-  const [dialog, setDialog] = useState<{ type: ActionName | "rename" | "remove"; node: string }>();
+  const [dialog, setDialog] = useState<{ type: ActionName | "rename" | "remove" | "lnc"; node: string }>();
   const startNode = useAction((n: string) => api.startNode(name, n).then(() => n), (n) => `${n} started`);
   const stopNode = useAction((n: string) => api.stopNode(name, n).then(() => n), (n) => `${n} stopped`);
   const restartNode = useAction((n: string) => api.restartNode(name, n).then(() => n), (n) => `${n} restarted`);
   const openTunnel = useAction(api.openTunnel);
   const closeTunnel = useAction(api.closeTunnel);
-  const up = useAction(api.up, `${name} is ready`);
-  const down = useAction(api.down, `${name} stopped`);
+  const { up, down, change } = usePower();
   const mine = useAction(api.mine, (height) => `Mined to height ${height}`);
 
   const nodes = network?.nodes ?? [];
@@ -171,7 +214,8 @@ function Workspace({ name, onActions, onPalette }: WorkspaceProps) {
     },
     (node) => `${node} added`,
   );
-  const busy = up.pending || down.pending;
+  const changing = change(name);
+  const busy = !!changing;
   const node = selection?.type === "node" ? nodes.find((n) => n.name === selection.id) : undefined;
   const allLinks = network ? links(network) : [];
   const link = selection?.type === "channel" ? allLinks.find((l) => l.id === selection.id) : undefined;
@@ -191,10 +235,9 @@ function Workspace({ name, onActions, onPalette }: WorkspaceProps) {
   const peersOf = (node: string) => nodes.filter((n) => n.kind !== "bitcoind" && n.name !== node).map((n) => n.name);
 
   const menuNode = nodes.find((n) => n.name === menu?.node);
-  const menuGroups = ({ name: node, kind, status, tunnel, capabilities }: NodeState): MenuItem[][] => {
+  const menuGroups = ({ name: node, kind, status, tunnel, lnc, capabilities }: NodeState): MenuItem[][] => {
     const on = status !== "stopped";
     const lightning = kind !== "bitcoind";
-    const blocks = mineBlocks || 1;
     const show = (tab: InspectorTab) => {
       setTab(tab);
       setSelection({ type: "node", id: node });
@@ -204,7 +247,7 @@ function Workspace({ name, onActions, onPalette }: WorkspaceProps) {
         ? []
         : lightning
           ? actionNames.map((type) => ({ label: `${type}…`, icon: nodeActions[type].icon, run: () => setDialog({ type, node }) }))
-          : [{ label: blocks === 1 ? "Mine block" : `Mine ${sats(blocks)} blocks`, icon: Pickaxe, tone: "bitcoin", run: () => mine.run([name, blocks]) }],
+          : [mineItem(mineBlocks, (blocks) => mine.run([name, blocks]))],
       [
         ...(on ? [{ label: "Open terminal", icon: SquareTerminal, run: () => openDock("terminal", node) }] : []),
         ...(status === "running" && capabilities?.remote_port
@@ -221,6 +264,7 @@ function Workspace({ name, onActions, onPalette }: WorkspaceProps) {
                   },
             ]
           : []),
+        ...(status === "running" && lnc ? [{ label: "App sessions…", icon: Smartphone, run: () => setDialog({ type: "lnc", node }) }] : []),
         { label: "Show logs", icon: ScrollText, run: () => openDock("logs", node) },
         { label: "Configure", icon: Settings2, run: () => show("config") },
       ],
@@ -252,13 +296,13 @@ function Workspace({ name, onActions, onPalette }: WorkspaceProps) {
         ...(running ? [{ group: name, label: `Terminal in ${n}`, run: () => openDock("terminal", n) }] : []),
       ]),
       { group: name, label: "Add node", run: () => setTray(true) },
-      { group: name, label: "Delete network", run: () => setDeleting(true) },
+      { group: name, label: "Delete network", run: () => onDelete(name) },
     ]);
-  }, [name, running, nodeNames, onActions, up, down, mine]);
+  }, [name, running, nodeNames, onActions, onDelete, up, down, mine]);
 
   return (
     <main className="flex min-w-0 flex-1 flex-col">
-      <Toolbar title={name} detail={running ? (height ? `Block ${sats(height)}` : "Starting") : "Stopped"}>
+      <Toolbar title={name} detail={changing ? changing[0]!.toUpperCase() + changing.slice(1) : running ? (height ? `Block ${sats(height)}` : "Starting") : "Stopped"}>
         <Button icon={Plus} aria-expanded={tray} className="aria-expanded:bg-hover" disabled={busy} onClick={() => setTray(!tray)}>
           Add node
         </Button>
@@ -267,18 +311,18 @@ function Workspace({ name, onActions, onPalette }: WorkspaceProps) {
             Mine {mineBlocks <= 1 ? "block" : `${sats(mineBlocks)} blocks`}
           </Button>
         )}
-        {running && !up.pending ? (
-          <Button icon={Square} tone="danger" busy={down.pending} onClick={() => down.run([name])}>
+        {changing === "stopping" || (running && !busy) ? (
+          <Button icon={Square} tone="danger" busy={busy} onClick={() => down.run([name])}>
             Stop
           </Button>
         ) : (
-          <Button icon={Play} tone="ok" busy={up.pending} disabled={down.pending} onClick={() => up.run([name])}>
+          <Button icon={Play} tone="ok" busy={busy} onClick={() => up.run([name])}>
             Start
           </Button>
         )}
         <span aria-hidden className="mx-1 h-5 w-px bg-line" />
         <IconButton icon={CommandIcon} label="Commands (⌘K)" onClick={onPalette} />
-        <IconButton icon={Trash2} label="Delete network" disabled={busy} onClick={() => setDeleting(true)} />
+        <IconButton icon={Trash2} label="Delete network" disabled={busy} onClick={() => onDelete(name)} />
       </Toolbar>
       <NodeTray open={tray} onHover={setHovered} onDrop={(kind, at) => dropped.run([kind, at])} onPick={setAdding} onClose={() => setTray(false)} />
       <div className="flex min-h-0 flex-1">
@@ -324,7 +368,9 @@ function Workspace({ name, onActions, onPalette }: WorkspaceProps) {
         />
       )}
       {menu && menuNode && <Menu label={menu.node} at={menu.at} groups={menuGroups(menuNode)} onClose={() => setMenu(undefined)} />}
-      {dialog?.type === "remove" ? (
+      {dialog?.type === "lnc" ? (
+        <LncDialog network={name} node={dialog.node} onClose={() => setDialog(undefined)} />
+      ) : dialog?.type === "remove" ? (
         <RemoveNodeDialog network={name} node={dialog.node} onClose={() => setDialog(undefined)} />
       ) : dialog?.type === "rename" ? (
         <RenameNodeDialog
@@ -347,7 +393,6 @@ function Workspace({ name, onActions, onPalette }: WorkspaceProps) {
       ) : (
         dialog && <ActionDialog key={dialog.type} action={dialog.type} network={name} node={dialog.node} peers={peersOf(dialog.node)} onPaid={setShown} onClose={() => setDialog(undefined)} />
       )}
-      {deleting && <DeleteDialog network={name} onClose={() => setDeleting(false)} />}
     </main>
   );
 }
