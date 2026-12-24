@@ -84,3 +84,15 @@ The LDK Server tests need its image, which you build with
 
 `main` is protected. A pull request can be merged once CI passes, it is up to date with `main` and its
 conversations are resolved. It is squashed or rebased, so there are no merge commits.
+
+## Releases
+
+1. Set the new version in `Cargo.toml` and `apps/desktop/package.json`, run `cargo check` to update
+   `Cargo.lock`, and merge that.
+2. Tag the merged commit and push the tag: `git tag v0.1.0 && git push origin v0.1.0`.
+3. GitHub builds the downloads and creates a draft release, which only maintainers can see.
+4. Try the downloads, edit the notes and publish the draft.
+
+`scripts/package-macos.sh aarch64-apple-darwin` builds the same files into `dist` on your own Mac. Use
+`x86_64-apple-darwin` for Intel.
+Never publish those: they contain the names of folders on your Mac, such as your user name.

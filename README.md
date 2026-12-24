@@ -70,16 +70,35 @@ program uses one by the time the node starts, only that port moves, and Boltyard
 | Create and start Bitcoin Core, two LND nodes and one Core Lightning node | 3.4 s |
 | Start the same network again | 1.6 s |
 | App memory, web view included | 92 MB |
-| Disk image | 6.5 MB |
+| Disk image | 5.7 MB |
 
 <sub>Medians on an Apple M4 with 16 GB and macOS 27.2: ten launches with no networks, and three
 networks with their images already downloaded. Containers use memory of their own.</sub>
 
 ## Install
 
-There are no ready-made downloads yet. To build from source you need
-[Docker](https://docs.docker.com/get-docker/), [Rust](https://rustup.rs) 1.90 or newer, Node.js and
-[pnpm](https://pnpm.io). Boltyard is tested on macOS.
+Boltyard needs macOS 14.5 or newer and [Docker](https://docs.docker.com/get-docker/). Get it from
+[Releases](https://github.com/ajaysehwal/boltyard/releases). To see which Mac you have, open the
+Apple menu > About This Mac.
+
+| Download | Apple silicon (M1 or newer) | Intel |
+| --- | --- | --- |
+| App, as a disk image | `Boltyard-<version>-apple-silicon.dmg` | `Boltyard-<version>-intel.dmg` |
+| App, zipped | `Boltyard-<version>-apple-silicon.zip` | `Boltyard-<version>-intel.zip` |
+| Command line | `boltyard-cli-<version>-apple-silicon.tar.gz` | `boltyard-cli-<version>-intel.tar.gz` |
+
+Open the disk image and drag Boltyard to Applications.
+
+**The first time, macOS says that it cannot verify Boltyard**, because Apple has not notarized it. Choose
+Done, then open System Settings > Privacy & Security and choose **Open Anyway**. The same goes for the
+command line. To check a download first, compare the output of `shasum -a 256 <file>` with `SHA256SUMS` in
+the release.
+
+Boltyard never collects data and does not look for updates by itself.
+
+### Build from source
+
+You also need [Rust](https://rustup.rs) 1.90 or newer, Node.js and [pnpm](https://pnpm.io).
 
 ```bash
 git clone https://github.com/ajaysehwal/boltyard.git
@@ -221,7 +240,7 @@ Polar is mature and does more. Boltyard focuses on being small, quick and script
 
 | | Boltyard | Polar 4.0 |
 | --- | --- | --- |
-| Download, macOS on Apple silicon | 6.5 MB | 94 MB |
+| Download, macOS on Apple silicon | 5.7 MB | 94 MB |
 | Built with | Tauri 2, Rust | Electron 13 |
 | Bitcoin Core, LND, Core Lightning | Yes | Yes |
 | Eclair, Lightning Terminal, Taproot Assets | No | Yes |
@@ -235,7 +254,7 @@ Polar is mature and does more. Boltyard focuses on being small, quick and script
 | Export and import | Network file, without node data | Yes |
 | Payment simulations | No | Yes |
 | Tested on | macOS | macOS, Linux, Windows |
-| Ready-made downloads | Not yet | Yes |
+| Ready-made downloads | macOS | macOS, Linux, Windows |
 
 <sub>Checked in December 2026 against Polar 4.0.0 and its source code. Corrections are welcome.</sub>
 
