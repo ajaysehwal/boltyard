@@ -4,7 +4,17 @@ import { api } from "../api";
 import type { Snapshot } from "../bindings/Snapshot";
 import { useAction, useNetwork, usePower, useSnapshots } from "../store";
 import { when } from "../time";
-import { Button, Dialog, DialogForm, Empty, firstFree, IconButton, NameField, sats } from "../ui";
+import {
+  Button,
+  ConfirmButton,
+  Dialog,
+  DialogForm,
+  Empty,
+  firstFree,
+  IconButton,
+  NameField,
+  sats,
+} from "../ui";
 
 const LONGEST_NAME = 32;
 
@@ -154,15 +164,13 @@ function SnapshotRow({
             Restore
           </Button>
           {sure || remove.pending ? (
-            <Button
-              autoFocus
-              variant="danger"
+            <ConfirmButton
               busy={remove.pending}
-              onBlur={() => setSure(false)}
+              onDismiss={() => setSure(false)}
               onClick={() => remove.run([])}
             >
               Delete
-            </Button>
+            </ConfirmButton>
           ) : (
             <>
               <IconButton
