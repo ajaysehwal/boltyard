@@ -7,7 +7,6 @@ import type { LncStatus } from "../bindings/LncStatus";
 import type { NodeState } from "../bindings/NodeState";
 import { useAction, useCopy, useLncSessions } from "../store";
 import { Button, Dialog, DialogForm, Field, IconButton, Row, Section, Segmented, Select } from "../ui";
-import { QrToggle } from "./Qr";
 
 /** Every app uses this one unless told otherwise. */
 const MAILBOX = "mailbox.terminal.lightning.today:443";
@@ -90,7 +89,7 @@ export function LncDialog({ network, node, initial = "list", onClose }: DialogPr
   const back = () => setView("list");
   const title = view === "new" ? `New session for ${node}` : shown ? `Pair ${shown.label} with ${node}` : `Sessions of ${node}`;
   return (
-    <Dialog title={title} size="large" leading={view !== "list" && <IconButton icon={ArrowLeft} label="All sessions" onClick={back} />} onClose={onClose}>
+    <Dialog title={title} size={view === "new" || shown ? "small" : "large"} leading={view !== "list" && <IconButton icon={ArrowLeft} label="All sessions" onClick={back} />} onClose={onClose}>
       {view === "new" ? (
         <NewSession network={network} node={node} onCancel={back} onCreated={(session) => setView({ session })} />
       ) : shown ? (
@@ -272,7 +271,7 @@ function Pairing({ session, onDone }: { session: LncSession; onDone: () => void 
         {phrase ? (
           <>
             <p className="text-muted">Enter this phrase in {label}. It works for one app.</p>
-            <ol aria-label="Pairing phrase" className="grid grid-cols-5 gap-2">
+            <ol aria-label="Pairing phrase" className="grid grid-flow-col grid-cols-2 grid-rows-5 gap-2">
               {phrase.split(" ").map((word, i) => (
                 // A phrase can contain a word twice.
                 <li key={i} className="flex items-baseline gap-2 rounded-md border border-line bg-canvas px-2.5 py-1.5">
@@ -283,12 +282,9 @@ function Pairing({ session, onDone }: { session: LncSession; onDone: () => void 
                 </li>
               ))}
             </ol>
-            <div className="flex flex-wrap items-start gap-2">
-              <Button variant="primary" icon={Copy} onClick={() => copy("Pairing phrase", phrase)}>
-                Copy phrase
-              </Button>
-              <QrToggle label={`QR code with the pairing phrase for ${label}`} value={phrase} />
-            </div>
+            <Button variant="primary" icon={Copy} onClick={() => copy("Pairing phrase", phrase)}>
+              Copy phrase
+            </Button>
             <p role="status" className="flex items-center gap-2.5">
               <LoaderCircle size={15} aria-hidden className="animate-spin text-accent" />
               Waiting for the app, until {clock(new Date(pair_before * 1000))}
