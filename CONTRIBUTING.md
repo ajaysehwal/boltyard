@@ -98,6 +98,5 @@ the people who use Boltyard, not in the code.
 3. GitHub builds the downloads and creates a draft release, which only maintainers can see.
 4. Try the downloads and publish the draft.
 
-`scripts/package-macos.sh aarch64-apple-darwin` builds the same files into `dist` on your own Mac. Use
-`x86_64-apple-darwin` for Intel.
-Never publish those: they contain the names of folders on your Mac, such as your user name.
+`scripts/package-macos.sh` builds the same files into `dist` on your own Mac. Never publish those: they
+contain the names of folders on your Mac, such as your user name.
