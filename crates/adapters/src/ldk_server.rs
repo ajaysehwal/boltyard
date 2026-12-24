@@ -181,13 +181,20 @@ impl LightningNode for LdkNode {
         Ok(())
     }
 
-    async fn open_channel(&self, pubkey: &str, address: &str, capacity_sat: u64) -> Result<()> {
+    async fn open_channel(
+        &self,
+        pubkey: &str,
+        address: &str,
+        capacity_sat: u64,
+        push_sat: u64,
+    ) -> Result<()> {
         let request = OpenChannelRequest {
             node_pubkey: pubkey.into(),
             address: address.into(),
             amount: Some(open_channel_request::Amount::ChannelAmountSats(
                 capacity_sat,
             )),
+            push_to_counterparty_msat: Some(push_sat * 1000),
             announce_channel: true,
             ..Default::default()
         };

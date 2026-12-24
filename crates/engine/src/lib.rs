@@ -10,6 +10,7 @@ mod settings;
 mod snapshots;
 mod state;
 mod store;
+mod templates;
 mod tor;
 mod tunnel;
 
@@ -48,6 +49,7 @@ pub use snapshots::Snapshot;
 use snapshots::SnapshotStore;
 pub use state::{Event, MovedPort, NetworkState, NetworkSummary, NodeState, NodeStatus};
 use store::Store;
+pub use templates::{PlannedChannel, SetupProgress, Template, TemplateNode};
 pub use tor::Tor;
 pub use tunnel::Tunnel;
 
@@ -1187,20 +1189,7 @@ impl Engine {
     /// Sends coins to a node, confirms them, and waits until the node can see them.
     pub async fn fund(&self, network: &str, node: &str, amount_sat: u64) -> Result<()> {
         let spec = self.store.load(network)?;
-        let (chain, target) = tokio::try_join!(self.chain(&spec), self.node(&spec, node))?;
-        let before = target.balance().await?.onchain_sat;
-        chain.send(&target.new_address().await?, amount_sat).await?;
-        let height = chain.mine(CONFIRMATIONS).await?;
-        wait_for(
-            &format!("{node} to see its deposit"),
-            SETTLE_TIMEOUT,
-            || async {
-                let (synced, balance) =
-                    tokio::try_join!(is_synced(&*target, height), target.balance())?;
-                Ok(synced.filter(|()| balance.onchain_sat >= before + amount_sat))
-            },
-        )
-        .await
+        self.fund_all(&spec, &[node], amount_sat).await
     }
 
     /// Opens a channel, confirms it, and waits until both ends can use it.
@@ -1211,60 +1200,16 @@ impl Engine {
         to: &str,
         capacity_sat: u64,
     ) -> Result<Channel> {
-        if from == to {
-            return Err(Error::invalid("a node cannot open a channel to itself"));
-        }
         let spec = self.store.load(network)?;
-        let (chain, source, target) = tokio::try_join!(
-            self.chain(&spec),
-            self.node(&spec, from),
-            self.node(&spec, to)
-        )?;
-        let height = chain.height().await?;
-        wait_for("both ends to sync", SETTLE_TIMEOUT, || async {
-            let (ours, theirs) =
-                tokio::try_join!(is_synced(&*source, height), is_synced(&*target, height))?;
-            Ok(ours.and(theirs))
-        })
-        .await?;
-        let pubkey = target.info().await?.pubkey;
-        let known = source.channels().await?;
-        let address = self.peer_address(network, spec.node(from)?, to).await?;
-        source.open_channel(&pubkey, &address, capacity_sat).await?;
-
-        // Mining before the funding transaction is broadcast would confirm nothing.
-        let outpoint = wait_for("the funding transaction", SETTLE_TIMEOUT, || async {
-            let opened = source.channels().await?.into_iter().find(|c| {
-                c.funding_outpoint.is_some()
-                    && known
-                        .iter()
-                        .all(|k| k.funding_outpoint != c.funding_outpoint)
-            });
-            let Some(outpoint) = opened.and_then(|c| c.funding_outpoint) else {
-                return Ok(None);
-            };
-            let txid = outpoint.split(':').next().unwrap_or_default();
-            let broadcast = chain.mempool().await?.iter().any(|t| t == txid);
-            Ok(broadcast.then_some(outpoint))
-        })
-        .await?;
-        chain.mine(CONFIRMATIONS).await?;
-
-        wait_for(
-            "both ends to activate the channel",
-            SETTLE_TIMEOUT,
-            || async {
-                let active = |channels: Vec<Channel>| {
-                    channels.into_iter().find(|c| {
-                        c.funding_outpoint.as_ref() == Some(&outpoint)
-                            && c.state == ChannelState::Active
-                    })
-                };
-                let (ours, theirs) = tokio::try_join!(source.channels(), target.channels())?;
-                Ok(active(theirs).and(active(ours)))
-            },
-        )
-        .await
+        let channel = PlannedChannel {
+            from: from.into(),
+            to: to.into(),
+            capacity_sat,
+            push_sat: 0,
+        };
+        templates::validate(&spec, std::slice::from_ref(&channel))?;
+        let mut opened = self.open_channels(&spec, &[&channel]).await?;
+        Ok(opened.remove(0))
     }
 
     /// Closes a channel by its funding outpoint and confirms the closing transaction.

@@ -79,9 +79,21 @@ pub trait LightningNode: Send + Sync {
     async fn balance(&self) -> Result<Balance>;
     async fn new_address(&self) -> Result<String>;
     async fn connect_peer(&self, pubkey: &str, address: &str) -> Result<()>;
-    /// Starts opening a channel. It becomes usable only after confirmations.
-    async fn open_channel(&self, pubkey: &str, address: &str, capacity_sat: u64) -> Result<()>;
+    /// Starts opening a channel, of which `push_sat` belong to the other node from the start. It
+    /// becomes usable only after confirmations.
+    async fn open_channel(
+        &self,
+        pubkey: &str,
+        address: &str,
+        capacity_sat: u64,
+        push_sat: u64,
+    ) -> Result<()>;
     async fn channels(&self) -> Result<Vec<Channel>>;
+    /// Whether payments can be sent through a channel anywhere in the network, because this node
+    /// has heard of it and of the fees on both sides. True if the implementation cannot tell.
+    async fn knows_channel(&self, _short_id: &str) -> Result<bool> {
+        Ok(true)
+    }
     async fn close_channel(&self, channel: &Channel, force: bool) -> Result<()>;
     async fn create_invoice(&self, amount_msat: u64, memo: &str) -> Result<Invoice>;
     /// Creates an invoice whose payment waits for [`LightningNode::settle_invoice`] or

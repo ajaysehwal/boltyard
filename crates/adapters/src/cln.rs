@@ -284,9 +284,15 @@ impl LightningNode for ClnNode {
         self.call("connect", params).await.map(drop)
     }
 
-    async fn open_channel(&self, pubkey: &str, address: &str, capacity_sat: u64) -> Result<()> {
+    async fn open_channel(
+        &self,
+        pubkey: &str,
+        address: &str,
+        capacity_sat: u64,
+        push_sat: u64,
+    ) -> Result<()> {
         self.connect_peer(pubkey, address).await?;
-        let params = json!({ "id": pubkey, "amount": capacity_sat });
+        let params = json!({ "id": pubkey, "amount": capacity_sat, "push_msat": push_sat * 1000 });
         self.call("fundchannel", params).await.map(drop)
     }
 
@@ -317,6 +323,12 @@ impl LightningNode for ClnNode {
                 }
             })
             .collect())
+    }
+
+    async fn knows_channel(&self, short_id: &str) -> Result<bool> {
+        let params = json!({ "short_channel_id": short_id });
+        // One entry for each side that has told its fees.
+        Ok(array(&self.call("listchannels", params).await?["channels"]).len() == 2)
     }
 
     async fn close_channel(&self, channel: &Channel, force: bool) -> Result<()> {

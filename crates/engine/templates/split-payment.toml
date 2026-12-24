@@ -1,0 +1,14 @@
+title = "Split payment"
+description = "Two routes from Alice to Dave. A payment above 500,000 sat has to use both."
+node = [
+  { name = "alice", kind = "lnd", at = [0, 1] },
+  { name = "bob", kind = "lnd", at = [1, 0] },
+  { name = "carol", kind = "lnd", at = [1, 2] },
+  { name = "dave", kind = "lnd", at = [2, 1] },
+]
+channel = [
+  { from = "alice", to = "bob", capacity_sat = 500_000 },
+  { from = "alice", to = "carol", capacity_sat = 500_000 },
+  { from = "bob", to = "dave", capacity_sat = 500_000 },
+  { from = "carol", to = "dave", capacity_sat = 500_000 },
+]

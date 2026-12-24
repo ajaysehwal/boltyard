@@ -17,6 +17,9 @@ pub enum Error {
     /// A node did not answer, usually because it is still starting.
     #[error("{node} is unreachable: {message}")]
     Unreachable { node: String, message: String },
+    /// One step of something larger went wrong.
+    #[error("{step} failed: {source}")]
+    Step { step: String, source: Box<Error> },
     #[error("timed out waiting for {0}")]
     Timeout(String),
     #[error("{context}: {source}")]
