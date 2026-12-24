@@ -36,6 +36,7 @@ import {
   RemoveNodeDialog,
   RenameNodeDialog,
 } from "./components/Dialogs";
+import { ChangelogDialog } from "./components/Changelog";
 import { Dock, type DockTab, sameTab } from "./components/Dock";
 import { ChannelInspector, type InspectorTab, NodeInspector } from "./components/Inspector";
 import { LncDialog } from "./components/Lnc";
@@ -46,6 +47,7 @@ import { RouteBar } from "./components/Payments";
 import { Quitting } from "./components/Quitting";
 import { Settings } from "./components/Settings";
 import { Sidebar } from "./components/Sidebar";
+import { version } from "./changelog";
 import { links, type Position } from "./graph";
 import { themes, usePreferences } from "./preferences";
 import {
@@ -65,6 +67,9 @@ export function App() {
   const [picked, setPicked] = useStored<string | null>("network", null);
   const [{ sidebar, mineBlocks }, update] = usePreferences();
   const [settings, setSettings] = useState(false);
+  const [changelog, setChangelog] = useState(false);
+  /** The version that ran last, so that an update can show what changed. */
+  const [lastVersion, setLastVersion] = useStored<string | null>("version", null);
   const [creating, setCreating] = useState<{ source?: string }>();
   const [deleting, setDeleting] = useState<string>();
   const [menu, setMenu] = useState<{ network: string; at: Position }>();
@@ -95,6 +100,13 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [sidebar, update]);
 
+  useEffect(() => {
+    if (lastVersion === version) return;
+    // Not on the very first launch, when nothing is new compared to before.
+    if (lastVersion) setChangelog(true);
+    setLastVersion(version);
+  }, [lastVersion, setLastVersion]);
+
   const all = networks.data ?? [];
   const current = all.find((n) => n.name === picked) ?? all[0];
   const goTo = (name: string) => {
@@ -105,6 +117,7 @@ export function App() {
     { group: "Networks", label: "New network", run: () => setCreating({}) },
     ...all.map((n) => ({ group: "Networks", label: `Go to ${n.name}`, run: () => goTo(n.name) })),
     { group: "Application", label: "Settings", run: () => setSettings(true) },
+    { group: "Application", label: "What's new", run: () => setChangelog(true) },
     ...themes.map((t) => ({
       group: "Application",
       label: `Use ${t} theme`,
@@ -150,6 +163,7 @@ export function App() {
         }
         onCreate={() => setCreating({})}
         onSettings={() => setSettings(true)}
+        onChangelog={() => setChangelog(true)}
       />
       {settings && <Settings />}
       {/* Hidden rather than removed behind the settings, so open terminals keep running. */}
@@ -212,6 +226,7 @@ export function App() {
           }}
         />
       )}
+      {changelog && <ChangelogDialog onClose={() => setChangelog(false)} />}
       {deleting && <DeleteDialog network={deleting} onClose={() => setDeleting(undefined)} />}
       {menu && menuNetwork && (
         <Menu
