@@ -293,7 +293,7 @@ dependencies = [
 
 [[package]]
 name = "boltyard-adapters"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -310,7 +310,7 @@ dependencies = [
 
 [[package]]
 name = "boltyard-cli"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "anyhow",
  "boltyard-core",
@@ -325,7 +325,7 @@ dependencies = [
 
 [[package]]
 name = "boltyard-core"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "async-trait",
  "serde",
@@ -336,7 +336,7 @@ dependencies = [
 
 [[package]]
 name = "boltyard-desktop"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "boltyard-core",
  "boltyard-engine",
@@ -349,7 +349,7 @@ dependencies = [
 
 [[package]]
 name = "boltyard-engine"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "async-trait",
  "boltyard-adapters",
@@ -367,7 +367,7 @@ dependencies = [
 
 [[package]]
 name = "boltyard-runtime"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "bollard",
  "boltyard-core",
