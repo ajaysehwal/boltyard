@@ -1,5 +1,12 @@
-import { LoaderCircle, Plus, Settings as SettingsIcon, TriangleAlert } from "lucide-react";
+import {
+  LoaderCircle,
+  Plus,
+  ScrollText,
+  Settings as SettingsIcon,
+  TriangleAlert,
+} from "lucide-react";
 import type { NetworkSummary } from "../bindings/NetworkSummary";
+import { version } from "../changelog";
 import type { Position } from "../graph";
 import { usePreferences } from "../preferences";
 import type { Change } from "../store";
@@ -17,6 +24,7 @@ interface Props {
   onMenu: (name: string, at: Position) => void;
   onCreate: () => void;
   onSettings: () => void;
+  onChangelog: () => void;
 }
 
 const item = (selected: boolean) =>
@@ -32,6 +40,7 @@ export function Sidebar({
   onMenu,
   onCreate,
   onSettings,
+  onChangelog,
 }: Props) {
   const [{ sidebar }] = usePreferences();
   return (
@@ -103,7 +112,12 @@ export function Sidebar({
             );
           })}
         </ul>
-        <div className="border-t border-line p-2">
+        <div className="flex flex-col gap-0.5 border-t border-line p-2">
+          <button type="button" onClick={onChangelog} className={item(false)}>
+            <ScrollText size={15} strokeWidth={1.75} aria-hidden />
+            <span className="flex-1">What's new</span>
+            <span className="tabular-nums">v{version}</span>
+          </button>
           <button
             type="button"
             aria-current={settings}

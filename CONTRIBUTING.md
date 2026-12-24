@@ -87,11 +87,16 @@ conversations are resolved. It is squashed or rebased, so there are no merge com
 
 ## Releases
 
-1. Set the new version in `Cargo.toml` and `apps/desktop/package.json`, run `cargo check` to update
-   `Cargo.lock`, and merge that.
-2. Tag the merged commit and push the tag: `git tag v0.1.0 && git push origin v0.1.0`.
+Every version has a file in `changelog`, such as `changelog/0.0.1.md`. The app shows them under **What's
+new**, and opens that by itself after an update. The file is also the text of the GitHub release. Write the
+date on the first line, then `##` headings and `-` lists, with every item on one line. Say what changed for
+the people who use Boltyard, not in the code.
+
+1. Set the new version in `Cargo.toml` and `apps/desktop/package.json`, add its changelog, run
+   `cargo check` to update `Cargo.lock`, and merge that. A test checks that the versions match.
+2. Tag the merged commit and push the tag, such as `git tag v0.0.1 && git push origin v0.0.1`.
 3. GitHub builds the downloads and creates a draft release, which only maintainers can see.
-4. Try the downloads, edit the notes and publish the draft.
+4. Try the downloads and publish the draft.
 
 `scripts/package-macos.sh aarch64-apple-darwin` builds the same files into `dist` on your own Mac. Use
 `x86_64-apple-darwin` for Intel.
