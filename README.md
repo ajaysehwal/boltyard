@@ -139,7 +139,10 @@ boltyard restore demo funded --yes      # as often as needed
 boltyard snapshots demo                 # names, dates and sizes
 ```
 
-- Both commands stop running nodes for a moment and start them again, which takes a few seconds.
+In the app, right-click a network and choose **Save snapshot** or **Snapshots**. The app also saves where the
+nodes are on the canvas, and offers to save the current state before a restore.
+
+- Saving and restoring stop running nodes for a moment and start them again, which takes a few seconds.
 - A restore brings back every node, also its version and settings. If it cannot copy the data, the network
   stays as it is and keeps running.
 - The block height can be one higher afterwards, because every start mines a block.

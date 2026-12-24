@@ -9,18 +9,20 @@ import {
   Table2,
   Unplug,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
 import { api } from "../api";
 import type { LncAccess } from "../bindings/LncAccess";
 import type { LncSession } from "../bindings/LncSession";
 import type { LncStatus } from "../bindings/LncStatus";
 import type { NodeState } from "../bindings/NodeState";
 import { useAction, useCopy, useLncSessions } from "../store";
+import { clock, when } from "../time";
 import {
   Button,
   ConfirmButton,
   Dialog,
   DialogForm,
+  Empty,
   Field,
   IconButton,
   Row,
@@ -43,14 +45,6 @@ const statuses: Record<LncStatus, { label: string; dot: string }> = {
 };
 
 const isOpen = (s: LncSession) => s.ended_at === null;
-
-const clock = (at: Date) => at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-/** Seconds since 1970 as a time if that was today, otherwise as a date. */
-function when(seconds: number) {
-  const at = new Date(seconds * 1000);
-  if (at.toDateString() === new Date().toDateString()) return `Today, ${clock(at)}`;
-  return at.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
-}
 
 interface Props {
   network: string;
@@ -250,12 +244,6 @@ function Sessions({ network, node, sessions, error, onNew, onPair, onClose }: Se
     </>
   );
 }
-
-const Empty = ({ children }: { children: ReactNode }) => (
-  <p className="grid h-full place-items-center px-16 text-center break-words text-muted select-text">
-    {children}
-  </p>
-);
 
 function SessionRow({
   network,

@@ -15,6 +15,7 @@ import type { NodeKind } from "./bindings/NodeKind";
 import type { NodeSpec } from "./bindings/NodeSpec";
 import type { Payment } from "./bindings/Payment";
 import type { Route } from "./bindings/Route";
+import type { Snapshot } from "./bindings/Snapshot";
 import type { Tor } from "./bindings/Tor";
 import type { Tunnel } from "./bindings/Tunnel";
 
@@ -82,6 +83,17 @@ export const api = {
     invoke<LncSession>("add_lnc_session", { network, node, session }),
   revokeLncSession: (network: string, node: string, id: string) =>
     invoke<void>("revoke_lnc_session", { network, node, id }),
+  /** Newest first. */
+  snapshots: (network: string) => invoke<Snapshot[]>("snapshots", { network }),
+  saveSnapshot: (network: string, name: string, layout: string) =>
+    invoke<Snapshot>("save_snapshot", { network, name, layout }),
+  /** Returns the layout it was saved with. Snapshots from the command line have none. */
+  restoreSnapshot: (network: string, name: string) =>
+    invoke<string | null>("restore_snapshot", { network, name }),
+  renameSnapshot: (network: string, from: string, to: string) =>
+    invoke<void>("rename_snapshot", { network, from, to }),
+  removeSnapshot: (network: string, name: string) =>
+    invoke<void>("remove_snapshot", { network, name }),
   credentials: (network: string, node: string) =>
     invoke<Credential[]>("credentials", { network, node }),
   images: () => invoke<ImageSettings[]>("images"),

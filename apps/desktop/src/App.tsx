@@ -1,8 +1,10 @@
 import {
+  Camera,
   Command as CommandIcon,
   CopyPlus,
   Globe,
   GlobeOff,
+  History,
   Pencil,
   Pickaxe,
   Play,
@@ -47,9 +49,11 @@ import { type Action, Palette } from "./components/Palette";
 import { RouteBar } from "./components/Payments";
 import { Quitting } from "./components/Quitting";
 import { Settings } from "./components/Settings";
+import { SnapshotsDialog, type SnapshotsView } from "./components/Snapshots";
 import { Sidebar } from "./components/Sidebar";
 import { version } from "./changelog";
 import { links, type Position } from "./graph";
+import { useRestoredLayouts } from "./layout";
 import { themes, usePreferences } from "./preferences";
 import {
   useAction,
@@ -74,6 +78,7 @@ export function App() {
   const [lastVersion, setLastVersion] = useStored<string | null>("version", null);
   const [creating, setCreating] = useState<{ source?: string }>();
   const [deleting, setDeleting] = useState<string>();
+  const [snapshots, setSnapshots] = useState<{ network: string; initial: SnapshotsView }>();
   const [menu, setMenu] = useState<{ network: string; at: Position }>();
   const power = usePower();
   const refresh = useRefresh();
@@ -149,6 +154,22 @@ export function App() {
               { label: "Stop", icon: Square, tone: "danger", run: () => power.down.run([name]) },
             ]
           : [{ label: "Start", icon: Play, tone: "ok", run: () => power.up.run([name]) }],
+      [
+        ...(busy
+          ? []
+          : [
+              {
+                label: "Save snapshot…",
+                icon: Camera,
+                run: () => setSnapshots({ network: name, initial: "save" }),
+              },
+            ]),
+        {
+          label: "Snapshots…",
+          icon: History,
+          run: () => setSnapshots({ network: name, initial: "list" }),
+        },
+      ],
       [{ label: "Duplicate…", icon: CopyPlus, run: () => setCreating({ source: name }) }],
       busy ? [] : [{ label: "Delete…", icon: Trash2, danger: true, run: () => setDeleting(name) }],
     ];
@@ -200,6 +221,7 @@ export function App() {
             refresh={refresh}
             onPalette={() => setPalette(true)}
             onDelete={setDeleting}
+            onSnapshots={setSnapshots}
           />
         ) : networks.isPending ? (
           <main className="flex-1">
@@ -235,6 +257,7 @@ export function App() {
       )}
       {changelog && <ChangelogDialog onClose={() => setChangelog(false)} />}
       {deleting && <DeleteDialog network={deleting} onClose={() => setDeleting(undefined)} />}
+      {snapshots && <SnapshotsDialog {...snapshots} onClose={() => setSnapshots(undefined)} />}
       {menu && menuNetwork && (
         <Menu
           label={menu.network}
@@ -283,9 +306,18 @@ interface WorkspaceProps {
   onActions: (actions: Action[]) => void;
   onPalette: () => void;
   onDelete: (network: string) => void;
+  onSnapshots: (open: { network: string; initial: SnapshotsView }) => void;
 }
 
-function Workspace({ name, offline, refresh, onActions, onPalette, onDelete }: WorkspaceProps) {
+function Workspace({
+  name,
+  offline,
+  refresh,
+  onActions,
+  onPalette,
+  onDelete,
+  onSnapshots,
+}: WorkspaceProps) {
   const { data: network, error } = useNetwork(name);
   const problem = offline ?? (network || !error ? undefined : String(error));
   const [selection, setSelection] = useState<Selection>();
@@ -348,6 +380,7 @@ function Workspace({ name, offline, refresh, onActions, onPalette, onDelete }: W
   );
   const changing = change(name);
   const busy = !!changing;
+  const layouts = useRestoredLayouts();
   const node = selection?.type === "node" ? nodes.find((n) => n.name === selection.id) : undefined;
   const allLinks = network ? links(network) : [];
   const link =
@@ -483,9 +516,19 @@ function Workspace({ name, offline, refresh, onActions, onPalette, onDelete }: W
             : []),
         ]),
       { group: name, label: "Add node", run: () => setTray(true) },
+      {
+        group: name,
+        label: "Save snapshot",
+        run: () => onSnapshots({ network: name, initial: "save" }),
+      },
+      {
+        group: name,
+        label: "Snapshots",
+        run: () => onSnapshots({ network: name, initial: "list" }),
+      },
       { group: name, label: "Delete network", run: () => onDelete(name) },
     ]);
-  }, [name, running, nodeNames, onActions, onDelete, up, down, mine]);
+  }, [name, running, nodeNames, onActions, onDelete, onSnapshots, up, down, mine]);
 
   return (
     <main className="flex min-w-0 flex-1 flex-col">
@@ -521,7 +564,11 @@ function Workspace({ name, offline, refresh, onActions, onPalette, onDelete }: W
             Mine {mineBlocks <= 1 ? "block" : `${sats(mineBlocks)} blocks`}
           </Button>
         )}
-        {changing === "stopping" || (running && !busy) ? (
+        {changing === "saving" || changing === "restoring" ? (
+          <Button busy className="capitalize">
+            {changing}
+          </Button>
+        ) : changing === "stopping" || (running && !busy) ? (
           <Button icon={Square} tone="danger" busy={busy} onClick={() => down.run([name])}>
             Stop
           </Button>
@@ -568,6 +615,7 @@ function Workspace({ name, offline, refresh, onActions, onPalette, onDelete }: W
           {route && <RouteBar route={route} onClose={() => setShown(undefined)} />}
           {network && (
             <Canvas
+              key={layouts}
               ref={canvas}
               network={network}
               selection={selection}

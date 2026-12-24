@@ -117,10 +117,12 @@ async fn a_network_can_go_back_again_and_again() {
         pay(engine, network, "alice", "bob", 100_000).await?;
         let before = settled(engine, network, 100_000).await?;
 
-        let snapshot = engine.save_snapshot(network, "funded").await?;
+        let snapshot = engine
+            .save_snapshot(network, "funded", Some("mine".into()))
+            .await?;
         assert!(snapshot.size_bytes > 1_000_000, "{snapshot:?}");
         assert_eq!(engine.snapshots(network)?, [snapshot]);
-        assert!(engine.save_snapshot(network, "funded").await.is_err());
+        assert!(engine.save_snapshot(network, "funded", None).await.is_err());
         let after = engine.state(network).await?;
         assert_eq!(essence(&after), essence(&before), "saving changes nothing");
         assert_eq!(ports(&after), ports(&before));
@@ -129,7 +131,8 @@ async fn a_network_can_go_back_again_and_again() {
         pay(engine, network, "alice", "bob", 250_000).await?;
         engine.add_node(network, NodeSpec::new("carol", NodeKind::Lnd))?;
         engine.start_node(network, "carol").await?;
-        engine.restore_snapshot(network, "funded").await?;
+        let layout = engine.restore_snapshot(network, "funded").await?;
+        assert_eq!(layout.as_deref(), Some("mine"));
         let first = engine.state(network).await?;
         assert_eq!(essence(&first), essence(&before));
         assert_eq!(ports(&first), ports(&before), "saved addresses stay valid");
@@ -171,7 +174,7 @@ async fn a_failed_restore_changes_nothing() {
     let nodes = [(NodeKind::Lnd, 1)];
     with_network("damaged", &nodes, async |engine, network, _| {
         engine.up(network).await?;
-        engine.save_snapshot(network, "one").await?;
+        engine.save_snapshot(network, "one", None).await?;
         engine.rename_snapshot(network, "one", "damaged").await?;
         engine.fund(network, "alice", 1_000_000).await?;
         let (before, spec) = (engine.state(network).await?, engine.spec(network)?);
@@ -209,7 +212,7 @@ async fn a_node_comes_back_with_its_old_name_and_settings() {
         engine.add_node(network, NodeSpec::new("bob", NodeKind::Lnd))?;
         let pubkey = |s: NetworkState| s.nodes[1].info.clone().unwrap().pubkey;
         let before = pubkey(engine.state(network).await?);
-        engine.save_snapshot(network, "start").await?;
+        engine.save_snapshot(network, "start", None).await?;
         let state = engine.state(network).await?;
         assert_eq!(state.nodes[2].status, NodeStatus::Stopped);
 

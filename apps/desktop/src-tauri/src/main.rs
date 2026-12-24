@@ -15,7 +15,7 @@ use boltyard_core::{
 };
 use boltyard_engine::{
     Engine, ImageSettings, LncSession, NetworkState, NetworkSummary, NewLncSession, Route,
-    Terminal, TerminalInput, Tor, Tunnel, default_home,
+    Snapshot, Terminal, TerminalInput, Tor, Tunnel, default_home,
 };
 use futures_util::StreamExt;
 use tauri::{
@@ -326,6 +326,76 @@ async fn revoke_lnc_session(
     app.engine(&handle)
         .await?
         .revoke_lnc_session(&network, &node, &id)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn snapshots(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+) -> CommandResult<Vec<Snapshot>> {
+    app.engine(&handle)
+        .await?
+        .snapshots(&network)
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn save_snapshot(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    name: String,
+    layout: Option<String>,
+) -> CommandResult<Snapshot> {
+    app.engine(&handle)
+        .await?
+        .save_snapshot(&network, &name, layout)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn restore_snapshot(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    name: String,
+) -> CommandResult<Option<String>> {
+    app.engine(&handle)
+        .await?
+        .restore_snapshot(&network, &name)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn rename_snapshot(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    from: String,
+    to: String,
+) -> CommandResult<()> {
+    app.engine(&handle)
+        .await?
+        .rename_snapshot(&network, &from, &to)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn remove_snapshot(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    name: String,
+) -> CommandResult<()> {
+    app.engine(&handle)
+        .await?
+        .remove_snapshot(&network, &name)
         .await
         .map_err(message)
 }
@@ -819,6 +889,11 @@ fn main() {
             lnc_sessions,
             add_lnc_session,
             revoke_lnc_session,
+            snapshots,
+            save_snapshot,
+            restore_snapshot,
+            rename_snapshot,
+            remove_snapshot,
             pull,
             credentials,
             open_terminal,

@@ -8,6 +8,7 @@ import type { NetworkState } from "./bindings/NetworkState";
 import type { NewLncSession } from "./bindings/NewLncSession";
 import type { NodeKind } from "./bindings/NodeKind";
 import type { Route } from "./bindings/Route";
+import type { Snapshot } from "./bindings/Snapshot";
 
 /** Fake data so the UI can be worked on in a plain browser. Never part of a release build. */
 const random = (seed: string, alphabet: string, length: number) => {
@@ -193,6 +194,12 @@ let holds = [
   held(2_500_000, "Deposit for the spring workshop", "held", false),
 ];
 
+let snapshots: (Snapshot & { layout?: string })[] = [
+  { name: "force-close-ready", created_at: past(1), size_bytes: 24_300_000 },
+  { name: "channels-open", created_at: past(3), size_bytes: 21_800_000 },
+  { name: "funded", created_at: past(52), size_bytes: 19_600_000 },
+];
+
 let networks = [
   { name: "demo", nodes: 4, running: 4, error: null },
   { name: "staging", nodes: 4, running: 0, error: null },
@@ -217,6 +224,24 @@ mockIPC(
       const { name, node } = (args as { spec: NetworkSpec }).spec;
       networks.push({ name, nodes: node.length, running: 0, error: null });
     }
+    if (cmd === "snapshots") return picked === networks[0] ? snapshots : [];
+    if (cmd === "save_snapshot") {
+      const { name, layout } = args as { name: string; layout: string };
+      const saved = { name, created_at: past(0), size_bytes: 25_100_000, layout };
+      return new Promise((done) =>
+        setTimeout(() => done(((snapshots = [saved, ...snapshots]), saved)), 2500),
+      );
+    }
+    if (cmd === "restore_snapshot") {
+      const saved = snapshots.find((s) => s.name === (args as { name: string }).name);
+      return new Promise((done) => setTimeout(() => done(saved?.layout ?? null), 2500));
+    }
+    if (cmd === "rename_snapshot") {
+      const { from, to } = args as { from: string; to: string };
+      snapshots = snapshots.map((s) => (s.name === from ? { ...s, name: to } : s));
+    }
+    if (cmd === "remove_snapshot")
+      snapshots = snapshots.filter((s) => s.name !== (args as { name: string }).name);
     if (cmd === "payments") return payments;
     if (cmd === "pay_invoice") return { ...payments[0], held: false };
     if (cmd === "hold_invoices")

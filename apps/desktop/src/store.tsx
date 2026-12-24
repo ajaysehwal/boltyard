@@ -11,6 +11,7 @@ import {
 } from "react";
 import { api, onEvent } from "./api";
 import type { NodeKind } from "./bindings/NodeKind";
+import { packLayout, unpackLayout } from "./layout";
 import { portName } from "./ports";
 
 interface Toast {
@@ -131,6 +132,9 @@ export const useHoldInvoices = (network: string, node: string) =>
     refetchInterval: 2000,
   });
 
+export const useSnapshots = (network: string) =>
+  useQuery({ queryKey: ["snapshots", network], queryFn: () => api.snapshots(network) });
+
 export const useVersions = (kind: NodeKind) =>
   useQuery({
     queryKey: ["versions", kind],
@@ -223,7 +227,7 @@ export function useRefresh() {
   return { pending: isPending, run: mutate };
 }
 
-export type Change = "starting" | "stopping" | "restarting";
+export type Change = "starting" | "stopping" | "restarting" | "saving" | "restoring";
 
 const named = (call: (network: string) => Promise<void>) => (network: string) =>
   call(network).then(() => network);
@@ -232,7 +236,16 @@ const restart = async (network: string) => {
   await api.up(network);
 };
 
-/** Starts and stops networks. Every part of the app sees what is in progress, wherever it began. */
+const save = (network: string, name: string) =>
+  api.saveSnapshot(network, name, packLayout(network));
+const restore = async (network: string, name: string, saveFirst?: string) => {
+  if (saveFirst) await save(network, saveFirst);
+  const layout = await api.restoreSnapshot(network, name);
+  if (layout) unpackLayout(network, layout);
+  return `${network} is back to ${name}`;
+};
+
+/** Starts, stops, saves and restores networks. Every part of the app sees what is in progress, wherever it began. */
 export function usePower() {
   const pending = useMutationState({
     filters: { mutationKey: ["power"], status: "pending" },
@@ -248,6 +261,8 @@ export function usePower() {
       "power",
       "restarting" satisfies Change,
     ]),
+    save: useAction(save, ({ name }) => `${name} saved`, ["power", "saving" satisfies Change]),
+    restore: useAction(restore, (text) => text, ["power", "restoring" satisfies Change]),
     /** What a network is in the middle of, if anything. */
     change: (network: string) => pending.find((p) => p.network === network)?.change,
   };
