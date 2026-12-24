@@ -94,7 +94,7 @@ impl Driver for LdkServer {
         let macaroon = String::from_utf8(macaroon).map_err(|e| Error::node(name, e))?;
         let address = format!("127.0.0.1:{}", access.host_port(GRPC_PORT)?);
         let client = LdkServerClient::new(address, macaroon.trim().to_owned(), &cert)
-            .map_err(|e| Error::node(name, e))?;
+            .map_err(|e| Error::unreachable(name, e))?;
         let node = LdkNode {
             name: name.into(),
             client,
