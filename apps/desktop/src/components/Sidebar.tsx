@@ -22,11 +22,25 @@ interface Props {
 const item = (selected: boolean) =>
   `flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left ${selected ? "bg-hover font-medium" : "text-muted hover:bg-hover/60 hover:text-text"}`;
 
-export function Sidebar({ networks, selected, settings, menu, change, onSelect, onMenu, onCreate, onSettings }: Props) {
+export function Sidebar({
+  networks,
+  selected,
+  settings,
+  menu,
+  change,
+  onSelect,
+  onMenu,
+  onCreate,
+  onSettings,
+}: Props) {
   const [{ sidebar }] = usePreferences();
   return (
     // The content keeps its width while the outer box closes, so nothing reflows as it slides.
-    <nav aria-label="Main" inert={!sidebar} className={`shrink-0 overflow-hidden bg-surface transition-[width] duration-200 ${sidebar ? "w-56" : "w-0"}`}>
+    <nav
+      aria-label="Main"
+      inert={!sidebar}
+      className={`shrink-0 overflow-hidden bg-surface transition-[width] duration-200 ${sidebar ? "w-56" : "w-0"}`}
+    >
       <div className="flex h-full w-56 flex-col border-r border-line">
         {/* Leaves room for the macOS window buttons, which sit on top of the page. */}
         <div data-tauri-drag-region className="h-12 shrink-0" />
@@ -48,16 +62,35 @@ export function Sidebar({ networks, selected, settings, menu, change, onSelect, 
                     e.preventDefault();
                     // The keyboard opens it without a position.
                     const box = e.currentTarget.getBoundingClientRect();
-                    onMenu(n.name, e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : { x: box.left + 24, y: box.bottom });
+                    onMenu(
+                      n.name,
+                      e.clientX || e.clientY
+                        ? { x: e.clientX, y: e.clientY }
+                        : { x: box.left + 24, y: box.bottom },
+                    );
                   }}
                   className={`${item(current)} ${menu === n.name ? "ring-1 ring-line-strong ring-inset" : ""}`}
                 >
                   {changing ? (
-                    <LoaderCircle size={12} role="img" aria-label={changing} className="-mx-0.5 shrink-0 animate-spin text-accent" />
+                    <LoaderCircle
+                      size={12}
+                      role="img"
+                      aria-label={changing}
+                      className="-mx-0.5 shrink-0 animate-spin text-accent"
+                    />
                   ) : n.error ? (
-                    <TriangleAlert size={12} role="img" aria-label="Cannot be read" className="-mx-0.5 shrink-0 text-danger" />
+                    <TriangleAlert
+                      size={12}
+                      role="img"
+                      aria-label="Cannot be read"
+                      className="-mx-0.5 shrink-0 text-danger"
+                    />
                   ) : (
-                    <StatusDot status={n.running === 0 ? "stopped" : n.running < n.nodes ? "starting" : "running"} />
+                    <StatusDot
+                      status={
+                        n.running === 0 ? "stopped" : n.running < n.nodes ? "starting" : "running"
+                      }
+                    />
                   )}
                   <span className="flex-1 truncate">{n.name}</span>
                   {!n.error && (
@@ -71,7 +104,12 @@ export function Sidebar({ networks, selected, settings, menu, change, onSelect, 
           })}
         </ul>
         <div className="border-t border-line p-2">
-          <button type="button" aria-current={settings} onClick={onSettings} className={item(settings)}>
+          <button
+            type="button"
+            aria-current={settings}
+            onClick={onSettings}
+            className={item(settings)}
+          >
             <SettingsIcon size={15} strokeWidth={1.75} aria-hidden />
             Settings
           </button>

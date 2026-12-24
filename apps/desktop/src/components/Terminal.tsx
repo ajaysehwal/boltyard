@@ -27,7 +27,15 @@ function readTheme(probe: HTMLElement): ITheme {
   };
 }
 
-export default function Terminal({ network, node, active }: { network: string; node: string; active: boolean }) {
+export default function Terminal({
+  network,
+  node,
+  active,
+}: {
+  network: string;
+  node: string;
+  active: boolean;
+}) {
   const view = useRef<HTMLDivElement>(null);
   const probe = useRef<HTMLSpanElement>(null);
   const xterm = useRef<Xterm>(null);
@@ -35,7 +43,13 @@ export default function Terminal({ network, node, active }: { network: string; n
   useEffect(() => {
     if (!view.current || !probe.current) return;
     const colors = probe.current;
-    const term = new Xterm({ fontFamily: "ui-monospace, 'SF Mono', Menlo, 'Cascadia Code', monospace", fontSize: 12.5, lineHeight: 1.25, cursorBlink: true, theme: readTheme(colors) });
+    const term = new Xterm({
+      fontFamily: "ui-monospace, 'SF Mono', Menlo, 'Cascadia Code', monospace",
+      fontSize: 12.5,
+      lineHeight: 1.25,
+      cursorBlink: true,
+      theme: readTheme(colors),
+    });
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(view.current);
@@ -44,7 +58,10 @@ export default function Terminal({ network, node, active }: { network: string; n
     const session = openTerminal(
       network,
       node,
-      (chunk) => (chunk.length ? term.write(chunk) : term.write("\r\n\x1b[2mSession ended. Close this tab to open a new one.\x1b[0m\r\n")),
+      (chunk) =>
+        chunk.length
+          ? term.write(chunk)
+          : term.write("\r\n\x1b[2mSession ended. Close this tab to open a new one.\x1b[0m\r\n"),
       (e) => term.write(`\r\n${String(e)}\r\n`),
     );
     term.onData(session.write);

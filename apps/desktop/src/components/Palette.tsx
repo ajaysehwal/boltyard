@@ -16,7 +16,10 @@ export function Palette({ actions, onClose }: { actions: Action[]; onClose: () =
       overlayClassName="fixed inset-0 bg-black/45"
       contentClassName="fixed top-[18%] left-1/2 w-130 -translate-x-1/2 overflow-hidden rounded-xl border border-line bg-surface shadow-2xl"
     >
-      <Command.Input placeholder="Type a command…" className="h-11 w-full border-b border-line bg-transparent px-4 text-[14px] outline-none" />
+      <Command.Input
+        placeholder="Type a command…"
+        className="h-11 w-full border-b border-line bg-transparent px-4 text-[14px] outline-none"
+      />
       <Command.List className="max-h-80 overflow-y-auto p-1.5">
         <Command.Empty className="p-4 text-center text-muted">No matching command.</Command.Empty>
         {[...groups].map(([group, items]) => (

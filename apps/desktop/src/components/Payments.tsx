@@ -3,7 +3,12 @@ import type { Route } from "../bindings/Route";
 import { stops } from "../graph";
 import { IconButton, sats } from "../ui";
 
-const time = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const time = new Intl.DateTimeFormat(undefined, {
+  month: "short",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+});
 
 /** What a payment was to one node. */
 function role({ from, to }: Route, node: string) {
@@ -11,7 +16,11 @@ function role({ from, to }: Route, node: string) {
 }
 
 function via(route: Route) {
-  const between = [...new Set(route.paths.flatMap((path) => stops(path).slice(1, route.complete ? -1 : undefined)))];
+  const between = [
+    ...new Set(
+      route.paths.flatMap((path) => stops(path).slice(1, route.complete ? -1 : undefined)),
+    ),
+  ];
   return between.length ? `via ${between.join(", ")}` : "direct";
 }
 
@@ -43,7 +52,9 @@ export function PaymentList({ payments, node, shown, onShow }: ListProps) {
                 {p.from} → {p.to}
               </span>
               <span className="text-right tabular-nums">{sats(p.amount_msat / 1000)} sat</span>
-              <span className="truncate text-muted">{[node && role(p, node), via(p)].filter(Boolean).join(", ")}</span>
+              <span className="truncate text-muted">
+                {[node && role(p, node), via(p)].filter(Boolean).join(", ")}
+              </span>
               <span className="text-right text-muted">{time.format(p.created_at * 1000)}</span>
             </button>
           </li>
@@ -56,7 +67,10 @@ export function PaymentList({ payments, node, shown, onShow }: ListProps) {
 /** Spells out the route that the canvas shows. */
 export function RouteBar({ route, onClose }: { route: Route; onClose: () => void }) {
   return (
-    <div role="status" className="absolute top-3 left-1/2 z-10 flex max-w-[calc(100%-24px)] -translate-x-1/2 items-start gap-2 rounded-lg border border-line-strong bg-raised py-2 pr-2 pl-3.5 shadow-lg">
+    <div
+      role="status"
+      className="absolute top-3 left-1/2 z-10 flex max-w-[calc(100%-24px)] -translate-x-1/2 items-start gap-2 rounded-lg border border-line-strong bg-raised py-2 pr-2 pl-3.5 shadow-lg"
+    >
       <div className="flex min-w-0 flex-col gap-0.5 py-0.5">
         {route.paths.map((path, i) => (
           <p key={i} className="flex flex-wrap items-center gap-x-1.5 font-semibold">

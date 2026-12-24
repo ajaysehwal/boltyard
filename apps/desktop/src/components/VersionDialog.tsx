@@ -27,10 +27,23 @@ export function VersionDialog({ kind, current, onPick, onClose, children }: Prop
   return (
     <Dialog title={`${kinds[kind].label} version`} onClose={onClose}>
       <Command label="Versions" className="flex flex-col">
-        <Command.Input value={search} onValueChange={setSearch} placeholder="Search, or type any tag" className="h-11 border-b border-line bg-transparent px-5 select-text placeholder:text-muted/70 focus:outline-none" />
+        <Command.Input
+          value={search}
+          onValueChange={setSearch}
+          placeholder="Search, or type any tag"
+          className="h-11 border-b border-line bg-transparent px-5 select-text placeholder:text-muted/70 focus:outline-none"
+        />
         <Command.List className="h-72 overflow-y-auto p-2">
-          {versions.isPending && <Command.Loading className="p-3 text-muted">Loading published versions…</Command.Loading>}
-          {versions.error && <p className="p-3 text-muted select-text">Couldn't load the list. You can still type a tag. {String(versions.error)}</p>}
+          {versions.isPending && (
+            <Command.Loading className="p-3 text-muted">
+              Loading published versions…
+            </Command.Loading>
+          )}
+          {versions.error && (
+            <p className="p-3 text-muted select-text">
+              Couldn't load the list. You can still type a tag. {String(versions.error)}
+            </p>
+          )}
           {known.map((v) => (
             <Command.Item key={v} value={v} className={item} onSelect={() => pick(v)}>
               {v}
@@ -38,7 +51,12 @@ export function VersionDialog({ kind, current, onPick, onClose, children }: Prop
             </Command.Item>
           ))}
           {typed && !known.includes(typed) && (
-            <Command.Item forceMount value={`use ${typed}`} className={item} onSelect={() => pick(typed)}>
+            <Command.Item
+              forceMount
+              value={`use ${typed}`}
+              className={item}
+              onSelect={() => pick(typed)}
+            >
               Use “{typed}”
             </Command.Item>
           )}

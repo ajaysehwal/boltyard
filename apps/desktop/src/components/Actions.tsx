@@ -1,4 +1,12 @@
-import { ArrowDownToLine, ArrowUpRight, Cable, Check, Copy, type LucideIcon, QrCode } from "lucide-react";
+import {
+  ArrowDownToLine,
+  ArrowUpRight,
+  Cable,
+  Check,
+  Copy,
+  type LucideIcon,
+  QrCode,
+} from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { api } from "../api";
 import { usePreferences } from "../preferences";
@@ -59,14 +67,24 @@ export function Actions(props: ActionProps) {
   return actionNames.map((name) => {
     const { icon, Form } = actions[name];
     return (
-      <Fold key={name} title={name} icon={icon} open={open === name} onToggle={() => setOpen(open === name ? null : name)}>
+      <Fold
+        key={name}
+        title={name}
+        icon={icon}
+        open={open === name}
+        onToggle={() => setOpen(open === name ? null : name)}
+      >
         <Form {...props} />
       </Fold>
     );
   });
 }
 
-export function ActionDialog({ action, onClose, ...props }: ActionProps & { action: ActionName; onClose: () => void }) {
+export function ActionDialog({
+  action,
+  onClose,
+  ...props
+}: ActionProps & { action: ActionName; onClose: () => void }) {
   const { Form } = actions[action];
   return (
     <Dialog title={`${action} · ${props.node}`} onClose={onClose}>
@@ -79,10 +97,28 @@ export function ActionDialog({ action, onClose, ...props }: ActionProps & { acti
 
 function Pay({ network, node, onPaid, onDone }: ActionProps) {
   const [bolt11, setBolt11] = useState("");
-  const pay = useAction(api.payInvoice, (p) => `Paid ${sats(p.amount_msat / 1000)} sat, fee ${sats(p.fee_msat)} msat`);
+  const pay = useAction(
+    api.payInvoice,
+    (p) => `Paid ${sats(p.amount_msat / 1000)} sat, fee ${sats(p.fee_msat)} msat`,
+  );
   return (
-    <ActionForm submit="Pay" busy={pay.pending} disabled={!bolt11.trim()} onSubmit={() => pay.run([network, node, bolt11.trim()], (p) => (setBolt11(""), onPaid?.(p.payment_hash), onDone?.()))}>
-      <Field label="Invoice" placeholder="lnbcrt…" value={bolt11} onChange={(e) => setBolt11(e.target.value)} />
+    <ActionForm
+      submit="Pay"
+      busy={pay.pending}
+      disabled={!bolt11.trim()}
+      onSubmit={() =>
+        pay.run(
+          [network, node, bolt11.trim()],
+          (p) => (setBolt11(""), onPaid?.(p.payment_hash), onDone?.()),
+        )
+      }
+    >
+      <Field
+        label="Invoice"
+        placeholder="lnbcrt…"
+        value={bolt11}
+        onChange={(e) => setBolt11(e.target.value)}
+      />
     </ActionForm>
   );
 }
@@ -101,9 +137,18 @@ function CopyInvoice({ bolt11, onDone }: { bolt11: string; onDone?: () => void }
     // Renders of the parent must not restart the timer.
   }, [copied]);
   const copy = () =>
-    navigator.clipboard.writeText(bolt11).then(() => setCopied(true), (e) => toast(String(e), true));
+    navigator.clipboard.writeText(bolt11).then(
+      () => setCopied(true),
+      (e) => toast(String(e), true),
+    );
   return (
-    <Button variant="primary" icon={copied ? Check : Copy} aria-live="polite" autoFocus onClick={copy}>
+    <Button
+      variant="primary"
+      icon={copied ? Check : Copy}
+      aria-live="polite"
+      autoFocus
+      onClick={copy}
+    >
       {copied ? "Copied" : "Copy invoice"}
     </Button>
   );
@@ -122,18 +167,32 @@ function Receive({ network, node, onDone }: ActionProps) {
           <span className="font-semibold tabular-nums">{sats(amount)} sat</span> to {node}
           {memo && <span className="block break-words text-muted">{memo}</span>}
         </p>
-        <p className="truncate rounded-md border border-line bg-canvas px-3 py-2 font-mono text-[12px] select-text">{created}</p>
+        <p className="truncate rounded-md border border-line bg-canvas px-3 py-2 font-mono text-[12px] select-text">
+          {created}
+        </p>
         <CopyInvoice bolt11={created} onDone={onDone} />
         {/* Uppercase makes a coarser code that scans more easily. Invoices ignore case. */}
-        <QrToggle label={`QR code of an invoice for ${sats(amount)} sat`} value={created.toUpperCase()} />
+        <QrToggle
+          label={`QR code of an invoice for ${sats(amount)} sat`}
+          value={created.toUpperCase()}
+        />
         <Button onClick={() => setCreated(undefined)}>New invoice</Button>
       </div>
     );
   }
   return (
-    <ActionForm submit="Create invoice" busy={invoice.pending} onSubmit={() => invoice.run([network, node, amount, memo], (i) => setCreated(i.bolt11))}>
+    <ActionForm
+      submit="Create invoice"
+      busy={invoice.pending}
+      onSubmit={() => invoice.run([network, node, amount, memo], (i) => setCreated(i.bolt11))}
+    >
       <Amount label="Amount" value={amount} onChange={setAmount} />
-      <Field label="Memo (optional)" value={memo} maxLength={200} onChange={(e) => setMemo(e.target.value)} />
+      <Field
+        label="Memo (optional)"
+        value={memo}
+        maxLength={200}
+        onChange={(e) => setMemo(e.target.value)}
+      />
     </ActionForm>
   );
 }
@@ -147,7 +206,11 @@ function OpenChannel({ network, node, peers, onDone }: ActionProps) {
   const open = useAction(api.openChannel, `Channel ${node} → ${peer} is ready`);
   if (!peer) return <p className="text-muted">Add another Lightning node to open a channel.</p>;
   return (
-    <ActionForm submit="Open channel" busy={open.pending} onSubmit={() => open.run([network, node, peer, capacity], onDone)}>
+    <ActionForm
+      submit="Open channel"
+      busy={open.pending}
+      onSubmit={() => open.run([network, node, peer, capacity], onDone)}
+    >
       <Select label="To" value={peer} onChange={(e) => setPicked(e.target.value)}>
         {peers.map((p) => (
           <option key={p}>{p}</option>
@@ -163,7 +226,11 @@ function Deposit({ network, node, onDone }: ActionProps) {
   const [amount, setAmount] = useState(depositSat);
   const fund = useAction(api.fund, `${node} funded`);
   return (
-    <ActionForm submit="Deposit" busy={fund.pending} onSubmit={() => fund.run([network, node, amount], onDone)}>
+    <ActionForm
+      submit="Deposit"
+      busy={fund.pending}
+      onSubmit={() => fund.run([network, node, amount], onDone)}
+    >
       <Amount label="Amount" min={1000} value={amount} onChange={setAmount} />
     </ActionForm>
   );

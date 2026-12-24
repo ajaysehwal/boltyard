@@ -42,7 +42,8 @@ export function Menu({ label, at, groups, onClose }: Props) {
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
     ref.current?.focus();
-    const onOutside = (e: Event) => !ref.current?.contains(e.target as globalThis.Node) && close.current();
+    const onOutside = (e: Event) =>
+      !ref.current?.contains(e.target as globalThis.Node) && close.current();
     const onBlur = () => close.current();
     // Capturing, because the canvas stops these events from bubbling.
     window.addEventListener("pointerdown", onOutside, true);
@@ -104,7 +105,11 @@ export function Menu({ label, at, groups, onClose }: Props) {
                 }}
                 className={`flex h-7.5 w-full items-center gap-2.5 rounded-md px-2 text-left focus:bg-hover focus:outline-none ${danger ? "text-danger" : ""}`}
               >
-                <Icon size={15} aria-hidden className={tone ? tones[tone] : danger ? "" : "text-muted"} />
+                <Icon
+                  size={15}
+                  aria-hidden
+                  className={tone ? tones[tone] : danger ? "" : "text-muted"}
+                />
                 {label}
               </button>
             ))}

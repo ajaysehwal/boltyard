@@ -26,12 +26,21 @@ export function Quitting() {
       onCancel={(e) => e.preventDefault()}
       className="w-96 rounded-xl border border-line bg-surface p-6 text-center text-text shadow-2xl"
     >
-      {!error && <LoaderCircle size={22} aria-hidden className="mx-auto mb-3 animate-spin text-accent" />}
-      <h2 className="text-[15px] font-semibold">{error ? "Some nodes are still running" : "Stopping your networks"}</h2>
-      <p role={error ? "alert" : "status"} className="mt-1.5 mb-5 text-muted break-words select-text">
+      {!error && (
+        <LoaderCircle size={22} aria-hidden className="mx-auto mb-3 animate-spin text-accent" />
+      )}
+      <h2 className="text-[15px] font-semibold">
+        {error ? "Some nodes are still running" : "Stopping your networks"}
+      </h2>
+      <p
+        role={error ? "alert" : "status"}
+        className="mt-1.5 mb-5 text-muted break-words select-text"
+      >
         {error ?? "Boltyard quits once every node has shut down cleanly."}
       </p>
-      <Button onClick={() => api.quitNow()}>{error ? "Quit anyway" : "Quit without waiting"}</Button>
+      <Button onClick={() => api.quitNow()}>
+        {error ? "Quit anyway" : "Quit without waiting"}
+      </Button>
     </dialog>
   );
 }

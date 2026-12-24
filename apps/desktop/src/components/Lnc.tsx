@@ -1,4 +1,14 @@
-import { ArrowLeft, Check, Copy, KeyRound, LoaderCircle, Plus, Smartphone, Table2, Unplug } from "lucide-react";
+import {
+  ArrowLeft,
+  Check,
+  Copy,
+  KeyRound,
+  LoaderCircle,
+  Plus,
+  Smartphone,
+  Table2,
+  Unplug,
+} from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { api } from "../api";
 import type { LncAccess } from "../bindings/LncAccess";
@@ -6,7 +16,17 @@ import type { LncSession } from "../bindings/LncSession";
 import type { LncStatus } from "../bindings/LncStatus";
 import type { NodeState } from "../bindings/NodeState";
 import { useAction, useCopy, useLncSessions } from "../store";
-import { Button, Dialog, DialogForm, Field, IconButton, Row, Section, Segmented, Select } from "../ui";
+import {
+  Button,
+  Dialog,
+  DialogForm,
+  Field,
+  IconButton,
+  Row,
+  Section,
+  Segmented,
+  Select,
+} from "../ui";
 
 /** Every app uses this one unless told otherwise. */
 const MAILBOX = "mailbox.terminal.lightning.today:443";
@@ -40,7 +60,10 @@ type View = "list" | "new" | { session: string };
 
 /** Lets apps connect with a pairing phrase instead of an address, a certificate and a macaroon. */
 export function LightningNodeConnect({ network, node }: Props) {
-  const turnOn = useAction((n: string) => api.setLnc(network, n, true), `Apps can be paired with ${node.name} now`);
+  const turnOn = useAction(
+    (n: string) => api.setLnc(network, n, true),
+    `Apps can be paired with ${node.name} now`,
+  );
   const { data: sessions } = useLncSessions(network, node.name, node.lnc);
   const [view, setView] = useState<View>();
   const count = (status: LncStatus) => sessions?.filter((s) => s.status === status).length ?? "…";
@@ -48,7 +71,10 @@ export function LightningNodeConnect({ network, node }: Props) {
   if (!node.lnc) {
     return (
       <Section title="Lightning Node Connect">
-        <p className="text-muted">Lets apps connect from anywhere with a pairing phrase. Restarts the node, and downloads Lightning Terminal the first time, about 300 MB.</p>
+        <p className="text-muted">
+          Lets apps connect from anywhere with a pairing phrase. Restarts the node, and downloads
+          Lightning Terminal the first time, about 300 MB.
+        </p>
         <Button icon={Smartphone} busy={turnOn.pending} onClick={() => turnOn.run([node.name])}>
           {turnOn.pending ? "Turning on…" : "Turn on"}
         </Button>
@@ -69,7 +95,14 @@ export function LightningNodeConnect({ network, node }: Props) {
           New session
         </Button>
       </div>
-      {view && <LncDialog network={network} node={node.name} initial={view} onClose={() => setView(undefined)} />}
+      {view && (
+        <LncDialog
+          network={network}
+          node={node.name}
+          initial={view}
+          onClose={() => setView(undefined)}
+        />
+      )}
     </Section>
   );
 }
@@ -87,15 +120,40 @@ export function LncDialog({ network, node, initial = "list", onClose }: DialogPr
   const { data: sessions, error } = useLncSessions(network, node, true);
   const shown = typeof view === "object" ? sessions?.find((s) => s.id === view.session) : undefined;
   const back = () => setView("list");
-  const title = view === "new" ? `New session for ${node}` : shown ? `Pair ${shown.label} with ${node}` : `Sessions of ${node}`;
+  const title =
+    view === "new"
+      ? `New session for ${node}`
+      : shown
+        ? `Pair ${shown.label} with ${node}`
+        : `Sessions of ${node}`;
   return (
-    <Dialog title={title} size={view === "new" || shown ? "small" : "large"} leading={view !== "list" && <IconButton icon={ArrowLeft} label="All sessions" onClick={back} />} onClose={onClose}>
+    <Dialog
+      title={title}
+      size={view === "new" || shown ? "small" : "large"}
+      leading={
+        view !== "list" && <IconButton icon={ArrowLeft} label="All sessions" onClick={back} />
+      }
+      onClose={onClose}
+    >
       {view === "new" ? (
-        <NewSession network={network} node={node} onCancel={back} onCreated={(session) => setView({ session })} />
+        <NewSession
+          network={network}
+          node={node}
+          onCancel={back}
+          onCreated={(session) => setView({ session })}
+        />
       ) : shown ? (
         <Pairing session={shown} onDone={back} />
       ) : (
-        <Sessions network={network} node={node} sessions={sessions} error={error} onNew={() => setView("new")} onPair={(session) => setView({ session })} onClose={onClose} />
+        <Sessions
+          network={network}
+          node={node}
+          sessions={sessions}
+          error={error}
+          onNew={() => setView("new")}
+          onPair={(session) => setView({ session })}
+          onClose={onClose}
+        />
       )}
     </Dialog>
   );
@@ -115,14 +173,23 @@ const lists = ["active", "past"] as const;
 
 function Sessions({ network, node, sessions, error, onNew, onPair, onClose }: SessionsProps) {
   const [list, setList] = useState<(typeof lists)[number]>("active");
-  const turnOff = useAction(() => api.setLnc(network, node, false), `${node} no longer uses Lightning Node Connect`);
+  const turnOff = useAction(
+    () => api.setLnc(network, node, false),
+    `${node} no longer uses Lightning Node Connect`,
+  );
   const active = sessions?.filter(isOpen) ?? [];
   const past = sessions?.filter((s) => !isOpen(s)) ?? [];
   const rows = list === "active" ? active : past;
   return (
     <>
       <div className="flex items-center justify-between px-5 pt-4 pb-3">
-        <Segmented label="Which sessions" options={lists} names={{ active: `Active ${active.length}`, past: `Past ${past.length}` }} value={list} onChange={setList} />
+        <Segmented
+          label="Which sessions"
+          options={lists}
+          names={{ active: `Active ${active.length}`, past: `Past ${past.length}` }}
+          value={list}
+          onChange={setList}
+        />
         <Button variant="primary" icon={Plus} onClick={onNew}>
           New session
         </Button>
@@ -150,7 +217,13 @@ function Sessions({ network, node, sessions, error, onNew, onPair, onClose }: Se
             </thead>
             <tbody className="divide-y divide-line">
               {rows.map((s) => (
-                <SessionRow key={s.id} network={network} node={node} session={s} onPair={() => onPair(s.id)} />
+                <SessionRow
+                  key={s.id}
+                  network={network}
+                  node={node}
+                  session={s}
+                  onPair={() => onPair(s.id)}
+                />
               ))}
             </tbody>
           </table>
@@ -162,9 +235,14 @@ function Sessions({ network, node, sessions, error, onNew, onPair, onClose }: Se
       </div>
       <footer className="flex items-center justify-between gap-6 px-5 py-3">
         <p className="text-muted">
-          Unless a session names another server, apps reach {node} through <span className="select-text">{MAILBOX}</span>, which cannot read their traffic.
+          Unless a session names another server, apps reach {node} through{" "}
+          <span className="select-text">{MAILBOX}</span>, which cannot read their traffic.
         </p>
-        <Button busy={turnOff.pending} title="Restarts the node. Sessions work again when you turn it back on." onClick={() => turnOff.run([], onClose)}>
+        <Button
+          busy={turnOff.pending}
+          title="Restarts the node. Sessions work again when you turn it back on."
+          onClick={() => turnOff.run([], onClose)}
+        >
           Turn off
         </Button>
       </footer>
@@ -172,11 +250,28 @@ function Sessions({ network, node, sessions, error, onNew, onPair, onClose }: Se
   );
 }
 
-const Empty = ({ children }: { children: ReactNode }) => <p className="grid h-full place-items-center px-16 text-center break-words text-muted select-text">{children}</p>;
+const Empty = ({ children }: { children: ReactNode }) => (
+  <p className="grid h-full place-items-center px-16 text-center break-words text-muted select-text">
+    {children}
+  </p>
+);
 
-function SessionRow({ network, node, session, onPair }: { network: string; node: string; session: LncSession; onPair: () => void }) {
+function SessionRow({
+  network,
+  node,
+  session,
+  onPair,
+}: {
+  network: string;
+  node: string;
+  session: LncSession;
+  onPair: () => void;
+}) {
   const { id, label, access, status, mailbox, created_at, expires_at, ended_at } = session;
-  const revoke = useAction(() => api.revokeLncSession(network, node, id), `${label} can no longer use ${node}`);
+  const revoke = useAction(
+    () => api.revokeLncSession(network, node, id),
+    `${label} can no longer use ${node}`,
+  );
   // Revoking cannot be undone, so it takes a second click in the same place.
   const [sure, setSure] = useState(false);
   return (
@@ -186,7 +281,10 @@ function SessionRow({ network, node, session, onPair }: { network: string; node:
           {label}
         </p>
         {mailbox !== MAILBOX && (
-          <p title={`Mailbox server: ${mailbox}`} className="truncate text-[12px] text-muted select-text">
+          <p
+            title={`Mailbox server: ${mailbox}`}
+            className="truncate text-[12px] text-muted select-text"
+          >
             Through {mailbox}
           </p>
         )}
@@ -203,9 +301,17 @@ function SessionRow({ network, node, session, onPair }: { network: string; node:
       {ended_at === null && (
         <td>
           <div className="flex justify-end gap-1">
-            {status === "waiting" && !sure && <IconButton icon={KeyRound} label={`Show the phrase for ${label}`} onClick={onPair} />}
+            {status === "waiting" && !sure && (
+              <IconButton icon={KeyRound} label={`Show the phrase for ${label}`} onClick={onPair} />
+            )}
             {sure || revoke.pending ? (
-              <Button autoFocus variant="danger" busy={revoke.pending} onBlur={() => setSure(false)} onClick={() => revoke.run([], () => setSure(false))}>
+              <Button
+                autoFocus
+                variant="danger"
+                busy={revoke.pending}
+                onBlur={() => setSure(false)}
+                onClick={() => revoke.run([], () => setSure(false))}
+              >
                 Revoke
               </Button>
             ) : (
@@ -218,7 +324,17 @@ function SessionRow({ network, node, session, onPair }: { network: string; node:
   );
 }
 
-function NewSession({ network, node, onCancel, onCreated }: { network: string; node: string; onCancel: () => void; onCreated: (id: string) => void }) {
+function NewSession({
+  network,
+  node,
+  onCancel,
+  onCreated,
+}: {
+  network: string;
+  node: string;
+  onCancel: () => void;
+  onCreated: (id: string) => void;
+}) {
   const [label, setLabel] = useState("");
   const [access, setAccess] = useState<LncAccess>("read-only");
   const [days, setDays] = useState(30);
@@ -231,11 +347,38 @@ function NewSession({ network, node, onCancel, onCreated }: { network: string; n
       submit="Create session"
       busy={add.pending}
       onCancel={onCancel}
-      onSubmit={() => add.run([network, node, { label, access, days, mailbox: mailbox.trim(), any_certificate: own && anyCertificate }], ({ id }) => onCreated(id))}
+      onSubmit={() =>
+        add.run(
+          [
+            network,
+            node,
+            {
+              label,
+              access,
+              days,
+              mailbox: mailbox.trim(),
+              any_certificate: own && anyCertificate,
+            },
+          ],
+          ({ id }) => onCreated(id),
+        )
+      }
     >
       <div className="grid grid-cols-2 gap-4">
-        <Field label="Name of the app" value={label} required autoFocus maxLength={50} placeholder="My app" onChange={(e) => setLabel(e.target.value)} />
-        <Select label="Expires after" value={days} onChange={(e) => setDays(Number(e.target.value))}>
+        <Field
+          label="Name of the app"
+          value={label}
+          required
+          autoFocus
+          maxLength={50}
+          placeholder="My app"
+          onChange={(e) => setLabel(e.target.value)}
+        />
+        <Select
+          label="Expires after"
+          value={days}
+          onChange={(e) => setDays(Number(e.target.value))}
+        >
           {Object.entries(durations).map(([value, name]) => (
             <option key={value} value={value}>
               {name}
@@ -245,17 +388,41 @@ function NewSession({ network, node, onCancel, onCreated }: { network: string; n
       </div>
       <div className="flex flex-col gap-1.5">
         <span className="text-muted">Access</span>
-        <Segmented label="Access" options={["read-only", "admin"]} names={accessNames} value={access} onChange={setAccess} />
-        <p className="text-muted">{access === "admin" ? "The app can do everything, such as pay and create invoices." : "The app can see everything, but not pay or create invoices."}</p>
+        <Segmented
+          label="Access"
+          options={["read-only", "admin"]}
+          names={accessNames}
+          value={access}
+          onChange={setAccess}
+        />
+        <p className="text-muted">
+          {access === "admin"
+            ? "The app can do everything, such as pay and create invoices."
+            : "The app can see everything, but not pay or create invoices."}
+        </p>
       </div>
-      <Field label="Mailbox server" value={mailbox} required pattern=".+:[0-9]+" title="A host and a port, such as mailbox.example.com:443" onChange={(e) => setMailbox(e.target.value)} />
+      <Field
+        label="Mailbox server"
+        value={mailbox}
+        required
+        pattern=".+:[0-9]+"
+        title="A host and a port, such as mailbox.example.com:443"
+        onChange={(e) => setMailbox(e.target.value)}
+      />
       {own ? (
         <label className="-mt-1 flex items-center gap-2">
-          <input type="checkbox" checked={anyCertificate} onChange={(e) => setAnyCertificate(e.target.checked)} className="accent-accent" />
+          <input
+            type="checkbox"
+            checked={anyCertificate}
+            onChange={(e) => setAnyCertificate(e.target.checked)}
+            className="accent-accent"
+          />
           Accept any certificate from this server
         </label>
       ) : (
-        <p className="-mt-2 text-muted">Run by Lightning Labs. The app has to use the same server.</p>
+        <p className="-mt-2 text-muted">
+          Run by Lightning Labs. The app has to use the same server.
+        </p>
       )}
     </DialogForm>
   );
@@ -271,10 +438,16 @@ function Pairing({ session, onDone }: { session: LncSession; onDone: () => void 
         {phrase ? (
           <>
             <p className="text-muted">Enter this phrase in {label}. It works for one app.</p>
-            <ol aria-label="Pairing phrase" className="grid grid-flow-col grid-cols-2 grid-rows-5 gap-2">
+            <ol
+              aria-label="Pairing phrase"
+              className="grid grid-flow-col grid-cols-2 grid-rows-5 gap-2"
+            >
               {phrase.split(" ").map((word, i) => (
                 // A phrase can contain a word twice.
-                <li key={i} className="flex items-baseline gap-2 rounded-md border border-line bg-canvas px-2.5 py-1.5">
+                <li
+                  key={i}
+                  className="flex items-baseline gap-2 rounded-md border border-line bg-canvas px-2.5 py-1.5"
+                >
                   <span aria-hidden className="w-4 text-right text-[11px] text-muted tabular-nums">
                     {i + 1}
                   </span>

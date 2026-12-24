@@ -17,7 +17,12 @@ export function Settings() {
         <div className="mx-auto flex max-w-170 flex-col gap-9 px-6 py-8">
           <Group title="Appearance">
             <Setting label="Theme">
-              <Segmented label="Theme" options={themes} value={preferences.theme} onChange={(theme) => update({ theme })} />
+              <Segmented
+                label="Theme"
+                options={themes}
+                value={preferences.theme}
+                onChange={(theme) => update({ theme })}
+              />
             </Setting>
             <Setting label="Accent color">
               <div role="group" aria-label="Accent color" className="flex gap-2.5">
@@ -36,21 +41,52 @@ export function Settings() {
               </div>
             </Setting>
             <Setting label="Canvas grid">
-              <Switch label="Canvas grid" checked={preferences.grid} onChange={(grid) => update({ grid })} />
+              <Switch
+                label="Canvas grid"
+                checked={preferences.grid}
+                onChange={(grid) => update({ grid })}
+              />
             </Setting>
           </Group>
-          <Group title="New nodes" detail="Used for new networks and nodes. To change a node you already have, select it and open Config.">
+          <Group
+            title="New nodes"
+            detail="Used for new networks and nodes. To change a node you already have, select it and open Config."
+          >
             {images.data
               // LDK Server is on hold in the app. The engine still supports it.
               ?.filter((i) => i.kind !== "ldk-server")
-              .map((image) => <ImageRow key={image.kind} image={image} />)}
+              .map((image) => (
+                <ImageRow key={image.kind} image={image} />
+              ))}
           </Group>
-          <Group title="Default amounts" detail="What forms start with, and how many blocks the toolbar button mines.">
+          <Group
+            title="Default amounts"
+            detail="What forms start with, and how many blocks the toolbar button mines."
+          >
             <div className="grid grid-cols-2 gap-4 p-4">
-              <Amount label="Blocks to mine" unit="blocks" value={preferences.mineBlocks} onChange={(mineBlocks) => update({ mineBlocks })} />
-              <Amount label="Deposit" min={1000} value={preferences.depositSat} onChange={(depositSat) => update({ depositSat })} />
-              <Amount label="Channel capacity" min={20_000} value={preferences.channelSat} onChange={(channelSat) => update({ channelSat })} />
-              <Amount label="Invoice" value={preferences.invoiceSat} onChange={(invoiceSat) => update({ invoiceSat })} />
+              <Amount
+                label="Blocks to mine"
+                unit="blocks"
+                value={preferences.mineBlocks}
+                onChange={(mineBlocks) => update({ mineBlocks })}
+              />
+              <Amount
+                label="Deposit"
+                min={1000}
+                value={preferences.depositSat}
+                onChange={(depositSat) => update({ depositSat })}
+              />
+              <Amount
+                label="Channel capacity"
+                min={20_000}
+                value={preferences.channelSat}
+                onChange={(channelSat) => update({ channelSat })}
+              />
+              <Amount
+                label="Invoice"
+                value={preferences.invoiceSat}
+                onChange={(invoiceSat) => update({ invoiceSat })}
+              />
             </div>
           </Group>
         </div>
@@ -59,19 +95,37 @@ export function Settings() {
   );
 }
 
-function Group({ title, detail, children }: { title: string; detail?: string; children: ReactNode }) {
+function Group({
+  title,
+  detail,
+  children,
+}: {
+  title: string;
+  detail?: string;
+  children: ReactNode;
+}) {
   return (
     <section className="flex flex-col gap-3">
       <div>
         <h3 className="text-[14px] font-semibold">{title}</h3>
         {detail && <p className="text-muted">{detail}</p>}
       </div>
-      <div className="divide-y divide-line rounded-xl border border-line bg-surface">{children}</div>
+      <div className="divide-y divide-line rounded-xl border border-line bg-surface">
+        {children}
+      </div>
     </section>
   );
 }
 
-function Setting({ label, detail, children }: { label: string; detail?: string; children: ReactNode }) {
+function Setting({
+  label,
+  detail,
+  children,
+}: {
+  label: string;
+  detail?: string;
+  children: ReactNode;
+}) {
   return (
     <div className="flex min-h-14 items-center justify-between gap-4 px-4 py-2.5">
       <div>
@@ -97,13 +151,36 @@ function ImageRow({ image }: { image: ImageSettings }) {
         </p>
         <p className="truncate font-mono text-[12px] text-muted select-text">{repository}</p>
       </div>
-      {version !== default_version && <IconButton icon={RotateCcw} label={`Reset to ${default_version}`} busy={set.pending} onClick={() => set.run([kind, null])} />}
-      <IconButton icon={Download} label={`Download ${version}, or refresh it`} busy={pull.pending} onClick={() => pull.run([kind, version])} />
-      <Button className="min-w-36 font-mono text-[12px]" aria-label={`Change ${kinds[kind].label} version from ${version}`} onClick={() => setPicking(true)}>
+      {version !== default_version && (
+        <IconButton
+          icon={RotateCcw}
+          label={`Reset to ${default_version}`}
+          busy={set.pending}
+          onClick={() => set.run([kind, null])}
+        />
+      )}
+      <IconButton
+        icon={Download}
+        label={`Download ${version}, or refresh it`}
+        busy={pull.pending}
+        onClick={() => pull.run([kind, version])}
+      />
+      <Button
+        className="min-w-36 font-mono text-[12px]"
+        aria-label={`Change ${kinds[kind].label} version from ${version}`}
+        onClick={() => setPicking(true)}
+      >
         {version}
         <ChevronDown size={14} aria-hidden className="ml-auto text-muted" />
       </Button>
-      {picking && <VersionDialog kind={kind} current={version} onPick={(v) => set.run([kind, v])} onClose={() => setPicking(false)} />}
+      {picking && (
+        <VersionDialog
+          kind={kind}
+          current={version}
+          onPick={(v) => set.run([kind, v])}
+          onClose={() => setPicking(false)}
+        />
+      )}
     </div>
   );
 }

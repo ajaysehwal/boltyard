@@ -63,7 +63,8 @@ export function NodeTray({ open, onHover, onDrop, onPick, onClose }: Props) {
   const onPointerMove = (e: PointerEvent, kind: NodeKind) => {
     if (!start.current) return;
     const at = { x: e.clientX, y: e.clientY };
-    if (!dragged.current && Math.hypot(at.x - start.current.x, at.y - start.current.y) < DRAG_START) return;
+    if (!dragged.current && Math.hypot(at.x - start.current.x, at.y - start.current.y) < DRAG_START)
+      return;
     dragged.current = true;
     setDrag({ kind, ...at });
     onHover(overCanvas(at));
@@ -75,7 +76,11 @@ export function NodeTray({ open, onHover, onDrop, onPick, onClose }: Props) {
   };
 
   return (
-    <section aria-label="Add node" inert={!open} className={`grid shrink-0 bg-surface transition-[grid-template-rows] duration-200 ${open ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>
+    <section
+      aria-label="Add node"
+      inert={!open}
+      className={`grid shrink-0 bg-surface transition-[grid-template-rows] duration-200 ${open ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}
+    >
       <div className="overflow-hidden">
         <div className="flex items-center gap-3 border-b border-line px-4 py-3">
           {offered.map((kind) => (
@@ -96,7 +101,9 @@ export function NodeTray({ open, onHover, onDrop, onPick, onClose }: Props) {
               <GripVertical size={15} aria-hidden className="text-muted" />
               <span className="min-w-0 flex-1">
                 <span className="block font-medium">{kinds[kind].label}</span>
-                <span className="block truncate font-mono text-[11px] text-muted">{versions.get(kind)}</span>
+                <span className="block truncate font-mono text-[11px] text-muted">
+                  {versions.get(kind)}
+                </span>
               </span>
               <KindMark kind={kind} />
             </button>
@@ -107,7 +114,10 @@ export function NodeTray({ open, onHover, onDrop, onPick, onClose }: Props) {
       </div>
       {drag &&
         createPortal(
-          <div style={{ left: drag.x, top: drag.y }} className="pointer-events-none fixed z-50 flex h-11 w-56 -translate-1/2 cursor-grabbing items-center justify-between rounded-xl border border-accent bg-surface px-3.5 text-[14px] font-semibold opacity-90 shadow-xl">
+          <div
+            style={{ left: drag.x, top: drag.y }}
+            className="pointer-events-none fixed z-50 flex h-11 w-56 -translate-1/2 cursor-grabbing items-center justify-between rounded-xl border border-accent bg-surface px-3.5 text-[14px] font-semibold opacity-90 shadow-xl"
+          >
             {kinds[drag.kind].label}
             <KindMark kind={drag.kind} />
           </div>,

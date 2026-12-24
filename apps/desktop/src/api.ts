@@ -22,17 +22,20 @@ export const api = {
   list: () => invoke<NetworkSummary[]>("list"),
   create: (spec: NetworkSpec) => invoke<void>("create", { spec }),
   /** A network that is planned but not created, with names and versions from the settings. */
-  draft: (name: string, counts: [NodeKind, number][]) => invoke<NetworkSpec>("draft", { name, counts }),
+  draft: (name: string, counts: [NodeKind, number][]) =>
+    invoke<NetworkSpec>("draft", { name, counts }),
   draftNode: (kind: NodeKind, taken: string[]) => invoke<NodeSpec>("draft_node", { kind, taken }),
   spec: (network: string) => invoke<NetworkSpec>("spec", { network }),
   addNode: (network: string, node: NodeSpec) => invoke<void>("add_node", { network, node }),
-  configureNode: (network: string, node: NodeSpec) => invoke<void>("configure_node", { network, node }),
+  configureNode: (network: string, node: NodeSpec) =>
+    invoke<void>("configure_node", { network, node }),
   removeNode: (network: string, node: string) => invoke<void>("remove_node", { network, node }),
   startNode: (network: string, node: string) => invoke<void>("start_node", { network, node }),
   stopNode: (network: string, node: string) => invoke<void>("stop_node", { network, node }),
   restartNode: (network: string, node: string) => invoke<void>("restart_node", { network, node }),
   /** Leaves the node stopped. */
-  renameNode: (network: string, node: string, name: string) => invoke<void>("rename_node", { network, node, name }),
+  renameNode: (network: string, node: string, name: string) =>
+    invoke<void>("rename_node", { network, node, name }),
   state: (network: string) => invoke<NetworkState>("network_state", { network }),
   up: (network: string) => invoke<void>("up", { network }),
   down: (network: string) => invoke<void>("down", { network }),
@@ -57,14 +60,20 @@ export const api = {
   /** Null without Tor, and until its address works. */
   tor: (network: string, node: string) => invoke<Tor | null>("tor", { network, node }),
   /** Restarts the node if it is running. */
-  setTor: (network: string, node: string, on: boolean) => invoke<void>("set_tor", { network, node, on }),
+  setTor: (network: string, node: string, on: boolean) =>
+    invoke<void>("set_tor", { network, node, on }),
   /** Restarts the node if it is running. */
-  setLnc: (network: string, node: string, on: boolean) => invoke<void>("set_lnc", { network, node, on }),
+  setLnc: (network: string, node: string, on: boolean) =>
+    invoke<void>("set_lnc", { network, node, on }),
   /** Every session, also those that have ended, newest first. */
-  lncSessions: (network: string, node: string) => invoke<LncSession[]>("lnc_sessions", { network, node }),
-  addLncSession: (network: string, node: string, session: NewLncSession) => invoke<LncSession>("add_lnc_session", { network, node, session }),
-  revokeLncSession: (network: string, node: string, id: string) => invoke<void>("revoke_lnc_session", { network, node, id }),
-  credentials: (network: string, node: string) => invoke<Credential[]>("credentials", { network, node }),
+  lncSessions: (network: string, node: string) =>
+    invoke<LncSession[]>("lnc_sessions", { network, node }),
+  addLncSession: (network: string, node: string, session: NewLncSession) =>
+    invoke<LncSession>("add_lnc_session", { network, node, session }),
+  revokeLncSession: (network: string, node: string, id: string) =>
+    invoke<void>("revoke_lnc_session", { network, node, id }),
+  credentials: (network: string, node: string) =>
+    invoke<Credential[]>("credentials", { network, node }),
   images: () => invoke<ImageSettings[]>("images"),
   availableVersions: (kind: NodeKind) => invoke<string[]>("available_versions", { kind }),
   setDefaultVersion: (kind: NodeKind, version: string | null) =>
@@ -132,7 +141,10 @@ export function openTerminal(
     resize: (columns, rows) => then("resize_terminal", { columns, rows }),
     close: () => {
       open = false;
-      last.catch(() => {}).then(() => invoke("close_terminal", { id })).catch(() => {});
+      last
+        .catch(() => {})
+        .then(() => invoke("close_terminal", { id }))
+        .catch(() => {});
     },
   };
 }

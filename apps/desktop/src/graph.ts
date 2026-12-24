@@ -20,7 +20,9 @@ export interface Position {
 
 /** Channels between nodes of this network, each listed once, from the side that opened it. */
 export function links({ nodes }: NetworkState): Link[] {
-  const byPubkey = new Map(nodes.flatMap((n) => (n.info ? [[n.info.pubkey, n.name] as const] : [])));
+  const byPubkey = new Map(
+    nodes.flatMap((n) => (n.info ? [[n.info.pubkey, n.name] as const] : [])),
+  );
   const seen = new Map<string, number>();
   const result: Link[] = [];
   for (const node of nodes) {
@@ -30,14 +32,23 @@ export function links({ nodes }: NetworkState): Link[] {
       const pair = [node.name, to].sort().join("/");
       const index = seen.get(pair) ?? 0;
       seen.set(pair, index + 1);
-      result.push({ id: channel.funding_outpoint ?? channel.id, from: node.name, to, channel, index });
+      result.push({
+        id: channel.funding_outpoint ?? channel.id,
+        from: node.name,
+        to,
+        channel,
+        index,
+      });
     }
   }
   return result;
 }
 
 /** The nodes on a path, from the sender on. */
-export const stops = (path: RouteHop[]) => [...path.slice(0, 1).map((h) => h.from), ...path.map((h) => h.to)];
+export const stops = (path: RouteHop[]) => [
+  ...path.slice(0, 1).map((h) => h.from),
+  ...path.map((h) => h.to),
+];
 
 export interface Flow {
   /** Whether the payment went from the node that opened the channel to the other one. */
@@ -49,7 +60,10 @@ export interface Flow {
 export function flow(route: Route, { from, channel }: Link): Flow | undefined {
   const hops = route.paths.flat().filter((h) => h.channel === channel.short_id);
   if (!hops[0]) return undefined;
-  return { forward: hops[0].from === from, amount_msat: hops.reduce((sum, h) => sum + h.amount_msat, 0) };
+  return {
+    forward: hops[0].from === from,
+    amount_msat: hops.reduce((sum, h) => sum + h.amount_msat, 0),
+  };
 }
 
 export type Side = "left" | "right";
@@ -64,7 +78,8 @@ export interface Ends {
 export function nearestEnds(from: Position, to: Position): Ends {
   const distance = to.x - from.x;
   // One above the other, the line looks best going round on one side.
-  if (Math.abs(distance) < 120) return distance >= 0 ? { from: "right", to: "right" } : { from: "left", to: "left" };
+  if (Math.abs(distance) < 120)
+    return distance >= 0 ? { from: "right", to: "right" } : { from: "left", to: "left" };
   return distance > 0 ? { from: "right", to: "left" } : { from: "left", to: "right" };
 }
 
@@ -84,7 +99,10 @@ export function curve(from: Position, to: Position, ends: Ends, index: number) {
   const bend = below + (index % 2 ? 1 : -1) * Math.ceil(index / 2) * 56;
   return {
     path: `M${from.x},${from.y} C${from.x + start},${from.y + bend} ${to.x + end},${to.y + bend} ${to.x},${to.y}`,
-    middle: { x: (from.x + to.x) / 2 + (3 * (start + end)) / 8, y: (from.y + to.y) / 2 + bend * 0.75 },
+    middle: {
+      x: (from.x + to.x) / 2 + (3 * (start + end)) / 8,
+      y: (from.y + to.y) / 2 + bend * 0.75,
+    },
   };
 }
 
@@ -93,7 +111,8 @@ export function defaultPosition(network: NetworkState, name: string): Position {
   const lightning = network.nodes.filter((n) => n.kind !== "bitcoind");
   const columns = Math.max(2, Math.ceil(Math.sqrt(lightning.length)));
   const index = lightning.findIndex((n) => n.name === name);
-  if (index < 0) return { x: (columns - 1) * 200, y: Math.ceil(lightning.length / columns) * 190 + 30 };
+  if (index < 0)
+    return { x: (columns - 1) * 200, y: Math.ceil(lightning.length / columns) * 190 + 30 };
   const column = index % columns;
   // The stagger keeps a channel from running straight through the cards between its ends.
   return { x: column * 400, y: Math.floor(index / columns) * 190 + (column % 2) * 40 };
