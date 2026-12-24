@@ -77,15 +77,15 @@ networks with their images already downloaded. Containers use memory of their ow
 
 ## Install
 
-Boltyard needs macOS 14.5 or newer and [Docker](https://docs.docker.com/get-docker/). Get it from
-[Releases](https://github.com/ajaysehwal/boltyard/releases). To see which Mac you have, open the
-Apple menu > About This Mac.
+Boltyard needs a Mac with Apple silicon (M1 or newer), macOS 14.5 or newer, and
+[Docker](https://docs.docker.com/get-docker/). Get it from
+[Releases](https://github.com/ajaysehwal/boltyard/releases).
 
-| Download | Apple silicon (M1 or newer) | Intel |
-| --- | --- | --- |
-| App, as a disk image | `Boltyard-<version>-apple-silicon.dmg` | `Boltyard-<version>-intel.dmg` |
-| App, zipped | `Boltyard-<version>-apple-silicon.zip` | `Boltyard-<version>-intel.zip` |
-| Command line | `boltyard-cli-<version>-apple-silicon.tar.gz` | `boltyard-cli-<version>-intel.tar.gz` |
+| Download | For |
+| --- | --- |
+| `Boltyard-<version>.dmg` | Installing the app |
+| `Boltyard-<version>-macos.zip` | The app without a disk image |
+| `boltyard-cli-<version>-macos.tar.gz` | The `boltyard` command |
 
 Open the disk image and drag Boltyard to Applications.
 
@@ -254,7 +254,7 @@ Polar is mature and does more. Boltyard focuses on being small, quick and script
 | Export and import | Network file, without node data | Yes |
 | Payment simulations | No | Yes |
 | Tested on | macOS | macOS, Linux, Windows |
-| Ready-made downloads | macOS | macOS, Linux, Windows |
+| Ready-made downloads | macOS on Apple silicon | macOS, Linux, Windows |
 
 <sub>Checked in December 2026 against Polar 4.0.0 and its source code. Corrections are welcome.</sub>
 
