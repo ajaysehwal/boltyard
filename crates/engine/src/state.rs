@@ -51,6 +51,8 @@ pub struct NetworkSummary {
     pub name: String,
     pub nodes: usize,
     pub running: usize,
+    /// Why its file cannot be used. The network can do nothing until that is fixed.
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]

@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use boltyard_core::{Error, Result};
 use rustls::{
@@ -7,6 +7,10 @@ use rustls::{
     crypto::{CryptoProvider, ring, verify_tls12_signature, verify_tls13_signature},
     pki_types::{CertificateDer, ServerName, UnixTime},
 };
+
+/// Longer than anything a node is asked to do, such as a payment that runs into its own timeout, so
+/// that only a node that hangs reaches it.
+const CALL_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// Accepts exactly one certificate, the one read out of the node's own container.
 ///
@@ -106,5 +110,9 @@ pub fn plain_client(node: &str) -> Result<reqwest::Client> {
 
 fn client(node: &str, builder: reqwest::ClientBuilder) -> Result<reqwest::Client> {
     // A system proxy must never see traffic to a local node.
-    builder.no_proxy().build().map_err(|e| Error::node(node, e))
+    builder
+        .no_proxy()
+        .timeout(CALL_TIMEOUT)
+        .build()
+        .map_err(|e| Error::node(node, e))
 }

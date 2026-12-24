@@ -72,7 +72,9 @@ impl Bitcoind {
             let load: Result<Value> = this.call("", "loadwallet", json!([WALLET, true])).await;
             if load.is_err() {
                 let args = json!({ "wallet_name": WALLET, "load_on_startup": true });
-                let _: Value = this.call("", "createwallet", args).await?;
+                let created: Result<Value> = this.call("", "createwallet", args).await;
+                // Another call may be creating it right now, and then the next attempt finds it.
+                created.map_err(|e| Error::unreachable(name, e))?;
             }
         }
         Ok(this)

@@ -1,4 +1,4 @@
-import { LoaderCircle, Plus, Settings as SettingsIcon } from "lucide-react";
+import { LoaderCircle, Plus, Settings as SettingsIcon, TriangleAlert } from "lucide-react";
 import type { NetworkSummary } from "../bindings/NetworkSummary";
 import type { Position } from "../graph";
 import { usePreferences } from "../preferences";
@@ -54,11 +54,17 @@ export function Sidebar({ networks, selected, settings, menu, change, onSelect, 
                 >
                   {changing ? (
                     <LoaderCircle size={12} role="img" aria-label={changing} className="-mx-0.5 shrink-0 animate-spin text-accent" />
+                  ) : n.error ? (
+                    <TriangleAlert size={12} role="img" aria-label="Cannot be read" className="-mx-0.5 shrink-0 text-danger" />
                   ) : (
                     <StatusDot status={n.running === 0 ? "stopped" : n.running < n.nodes ? "starting" : "running"} />
                   )}
                   <span className="flex-1 truncate">{n.name}</span>
-                  <span title={`${n.nodes} nodes`} className="text-muted tabular-nums">{n.nodes}</span>
+                  {!n.error && (
+                    <span title={`${n.nodes} nodes`} className="text-muted tabular-nums">
+                      {n.nodes}
+                    </span>
+                  )}
                 </button>
               </li>
             );

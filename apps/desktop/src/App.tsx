@@ -97,21 +97,28 @@ export function App() {
         menu={menu?.network}
         change={power.change}
         onSelect={goTo}
-        onMenu={(network, at) => setMenu({ network, at })}
+        onMenu={(network, at) => !all.find((n) => n.name === network)?.error && setMenu({ network, at })}
         onCreate={() => setCreating({})}
         onSettings={() => setSettings(true)}
       />
       {settings && <Settings />}
       {/* Hidden rather than removed behind the settings, so open terminals keep running. */}
       <div className={settings ? "hidden" : "contents"}>
-        {networks.error ? (
+        {networks.error && !networks.data ? (
           <Message title="Can't reach Docker" detail={String(networks.error)}>
             <Button variant="primary" busy={networks.isFetching} onClick={() => networks.refetch()}>
               Try again
             </Button>
           </Message>
+        ) : current?.error ? (
+          <Message title={`Can't read ${current.name}`} detail={current.error}>
+            <Button variant="primary" busy={networks.isFetching} onClick={() => networks.refetch()}>
+              Try again
+            </Button>
+          </Message>
         ) : current ? (
-          <Workspace key={current.name} name={current.name} onActions={setActions} onPalette={() => setPalette(true)} onDelete={setDeleting} />
+          // One failed refresh keeps it, because removing it would end every open terminal.
+          <Workspace key={current.name} name={current.name} offline={networks.error ? `Can't reach Docker, so this may be out of date. ${networks.error}` : undefined} onActions={setActions} onPalette={() => setPalette(true)} onDelete={setDeleting} />
         ) : networks.isPending ? (
           <main className="flex-1">
             <Toolbar title="" />
@@ -164,13 +171,16 @@ function Message({ title, detail, children }: { title: string; detail: string; c
 
 interface WorkspaceProps {
   name: string;
+  /** Why nothing can be refreshed right now. */
+  offline?: string;
   onActions: (actions: Action[]) => void;
   onPalette: () => void;
   onDelete: (network: string) => void;
 }
 
-function Workspace({ name, onActions, onPalette, onDelete }: WorkspaceProps) {
-  const { data: network } = useNetwork(name);
+function Workspace({ name, offline, onActions, onPalette, onDelete }: WorkspaceProps) {
+  const { data: network, error } = useNetwork(name);
+  const problem = offline ?? (network || !error ? undefined : String(error));
   const [selection, setSelection] = useState<Selection>();
   const [connecting, setConnecting] = useState<{ from: string; to: string }>();
   const [{ mineBlocks, panelWidth }, update] = usePreferences();
@@ -324,6 +334,11 @@ function Workspace({ name, onActions, onPalette, onDelete }: WorkspaceProps) {
         <IconButton icon={CommandIcon} label="Commands (⌘K)" onClick={onPalette} />
         <IconButton icon={Trash2} label="Delete network" disabled={busy} onClick={() => onDelete(name)} />
       </Toolbar>
+      {problem && (
+        <p role="status" className="shrink-0 border-b border-line px-4 py-2 break-words text-warn select-text">
+          {problem}
+        </p>
+      )}
       <NodeTray open={tray} onHover={setHovered} onDrop={(kind, at) => dropped.run([kind, at])} onPick={setAdding} onClose={() => setTray(false)} />
       <div className="flex min-h-0 flex-1">
         <div className={`relative min-w-0 flex-1 ${hovered ? "after:pointer-events-none after:absolute after:inset-0 after:z-10 after:border-2 after:border-accent after:bg-accent/5" : ""}`}>

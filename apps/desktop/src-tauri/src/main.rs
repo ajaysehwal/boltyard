@@ -535,7 +535,6 @@ async fn pay_invoice(
         .map_err(message)
 }
 
-/// Streams logs in batches, because one message per line would flood the webview.
 #[tauri::command]
 async fn payments(
     app: State<'_, App>,
@@ -549,6 +548,7 @@ async fn payments(
         .map_err(message)
 }
 
+/// Streams logs in batches, because one message per line would flood the webview.
 #[tauri::command]
 async fn start_logs(
     app: State<'_, App>,
