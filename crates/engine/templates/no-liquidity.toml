@@ -1,0 +1,11 @@
+title = "No liquidity"
+description = "Bob is between Alice and Carol, but has no money to pass on. Payments through him fail."
+node = [
+  { name = "alice", kind = "lnd", at = [0, 0] },
+  { name = "bob", kind = "lnd", at = [1, 0] },
+  { name = "carol", kind = "lnd", at = [2, 0] },
+]
+channel = [
+  { from = "alice", to = "bob", capacity_sat = 1_000_000 },
+  { from = "carol", to = "bob", capacity_sat = 1_000_000 },
+]

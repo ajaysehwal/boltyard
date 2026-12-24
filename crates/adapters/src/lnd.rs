@@ -184,6 +184,13 @@ fn short_id(chan_id: &str) -> String {
     format!("{}x{}x{}", id >> 40, (id >> 16) & 0xff_ffff, id & 0xffff)
 }
 
+/// The reverse of [`short_id`].
+fn chan_id(short_id: &str) -> Option<u64> {
+    let mut parts = short_id.split('x').map(|part| part.parse::<u64>().ok());
+    let mut next = || parts.next().flatten();
+    Some(next()? << 40 | next()? << 16 | next()?)
+}
+
 fn sent(payment: &Value) -> SentPayment {
     let paths: Vec<Vec<Hop>> = array(&payment["htlcs"])
         .iter()
@@ -378,12 +385,19 @@ impl LightningNode for LndNode {
         }
     }
 
-    async fn open_channel(&self, pubkey: &str, address: &str, capacity_sat: u64) -> Result<()> {
+    async fn open_channel(
+        &self,
+        pubkey: &str,
+        address: &str,
+        capacity_sat: u64,
+        push_sat: u64,
+    ) -> Result<()> {
         self.connect_peer(pubkey, address).await?;
         let key = hex::decode(pubkey).map_err(|e| Error::invalid(format!("bad pubkey: {e}")))?;
         let body = json!({
             "node_pubkey": BASE64.encode(key),
             "local_funding_amount": capacity_sat.to_string(),
+            "push_sat": push_sat.to_string(),
         });
         self.post("/v1/channels", body).await.map(drop)
     }
@@ -412,6 +426,12 @@ impl LightningNode for LndNode {
             );
         }
         Ok(channels)
+    }
+
+    async fn knows_channel(&self, short_id: &str) -> Result<bool> {
+        let id = chan_id(short_id)
+            .ok_or_else(|| Error::invalid(format!("`{short_id}` is not a short channel ID")))?;
+        self.is_routable(&id.to_string()).await
     }
 
     async fn close_channel(&self, channel: &Channel, force: bool) -> Result<()> {
@@ -525,5 +545,19 @@ impl LightningNode for LndNode {
                 outgoing: hop(e, "chan_id_out", "outgoing_htlc_id", "amt_out_msat"),
             })
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_channel_ids_convert_both_ways() {
+        let id = 118_747_255_865_345;
+        assert_eq!(short_id(&id.to_string()), "108x1x1");
+        assert_eq!(chan_id("108x1x1"), Some(id));
+        assert_eq!(chan_id("108x1"), None);
+        assert_eq!(chan_id("one"), None);
     }
 }

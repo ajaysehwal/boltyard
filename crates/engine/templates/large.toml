@@ -1,0 +1,26 @@
+title = "Large network"
+description = "Eight nodes with twelve channels, for pathfinding and the graph."
+node = [
+  { name = "alice", kind = "lnd", at = [0, 0] },
+  { name = "bob", kind = "lnd", at = [1, 0] },
+  { name = "carol", kind = "lnd", at = [2, 0] },
+  { name = "dave", kind = "cln", at = [3, 0] },
+  { name = "erin", kind = "lnd", at = [3, 2] },
+  { name = "frank", kind = "lnd", at = [2, 2] },
+  { name = "grace", kind = "lnd", at = [1, 2] },
+  { name = "heidi", kind = "lnd", at = [0, 2] },
+]
+channel = [
+  { from = "alice", to = "bob", capacity_sat = 2_000_000, push_sat = 1_000_000 },
+  { from = "bob", to = "carol", capacity_sat = 2_000_000, push_sat = 1_000_000 },
+  { from = "carol", to = "dave", capacity_sat = 2_000_000, push_sat = 1_000_000 },
+  { from = "dave", to = "erin", capacity_sat = 2_000_000, push_sat = 1_000_000 },
+  { from = "erin", to = "frank", capacity_sat = 2_000_000, push_sat = 1_000_000 },
+  { from = "frank", to = "grace", capacity_sat = 2_000_000, push_sat = 1_000_000 },
+  { from = "grace", to = "heidi", capacity_sat = 2_000_000, push_sat = 1_000_000 },
+  { from = "heidi", to = "alice", capacity_sat = 2_000_000, push_sat = 1_000_000 },
+  { from = "bob", to = "frank", capacity_sat = 2_000_000, push_sat = 1_000_000 },
+  { from = "carol", to = "grace", capacity_sat = 2_000_000, push_sat = 1_000_000 },
+  { from = "alice", to = "erin", capacity_sat = 2_000_000, push_sat = 1_000_000 },
+  { from = "heidi", to = "dave", capacity_sat = 2_000_000, push_sat = 1_000_000 },
+]

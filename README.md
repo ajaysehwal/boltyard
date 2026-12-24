@@ -128,6 +128,29 @@ boltyard status demo --json
 
 `boltyard help` lists every command.
 
+### Templates
+
+A template is a ready-made network. Its nodes have money and open channels, and payments work as soon as it
+is ready:
+
+```bash
+boltyard templates                      # what there is
+boltyard new checkout --template shop
+```
+
+| Template         | Setup                                                    | For                                   |
+| ---------------- | -------------------------------------------------------- | ------------------------------------- |
+| `first-payment`  | 2 nodes, 1 channel                                       | Invoices and payments                 |
+| `routed-payment` | 3 nodes in a line                                        | Fees, routes and hold invoices        |
+| `mixed`          | 2 LND and 2 Core Lightning nodes in a ring               | Software that has to work with both   |
+| `shop`           | 3 customers, a hub and a shop                            | Checkouts and refunds                 |
+| `split-payment`  | 2 routes, each too small for a large payment             | Payments in parts                     |
+| `no-liquidity`   | 3 nodes, the one in the middle has nothing to pass on    | Payments that fail                    |
+| `large`          | 8 nodes, 12 channels                                     | Pathfinding and the graph             |
+
+Every network is built from scratch on this computer with keys of its own. Templates are small text files in
+[crates/engine/templates](crates/engine/templates).
+
 ### Snapshots
 
 A snapshot saves a whole network under a name, so that every test can start from the same wallets, channels

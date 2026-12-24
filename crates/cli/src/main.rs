@@ -8,7 +8,7 @@ use anyhow::{Context, bail};
 use boltyard_core::{HoldInvoice, NetworkSpec, NodeKind};
 use boltyard_engine::{
     Engine, LncAccess, LncSession, LncStatus, NetworkState, NewLncSession, NodeStatus, Route,
-    Snapshot, default_home,
+    SetupProgress, Snapshot, default_home,
 };
 use clap::{Parser, Subcommand};
 use futures_util::StreamExt;
@@ -42,7 +42,12 @@ enum Command {
         ldk: usize,
         #[arg(long, conflicts_with_all = ["name", "lnd", "cln", "ldk"])]
         file: Option<PathBuf>,
+        /// Start a ready-made network that has money and channels. See `boltyard templates`.
+        #[arg(long, conflicts_with_all = ["file", "lnd", "cln", "ldk"])]
+        template: Option<String>,
     },
+    /// List the ready-made networks.
+    Templates,
     /// List networks.
     Ls,
     /// Start a network and wait until every node is usable.
@@ -292,7 +297,11 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
             cln,
             ldk,
             file,
+            template,
         } => {
+            if let (Some(template), Some(name)) = (template, &name) {
+                return new_from_template(engine, name, &template, json).await;
+            }
             let spec = match (file, name) {
                 (Some(path), _) => {
                     let text = std::fs::read_to_string(&path)
@@ -317,6 +326,14 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
                 let names: Vec<_> = spec.nodes.iter().map(|n| n.name.as_str()).collect();
                 format!("created {} with {}", spec.name, names.join(", "))
             })
+        }
+        Command::Templates => {
+            let templates = engine.templates();
+            let lines: Vec<_> = templates
+                .iter()
+                .map(|t| format!("{:<16}{}", t.id, t.description))
+                .collect();
+            done(json, &templates, || lines.join("\n"))
         }
         Command::Ls => {
             let networks = engine.list().await?;
@@ -756,6 +773,32 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
             Ok(())
         }
     }
+}
+
+async fn new_from_template(
+    engine: &Engine,
+    name: &str,
+    template: &str,
+    json: bool,
+) -> anyhow::Result<()> {
+    let started = Instant::now();
+    let (spec, channels) = engine.draft_template(name, template)?;
+    engine.create(&spec)?;
+    // Not part of the output, so that scripts can still read that.
+    let report = |progress| match progress {
+        SetupProgress::Starting => eprintln!("starting the nodes"),
+        SetupProgress::Funding => eprintln!("giving the nodes money"),
+        SetupProgress::Opening { done, total } => {
+            eprintln!("opening channels, {done} of {total} done")
+        }
+        SetupProgress::Announcing => eprintln!("telling every node about the channels"),
+    };
+    engine
+        .set_up(name, &channels, report)
+        .await
+        .with_context(|| format!("{name} was created, but is not complete"))?;
+    let seconds = started.elapsed().as_secs_f32();
+    done(json, &spec, || format!("{name} is ready ({seconds:.1}s)"))
 }
 
 fn done(

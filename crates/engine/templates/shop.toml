@@ -1,0 +1,15 @@
+title = "Shop"
+description = "Three customers who reach a shop through a hub, for checkouts and refunds."
+node = [
+  { name = "customer-1", kind = "lnd", at = [0, 0] },
+  { name = "customer-2", kind = "lnd", at = [0, 2] },
+  { name = "customer-3", kind = "cln", at = [0, 4] },
+  { name = "hub", kind = "lnd", at = [1, 2] },
+  { name = "shop", kind = "lnd", at = [2, 2] },
+]
+channel = [
+  { from = "customer-1", to = "hub", capacity_sat = 1_000_000, push_sat = 200_000 },
+  { from = "customer-2", to = "hub", capacity_sat = 1_000_000, push_sat = 200_000 },
+  { from = "customer-3", to = "hub", capacity_sat = 1_000_000, push_sat = 200_000 },
+  { from = "hub", to = "shop", capacity_sat = 5_000_000, push_sat = 1_000_000 },
+]

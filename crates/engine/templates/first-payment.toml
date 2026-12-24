@@ -1,0 +1,9 @@
+title = "First payment"
+description = "Two nodes that can pay each other right away."
+node = [
+  { name = "alice", kind = "lnd", at = [0, 0] },
+  { name = "bob", kind = "lnd", at = [1, 0] },
+]
+channel = [
+  { from = "alice", to = "bob", capacity_sat = 1_000_000, push_sat = 500_000 },
+]
