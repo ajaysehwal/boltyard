@@ -6,6 +6,7 @@ mod lnc;
 mod memory;
 mod routes;
 mod settings;
+mod snapshots;
 mod state;
 mod store;
 mod tor;
@@ -42,6 +43,8 @@ use routes::History;
 pub use routes::{Route, RouteHop};
 pub use settings::ImageSettings;
 use settings::SettingsFile;
+pub use snapshots::Snapshot;
+use snapshots::SnapshotStore;
 pub use state::{Event, MovedPort, NetworkState, NetworkSummary, NodeState, NodeStatus};
 use store::Store;
 pub use tor::Tor;
@@ -68,6 +71,7 @@ pub struct Engine {
     store: Store,
     memory: Memory,
     settings: SettingsFile,
+    snapshots: SnapshotStore,
     events: broadcast::Sender<Event>,
     connections: Mutex<HashMap<NodeKey, Connection>>,
     /// Public addresses that are known to work.
@@ -176,6 +180,7 @@ impl Engine {
             store: Store::open(home)?,
             memory: Memory::new(home),
             settings: SettingsFile::new(home),
+            snapshots: SnapshotStore::new(home),
             events: broadcast::channel(256).0,
             connections: Mutex::default(),
             reachable: Mutex::default(),
@@ -1031,7 +1036,7 @@ impl Engine {
         Ok(())
     }
 
-    /// Permanently deletes a network, its containers and all of their data.
+    /// Permanently deletes a network, its containers, all of their data and its snapshots.
     pub async fn remove(&self, network: &str) -> Result<()> {
         let _guard = self.change(network).await;
         let spec = self.store.load(network)?;
@@ -1046,6 +1051,8 @@ impl Engine {
                 .map(|n| self.runtime.remove_node(network, &n.name, n.volume())),
         )
         .await?;
+        self.runtime.remove_snapshots(network, None).await?;
+        self.snapshots.delete_all(network)?;
         self.runtime.remove_network(network).await?;
         self.connections
             .lock()
