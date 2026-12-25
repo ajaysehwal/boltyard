@@ -70,6 +70,7 @@ These tests start real nodes and need Docker. They clean up after themselves.
 | `cargo test -p boltyard-engine --test routes -- --ignored` | Following payments through LND and Core Lightning | Every pull request |
 | `cargo test -p boltyard-engine --test shutdown -- --ignored` | Stopping everything on quit | Every pull request |
 | `cargo test -p boltyard-engine --test snapshots -- --ignored` | Saving and restoring networks, and restores that fail | Every pull request |
+| `cargo test -p boltyard-engine --test transfer -- --ignored` | Exporting, importing and duplicating networks, and importing one from Polar's own images | Every pull request |
 | `cargo test -p boltyard-engine --test tunnel -- --ignored` | Public Cloudflare tunnels | Weekly |
 | `cargo test -p boltyard-engine --test tor -- --ignored` | The real Tor network. Needs `curl` | Weekly |
 | `cargo test -p boltyard-engine --test lnc -- --ignored` | Pairing phrases from Lightning Terminal | Weekly |

@@ -3,8 +3,11 @@ import { listen } from "@tauri-apps/api/event";
 import type { Channel } from "./bindings/Channel";
 import type { Credential } from "./bindings/Credential";
 import type { Event } from "./bindings/Event";
+import type { Exported } from "./bindings/Exported";
 import type { HoldInvoice } from "./bindings/HoldInvoice";
 import type { ImageSettings } from "./bindings/ImageSettings";
+import type { Imported } from "./bindings/Imported";
+import type { ImportPlan } from "./bindings/ImportPlan";
 import type { Invoice } from "./bindings/Invoice";
 import type { LncSession } from "./bindings/LncSession";
 import type { NetworkSpec } from "./bindings/NetworkSpec";
@@ -114,6 +117,16 @@ export const api = {
     invoke<void>("rename_snapshot", { network, from, to }),
   removeSnapshot: (network: string, name: string) =>
     invoke<void>("remove_snapshot", { network, name }),
+  /** Asks where to save an export. False if the user cancels. */
+  pickExport: (network: string) => invoke<boolean>("pick_export", { network }),
+  /** Writes a network to the file that was picked last. */
+  export: (network: string, layout: string) => invoke<Exported>("export", { network, layout }),
+  /** Asks for a file and says what importing it would do. Null if the user cancels. */
+  pickImport: () => invoke<ImportPlan | null>("pick_import"),
+  /** Imports the file that was picked last. */
+  import: (name: string) => invoke<Imported>("import", { name }),
+  /** Copies a network with its wallets and channels. */
+  duplicate: (network: string, name: string) => invoke<void>("duplicate", { network, name }),
   credentials: (network: string, node: string) =>
     invoke<Credential[]>("credentials", { network, node }),
   images: () => invoke<ImageSettings[]>("images"),

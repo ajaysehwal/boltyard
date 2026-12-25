@@ -3,9 +3,12 @@
 //! The CLI and the desktop app are both thin layers over [`Engine`].
 
 mod automine;
+mod export;
 mod hold;
+mod import;
 mod lnc;
 mod memory;
+mod polar;
 mod routes;
 mod settings;
 mod snapshots;
@@ -40,6 +43,8 @@ use tokio::{
     time::{Instant, sleep, timeout, timeout_at},
 };
 
+pub use export::Exported;
+pub use import::{ImportNote, ImportPlan, ImportSource, Imported, ImportedNode, NoteKind};
 pub use lnc::{LncAccess, LncSession, LncStatus, MAILBOX as LNC_MAILBOX, NewLncSession};
 use memory::Memory;
 use routes::History;
@@ -193,6 +198,10 @@ async fn answer<T>(node: &str, work: impl Future<Output = Result<T>>) -> Result<
 async fn is_synced(node: &dyn LightningNode, height: u32) -> Result<Option<()>> {
     let info = node.info().await?;
     Ok((info.synced && info.block_height >= height).then_some(()))
+}
+
+fn quitting() -> Error {
+    Error::invalid("Boltyard is quitting")
 }
 
 type Turns = Mutex<HashMap<String, Arc<Mutex<()>>>>;
@@ -519,6 +528,7 @@ impl Engine {
     /// Starts bitcoind and the given Lightning nodes, and waits until they and their channels work.
     async fn start(&self, spec: &NetworkSpec, nodes: &[&NodeSpec]) -> Result<()> {
         let network = &spec.name;
+        self.check_copies(network).await?;
         self.runtime.ensure_network(network).await?;
         if nodes.iter().any(|n| n.tor) {
             self.runtime
@@ -549,7 +559,11 @@ impl Engine {
             try_join_all(nodes.iter().map(|n| self.halt(network, &n.name))).await?;
         }
         // LND reports itself unsynced while the tip is old, so always add a fresh block.
-        let missing = MATURE_HEIGHT.saturating_sub(chain.height().await?);
+        let missing = match chain.is_new_wallet().await? {
+            // An imported chain can be long and still have paid nothing to this wallet.
+            true => MATURE_HEIGHT,
+            false => MATURE_HEIGHT.saturating_sub(chain.height().await?),
+        };
         let height = chain.mine(missing.max(1)).await?;
         self.emit(network, &bitcoind.name, NodeStatus::Running);
 
@@ -566,6 +580,24 @@ impl Engine {
         )
         .await?;
         self.reconnect(network, nodes).await
+    }
+
+    /// Fails while a copy of this network runs, or the network that this one is a copy of.
+    ///
+    /// Nodes remember the addresses of their peers, which Docker lets them reach in other networks
+    /// too. Because the keys are the same, a node would take its peer's double for its peer, and
+    /// close their channels over the difference.
+    async fn check_copies(&self, network: &str) -> Result<()> {
+        let keys = self.memory.pubkeys(network);
+        for other in self.runtime.running().await?.into_keys() {
+            if other != network && !keys.is_disjoint(&self.memory.pubkeys(&other)) {
+                return Err(Error::invalid(format!(
+                    "`{network}` and `{other}` have nodes with the same keys, so only one of them \
+                     can run at a time. Stop `{other}` first"
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// Reconnects channel peers and waits until their channels work again.
@@ -734,6 +766,11 @@ impl Engine {
             Ok(_) => self.down(network).await,
             Err(_) => self.down_without_file(network).await,
         };
+        // Those that are being imported have no file yet. They clean up by themselves, and only have
+        // to be given the time for it.
+        let mut changing: Vec<_> = self.changing.lock().await.keys().cloned().collect();
+        changing.retain(|name| !networks.contains(name));
+        join_all(changing.iter().map(|name| self.change(name))).await;
         join_all(networks.iter().map(stop))
             .await
             .into_iter()
@@ -762,8 +799,16 @@ impl Engine {
         let mut shutting_down = self.shutting_down.subscribe();
         tokio::select! {
             biased;
-            _ = shutting_down.wait_for(|down| *down) => Err(Error::invalid("Boltyard is quitting")),
+            _ = shutting_down.wait_for(|down| *down) => Err(quitting()),
             result = work => result,
+        }
+    }
+
+    /// Fails once the engine shuts down.
+    fn check_running(&self) -> Result<()> {
+        match *self.shutting_down.borrow() {
+            true => Err(quitting()),
+            false => Ok(()),
         }
     }
 

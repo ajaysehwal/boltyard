@@ -1,4 +1,5 @@
 import {
+  FileInput,
   LoaderCircle,
   Plus,
   ScrollText,
@@ -23,6 +24,7 @@ interface Props {
   onSelect: (name: string) => void;
   onMenu: (name: string, at: Position) => void;
   onCreate: () => void;
+  onImport: () => void;
   onSettings: () => void;
   onChangelog: () => void;
 }
@@ -39,6 +41,7 @@ export function Sidebar({
   onSelect,
   onMenu,
   onCreate,
+  onImport,
   onSettings,
   onChangelog,
 }: Props) {
@@ -55,7 +58,14 @@ export function Sidebar({
         <div data-tauri-drag-region className="h-12 shrink-0" />
         <div className="flex items-center justify-between pr-2 pb-1 pl-4.5">
           <h1 className="font-semibold">Networks</h1>
-          <IconButton icon={Plus} label="New network" onClick={onCreate} />
+          <span className="flex">
+            <IconButton
+              icon={FileInput}
+              label="Import a network from Boltyard or Polar"
+              onClick={onImport}
+            />
+            <IconButton icon={Plus} label="New network" onClick={onCreate} />
+          </span>
         </div>
         <ul className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-2">
           {networks.map((n) => {

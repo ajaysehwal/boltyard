@@ -7,8 +7,8 @@ use std::{
 use anyhow::{Context, bail};
 use boltyard_core::{HoldInvoice, NetworkSpec, NodeKind};
 use boltyard_engine::{
-    Engine, LncAccess, LncSession, LncStatus, NetworkState, NewLncSession, NodeStatus, Route,
-    SetupProgress, Snapshot, default_home,
+    Engine, ImportPlan, ImportSource, LncAccess, LncSession, LncStatus, NetworkState,
+    NewLncSession, NodeStatus, NoteKind, Route, SetupProgress, Snapshot, default_home,
 };
 use clap::{Parser, Subcommand};
 use futures_util::StreamExt;
@@ -89,6 +89,33 @@ enum Command {
         #[arg(long, short)]
         yes: bool,
     },
+    /// Write a whole network to one file, with its wallets and channels. Running nodes stop for a
+    /// moment.
+    ///
+    /// The file contains the private keys of every node.
+    Export {
+        network: String,
+        /// `<network>.boltyard.zip` in the current folder by default.
+        file: Option<PathBuf>,
+        /// Replace the file if it exists.
+        #[arg(long, short)]
+        force: bool,
+    },
+    /// Create a network from a file that Boltyard or Polar exported.
+    Import {
+        file: PathBuf,
+        /// The name in the file by default, or the next free one.
+        #[arg(long)]
+        name: Option<String>,
+        /// Only show what would be imported.
+        #[arg(long, conflicts_with = "name")]
+        check: bool,
+    },
+    /// Copy a whole network under a new name, with its wallets and channels. Running nodes stop for
+    /// a moment.
+    ///
+    /// The nodes of both have the same keys, so only one of the two can run at a time.
+    Duplicate { network: String, name: String },
     /// Add a node to a network: lnd, cln or ldk-server.
     AddNode {
         network: String,
@@ -643,6 +670,71 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
                 format!("{snapshot} deleted")
             })
         }
+        Command::Export {
+            network,
+            file,
+            force,
+        } => {
+            let file = file.unwrap_or_else(|| format!("{network}.boltyard.zip").into());
+            if !force && file.exists() {
+                bail!("{} exists, pass --force to replace it", file.display());
+            }
+            let started = Instant::now();
+            let exported = engine.export(&network, &file, None).await?;
+            eprintln!(
+                "note: the file contains the private keys of every node, share it only with people \
+                 who may use them"
+            );
+            done(json, &exported, || {
+                format!(
+                    "{network} saved to {}, {} ({:.1}s)",
+                    file.display(),
+                    megabytes(exported.size_bytes),
+                    started.elapsed().as_secs_f32()
+                )
+            })
+        }
+        Command::Import { file, name, check } => {
+            let plan = engine.plan_import(&file).await?;
+            if check {
+                return done(json, &plan, || render_plan(&plan));
+            }
+            for note in &plan.notes {
+                eprintln!("{}: {}", note_label(note.kind), note.text);
+            }
+            let started = Instant::now();
+            let import = engine.import(&file, name.as_deref());
+            tokio::pin!(import);
+            let imported = tokio::select! {
+                imported = &mut import => imported?,
+                _ = tokio::signal::ctrl_c() => {
+                    eprintln!("cancelling");
+                    engine.cancel();
+                    import.await?
+                }
+            };
+            let name = &imported.name;
+            done(json, &imported, || {
+                format!(
+                    "{name} imported ({:.1}s), start it with `boltyard up {name}`",
+                    started.elapsed().as_secs_f32()
+                )
+            })
+        }
+        Command::Duplicate { network, name } => {
+            let started = Instant::now();
+            engine.duplicate(&network, &name).await?;
+            eprintln!(
+                "note: the nodes of both have the same keys, so only one of the two can run at a \
+                 time"
+            );
+            done(json, &serde_json::json!({ "network": name }), || {
+                format!(
+                    "{network} copied to {name} ({:.1}s)",
+                    started.elapsed().as_secs_f32()
+                )
+            })
+        }
         Command::Mine {
             network,
             blocks,
@@ -852,7 +944,46 @@ fn confirm(question: &str) -> anyhow::Result<bool> {
 }
 
 fn megabytes(bytes: u64) -> String {
-    format!("{:.0} MB", bytes as f64 / 1e6)
+    format!("{:.0} MB", (bytes as f64 / 1e6).max(1.0))
+}
+
+fn kind_label(kind: NodeKind) -> &'static str {
+    match kind {
+        NodeKind::Bitcoind => "Bitcoin Core",
+        NodeKind::Lnd => "LND",
+        NodeKind::Cln => "Core Lightning",
+        NodeKind::LdkServer => "LDK Server",
+    }
+}
+
+fn note_label(kind: NoteKind) -> &'static str {
+    match kind {
+        NoteKind::LeftOut => "left out",
+        NoteKind::Changed => "changed",
+        NoteKind::Warning => "warning",
+    }
+}
+
+fn render_plan(plan: &ImportPlan) -> String {
+    let source = match plan.source {
+        ImportSource::Boltyard => "Boltyard",
+        ImportSource::Polar => "Polar",
+    };
+    let size = megabytes(plan.size_bytes);
+    let mut lines = vec![format!("{} from {source}, {size} of data", plan.name)];
+    for node in &plan.nodes {
+        let was = node.was.as_ref().map(|was| format!("  (was {was})"));
+        lines.push(format!(
+            "  {:<16}{:<16}{}{}",
+            node.name,
+            kind_label(node.kind),
+            node.version,
+            was.unwrap_or_default()
+        ));
+    }
+    let notes = plan.notes.iter();
+    lines.extend(notes.map(|n| format!("{}: {}", note_label(n.kind), n.text)));
+    lines.join("\n")
 }
 
 /// How long ago something happened, in the largest unit that fits.

@@ -2,7 +2,7 @@
 //! it is stopped, restarting or being renamed.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     fs,
     path::{Path, PathBuf},
     sync::{Mutex, PoisonError},
@@ -73,6 +73,12 @@ impl Memory {
         let mut known = Nodes::new();
         self.update(network, |seen| known.clone_from(seen));
         known
+    }
+
+    /// The public keys of a network's nodes, as far as they have ever been seen.
+    pub fn pubkeys(&self, network: &str) -> HashSet<String> {
+        let nodes = self.recall(network).into_values();
+        nodes.map(|seen| seen.info.pubkey).collect()
     }
 
     pub fn replace(&self, network: &str, nodes: Nodes) {

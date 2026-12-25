@@ -179,7 +179,7 @@ impl Saved {
     }
 }
 
-fn live(node: &NodeSpec) -> Data {
+pub(crate) fn live(node: &NodeSpec) -> Data {
     Data::Live(node.volume().into())
 }
 
@@ -315,13 +315,13 @@ impl Engine {
             .await
     }
 
-    async fn running_nodes(&self, network: &str) -> Result<Vec<String>> {
+    pub(crate) async fn running_nodes(&self, network: &str) -> Result<Vec<String>> {
         let mut running: HashMap<_, _> = self.runtime.running().await?;
         Ok(running.remove(network).unwrap_or_default())
     }
 
     /// Stops everything that writes to the data of nodes. Tunnels stay open and keep their address.
-    async fn pause(&self, spec: &NetworkSpec) -> Result<()> {
+    pub(crate) async fn pause(&self, spec: &NetworkSpec) -> Result<()> {
         let network = &spec.name;
         try_join_all(spec.lightning_nodes().map(|n| async {
             self.halt(network, &n.name).await?;
@@ -337,7 +337,7 @@ impl Engine {
     }
 
     /// Starts the nodes that were running before [`Engine::pause`].
-    async fn resume(&self, spec: &NetworkSpec, running: &[String]) -> Result<()> {
+    pub(crate) async fn resume(&self, spec: &NetworkSpec, running: &[String]) -> Result<()> {
         if running.is_empty() {
             return Ok(());
         }
@@ -348,7 +348,12 @@ impl Engine {
 
     /// Copies at the same time and returns the total size. Waits for all of them, even if one
     /// fails, so that nothing is still being written afterwards.
-    async fn copy_all(&self, network: &str, image: &str, copies: Vec<(Data, Data)>) -> Result<u64> {
+    pub(crate) async fn copy_all(
+        &self,
+        network: &str,
+        image: &str,
+        copies: Vec<(Data, Data)>,
+    ) -> Result<u64> {
         let copy = async |(from, to): &(Data, Data)| {
             self.runtime.copy_data(network, image, from, to).await
         };
@@ -356,10 +361,10 @@ impl Engine {
     }
 
     /// Deletes data that was copied for a network but never used.
-    async fn discard(&self, unused: &NetworkSpec) {
+    pub(crate) async fn discard(&self, unused: &NetworkSpec) {
         for node in &unused.nodes {
             let removed = self.runtime.remove_volume(&unused.name, node.volume());
-            log_failure("clean up after a failed restore", removed.await);
+            log_failure("clean up after a failure", removed.await);
         }
     }
 
@@ -398,7 +403,7 @@ impl Engine {
 }
 
 /// For problems on the way out of another one, which is what the user should hear about.
-fn log_failure(what: &str, result: Result<()>) {
+pub(crate) fn log_failure(what: &str, result: Result<()>) {
     if let Err(e) = result {
         warn!("cannot {what}: {e}");
     }
