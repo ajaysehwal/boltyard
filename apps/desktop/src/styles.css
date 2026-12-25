@@ -126,45 +126,43 @@
   inset: -7px;
   border-radius: 999px;
 }
-.react-flow__handle.free svg {
-  position: absolute;
-  padding: 3px;
-  box-sizing: content-box;
-  border-radius: 999px;
-  background: var(--accent);
-  color: var(--on-accent);
-  opacity: 0;
-  transform: scale(0.6);
+.react-flow__handle.free {
   transition:
-    opacity 120ms,
-    transform 120ms;
-  pointer-events: none;
+    background-color 120ms,
+    border-color 120ms,
+    box-shadow 120ms;
 }
-.react-flow__handle.free.offered svg,
-.react-flow__handle.connectingfrom svg {
-  opacity: 1;
-  transform: none;
-}
-.connecting .react-flow__handle:not(.connectingfrom) svg {
-  opacity: 0;
-}
-/* Covers the card, but only while a channel is being dragged. */
-.react-flow__handle.anywhere {
-  inset: -1px;
-  width: auto;
-  height: auto;
-  transform: none;
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
+/* Where a channel being dragged can go. */
+.connecting .react-flow__handle.free {
   border-color: var(--accent);
-  opacity: 0;
+}
+.connecting .react-flow__node:has(.connectingfrom) .free:not(.connectingfrom) {
+  border-color: var(--line-strong);
+}
+/* The two ends: where it starts, and where it lands. */
+.react-flow:not(.connecting) .react-flow__handle.free:hover,
+.react-flow__handle.free.connectingfrom,
+.react-flow__handle.free.connectingto.valid,
+.react-flow__handle-left.landing.connectingto.valid ~ .react-flow__handle-left.free,
+.react-flow__handle-right.landing.connectingto.valid ~ .react-flow__handle-right.free {
+  background: var(--accent);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+.react-flow__handle.landing {
+  top: 0;
+  height: 100%;
+  transform: none;
+  border: 0;
+  border-radius: 0;
+  background: none;
   pointer-events: none;
 }
-.connecting .react-flow__handle.anywhere {
+.connecting .react-flow__handle.landing {
   pointer-events: all;
 }
-.react-flow__handle.anywhere.connectingto.valid {
-  opacity: 1;
+.connecting .react-flow__handle.port {
+  pointer-events: none;
 }
 .react-flow__attribution {
   background: transparent;

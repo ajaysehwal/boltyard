@@ -134,6 +134,30 @@ test("a line leaves each card on its own side, wherever the other card is", () =
   }
 });
 
+test("a line to the far side of a card goes around it", () => {
+  const rooms = { from: { above: 53, below: 53 }, to: { above: 100, below: 40 } };
+  for (const side of ["left", "right"] as const) {
+    const out = side === "right" ? 1 : -1;
+    for (const y of [-300, 0, 300]) {
+      const near = { x: 0, y };
+      const far = { x: 352 * out, y: 0 };
+      const there = curve(near, far, { from: side, to: side }, rooms);
+      const swapped = { from: rooms.to, to: rooms.from };
+      const back = curve(far, near, { from: side, to: side }, swapped);
+      for (let i = 0; i <= 60; i++) {
+        const at = there.at(i / 60);
+        const inside = at.x * out > 129 && at.x * out < 351 && at.y > -99 && at.y < 39;
+        expect(inside).toBe(false);
+        const same = back.at(1 - i / 60);
+        expect(same.x).toBeCloseTo(at.x);
+        expect(same.y).toBeCloseTo(at.y);
+      }
+      expect(there.at(0)).toEqual(near);
+      expect(there.at(1)).toEqual(far);
+    }
+  }
+});
+
 test("default positions never overlap", () => {
   const nodes = ["a", "b", "c", "d", "e"].map((n) => node(n, []));
   nodes.push({ ...node("btc", []), kind: "bitcoind" });
@@ -241,6 +265,22 @@ test("every channel has a port of its own, in the order of where it leads", () =
   expect(cards.a!.ports.every((p) => p.opener && p.side === "right")).toBe(true);
   expect(cards.high!.ports.every((p) => !p.opener && p.side === "left")).toBe(true);
   expect(labels.get(high!)).not.toBe(labels.get(second!));
+});
+
+test("a line that goes over a card starts above the ones that lead straight to it", () => {
+  const all = links(
+    network([
+      ["a", "b"],
+      ["a", "b"],
+    ]),
+  );
+  const [straight, over] = all.map((l) => l.id);
+  const spots = { a: { x: 0, y: 0 }, b: { x: 400, y: 40 } };
+  const { cards } = draw(all, spots, ({ id }) => ({
+    from: "right",
+    to: id === over ? "right" : "left",
+  }));
+  expect(cards.a!.ports.map((p) => p.id)).toEqual([over, straight]);
 });
 
 test("a card grows with its channels, and always has room for one more", () => {

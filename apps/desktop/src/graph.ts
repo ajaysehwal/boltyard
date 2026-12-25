@@ -115,6 +115,7 @@ export interface Ends {
   from: Side;
   to: Side;
 }
+type End = keyof Ends;
 
 /** The ends that suit two cards best where they are now. */
 export function nearestEnds(from: Position, to: Position): Ends {
@@ -127,8 +128,38 @@ export function nearestEnds(from: Position, to: Position): Ends {
 
 const outward = (side: Side) => (side === "right" ? 1 : -1);
 
-/** The line of a channel. It leaves each card straight, wherever the other card is. */
-export function curve(from: Position, to: Position, ends: Ends) {
+/** How far a card reaches above and below a port on it. */
+export interface Room {
+  above: number;
+  below: number;
+}
+
+type Cubic = readonly [Position, Position, Position, Position];
+
+/** Whether a line has to go past one card to reach its far side. */
+const passes = (distance: number, ends: Ends) =>
+  ends.from === ends.to && Math.abs(distance) > CARD.width + 20;
+
+/** Over or under the card, whichever is nearer, and back into its far side. */
+function around(near: Position, far: Position, side: Side, room: Room): Cubic[] {
+  const out = outward(side);
+  const clear = 24;
+  const over = far.y - room.above - clear;
+  const under = far.y + room.below + clear;
+  const y = Math.abs(near.y - over) <= Math.abs(near.y - under) ? over : under;
+  const corner = { x: far.x - out * CARD.width, y };
+  const turn = { x: far.x, y };
+  const lead = out * Math.max(40, Math.abs(corner.x - near.x) / 2);
+  const bend = out * Math.min(70, Math.abs(far.y - y) * 0.66);
+  const third = (turn.x - corner.x) / 3;
+  return [
+    [near, { x: near.x + lead, y: near.y }, { x: corner.x - lead, y }, corner],
+    [corner, { x: corner.x + third, y }, { x: turn.x - third, y }, turn],
+    [turn, { x: turn.x + bend, y }, { x: far.x + bend, y: far.y }, far],
+  ];
+}
+
+function direct(from: Position, to: Position, ends: Ends): Cubic {
   const height = Math.abs(to.y - from.y);
   const loops = ends.from === ends.to;
   const reach = (side: Side, distance: number) => {
@@ -142,17 +173,32 @@ export function curve(from: Position, to: Position, ends: Ends) {
   // Two ends that point away from each other would hide the line behind the cards, so go below them.
   const away = start * (to.x - from.x) < 0 && end * (from.x - to.x) < 0;
   const below = away ? Math.max(0, 180 - height) : 0;
-  const points = [
-    from,
-    { x: from.x + start, y: from.y + below },
-    { x: to.x + end, y: to.y + below },
-    to,
-  ] as const;
-  const [a, b, c, d] = points;
+  return [from, { x: from.x + start, y: from.y + below }, { x: to.x + end, y: to.y + below }, to];
+}
+
+/**
+ * The line of a channel. It leaves each card straight, wherever the other card is. With the room
+ * the cards take, it also goes around one that is in the way.
+ */
+export function curve(from: Position, to: Position, ends: Ends, rooms?: Record<End, Room>) {
+  let parts: Cubic[] = [direct(from, to, ends)];
+  if (rooms && passes(to.x - from.x, ends)) {
+    const forward = (to.x - from.x) * outward(ends.to) > 0;
+    parts = forward
+      ? around(from, to, ends.to, rooms.to)
+      : around(to, from, ends.from, rooms.from)
+          .map(([a, b, c, d]): Cubic => [d, c, b, a])
+          .reverse();
+  }
   return {
-    path: `M${a.x},${a.y} C${b.x},${b.y} ${c.x},${c.y} ${d.x},${d.y}`,
+    path:
+      `M${from.x},${from.y}` +
+      parts.map(([, b, c, d]) => ` C${b.x},${b.y} ${c.x},${c.y} ${d.x},${d.y}`).join(""),
     /** The point at a share of the way, from 0 to 1. */
-    at: (t: number): Position => {
+    at: (share: number): Position => {
+      const part = Math.min(parts.length - 1, Math.floor(share * parts.length));
+      const [a, b, c, d] = parts[part]!;
+      const t = share * parts.length - part;
       const mix = (axis: "x" | "y") =>
         (1 - t) ** 3 * a[axis] +
         3 * (1 - t) ** 2 * t * b[axis] +
@@ -201,6 +247,8 @@ const SPOTS = [0.5, 0.44, 0.56, 0.38, 0.62, 0.32, 0.68];
 
 export interface Drawing {
   cards: Record<string, Card>;
+  /** The room both cards of each channel take around its ports. */
+  rooms: Map<string, Record<End, Room>>;
   /** How far along its line the label of each channel is, from 0 to 1. */
   labels: Map<string, number>;
 }
@@ -220,11 +268,19 @@ export function draw(
     for (const end of ["from", "to"] as const) {
       const here = spots[link[end]]!;
       const there = spots[link[end === "from" ? "to" : "from"]]!;
-      const loops = ends.from === ends.to;
+      const past = passes(there.x - here.x, ends);
+      const loops = ends.from === ends.to && !past;
       const below = there.y > here.y;
+      // Whether it goes over or under the card it has to go past, seen from either end.
+      const [near, far] =
+        there.x > here.x === (ends[end] === "right") ? [here, there] : [there, here];
+      const detour = past ? (near.y > far.y ? 100 : -100) : 0;
       // Lines that go round stay outside of all others. Several between two cards must not cross.
       const order =
-        there.y + (loops ? (below ? 1e6 : -1e6) : 0) + link.index * (loops && below ? -0.01 : 0.01);
+        there.y +
+        detour +
+        (loops ? (below ? 1e6 : -1e6) : 0) +
+        link.index * (loops && below ? -0.01 : 0.01);
       const key = `${link[end]}/${ends[end]}`;
       sides.set(key, [...(sides.get(key) ?? []), { link, end, order }]);
     }
@@ -260,7 +316,17 @@ export function draw(
     const { x, y } = spots[name]!;
     return { x: x + (port.side === "right" ? CARD.width : 0), y: y + port.y };
   };
-  const curves = links.map((l) => curve(anchor(l.from, l.id), anchor(l.to, l.id), endsOf(l)));
+  const roomOf = (name: string, id: string): Room => {
+    const { height, ports } = cards[name]!;
+    const { y } = ports.find((p) => p.id === id)!;
+    return { above: y, below: height - y };
+  };
+  const rooms = new Map(
+    links.map((l) => [l.id, { from: roomOf(l.from, l.id), to: roomOf(l.to, l.id) }]),
+  );
+  const curves = links.map((l) =>
+    curve(anchor(l.from, l.id), anchor(l.to, l.id), endsOf(l), rooms.get(l.id)),
+  );
   const traces = curves.map((line) => Array.from({ length: 21 }, (_, i) => line.at(i / 20)));
   const near = (a: Position, b: Position, x: number, y: number) =>
     Math.abs(a.x - b.x) < x && Math.abs(a.y - b.y) < y;
@@ -285,7 +351,7 @@ export function draw(
     labels.set(id, label);
     taken.push(curves[i]!.at(label));
   });
-  return { cards, labels };
+  return { cards, rooms, labels };
 }
 
 const COLUMN = 352;
