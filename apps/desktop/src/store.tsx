@@ -16,11 +16,12 @@ import {
   useState,
 } from "react";
 import { api, onEvent } from "./api";
+import type { NetworkState } from "./bindings/NetworkState";
 import type { NodeKind } from "./bindings/NodeKind";
 import type { PlannedChannel } from "./bindings/PlannedChannel";
 import type { SetupProgress } from "./bindings/SetupProgress";
 import { packLayout, unpackLayout } from "./layout";
-import type { Opening } from "./graph";
+import { type Ends, links, type Opening } from "./graph";
 import { portName } from "./ports";
 
 interface Toast {
@@ -238,13 +239,25 @@ export function useRefresh() {
 
 const OPEN_CHANNEL = ["open-channel"];
 
-export const useOpenChannel = () =>
-  useAction(
-    (network: string, from: string, to: string, sats: number) =>
-      api.openChannel(network, from, to, sats).then(() => `${from} → ${to}`),
-    (channel) => `Channel ${channel} is ready`,
+export function useOpenChannel() {
+  const client = useQueryClient();
+  const { pending, run } = useAction(
+    (network: string, from: string, to: string, sats: number, _others: string[], _ends?: Ends) =>
+      api
+        .openChannel(network, from, to, sats)
+        .then((c) => ({ name: `${from} → ${to}`, outpoint: c.funding_outpoint })),
+    (channel) => `Channel ${channel.name} is ready`,
     OPEN_CHANNEL,
   );
+  return {
+    pending,
+    run: (network: string, from: string, to: string, sats: number, ends?: Ends) => {
+      const state = client.getQueryData<NetworkState>(["network", network]);
+      const others = state ? links(state).flatMap((l) => l.channel.funding_outpoint ?? []) : [];
+      run([network, from, to, sats, others, ends]);
+    },
+  };
+}
 
 const CLOSE_CHANNEL = ["close-channel"];
 
@@ -274,17 +287,34 @@ export function useClosing(network: string): string[] {
   );
 }
 
-/** The channels being opened in a network, wherever that began. */
+/** The channels being opened in a network or opened just now, wherever that began. */
 export function useOpening(network: string): Opening[] {
-  const pending = useMutationState({
-    filters: { mutationKey: OPEN_CHANNEL, status: "pending" },
-    select: ({ state }) => state.variables as [string, string, string, number],
+  const all = useMutationState({
+    filters: { mutationKey: OPEN_CHANNEL },
+    select: ({ state }) => ({
+      status: state.status,
+      args: state.variables as [string, string, string, number, string[], Ends?],
+      outpoint: (state.data as { outpoint: string | null } | undefined)?.outpoint,
+    }),
   });
-  return useMemo(
-    () =>
-      pending.flatMap(([n, from, to, capacity]) => (n === network ? { from, to, capacity } : [])),
-    [pending, network],
-  );
+  return useMemo(() => {
+    const done = all.flatMap(({ status, outpoint }) =>
+      status === "success" && outpoint ? [outpoint] : [],
+    );
+    // One that is done can appear on the canvas a moment later, and needs its sides then.
+    return all.flatMap(({ status, outpoint, args: [n, from, to, capacity, others, ends] }) =>
+      n === network && (status === "pending" || (status === "success" && outpoint))
+        ? {
+            from,
+            to,
+            capacity,
+            ends,
+            others: [...others, ...done],
+            outpoint: outpoint ?? undefined,
+          }
+        : [],
+    );
+  }, [all, network]);
 }
 
 export type Change = "building" | "starting" | "stopping" | "restarting" | "saving" | "restoring";

@@ -229,7 +229,7 @@ function OpenChannel({ network, node, peers, onDone }: ActionProps) {
       submit="Open channel"
       busy={open.pending}
       onSubmit={() => {
-        open.run([network, node, peer, capacity]);
+        open.run(network, node, peer, capacity);
         // The canvas shows the channel while it is being opened.
         onDone?.();
       }}

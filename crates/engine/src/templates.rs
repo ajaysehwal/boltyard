@@ -11,7 +11,7 @@ use futures_util::future::try_join_all;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{CONFIRMATIONS, Engine, SETTLE_TIMEOUT, is_synced, wait_for};
+use crate::{CONFIRMATIONS, Engine, SETTLE_TIMEOUT, is_synced, lock, wait_for};
 
 /// What every node gets, enough to open more channels by hand.
 const DEPOSIT_SAT: u64 = 10_000_000;
@@ -250,6 +250,8 @@ impl Engine {
         spec: &NetworkSpec,
         channels: &[&PlannedChannel],
     ) -> Result<Vec<Channel>> {
+        // Two nodes that open a channel to each other at the same time both fail.
+        let _turn = lock(&self.opening, &spec.name).await;
         let chain = self.chain(spec).await?;
         let height = chain.height().await?;
         let what = |c: &PlannedChannel| format!("the channel from {} to {}", c.from, c.to);

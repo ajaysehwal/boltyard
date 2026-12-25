@@ -15,6 +15,8 @@ export interface Link {
   index: number;
   /** Not known to any node yet. */
   opening?: boolean;
+  /** The sides that were chosen for it, until they are saved. */
+  ends?: Ends;
 }
 
 export interface Position {
@@ -52,6 +54,11 @@ export interface Opening {
   from: string;
   to: string;
   capacity: number;
+  /** The funding outputs that cannot be its own, because they are of other channels. */
+  others: string[];
+  /** Its own funding output, once it is open. */
+  outpoint?: string;
+  ends?: Ends;
 }
 
 /** Whether a channel is neither being opened nor being closed. */
@@ -67,14 +74,32 @@ export const withClosing = (known: Link[], closing: string[]): Link[] =>
       )
     : known;
 
-/** Adds channels that are being opened, until the node that opens them reports them. */
+/**
+ * Adds channels that are being opened, until the node that opens them reports them, and gives
+ * the reported ones the sides that were chosen.
+ */
 export function withOpening(known: Link[], opening: Opening[]): Link[] {
   const same = (l: Link, from: string, to: string) => l.from === from && l.to === to;
-  const fresh = opening.filter(
-    ({ from, to }) => !known.some((l) => same(l, from, to) && l.channel.state === "pending"),
-  );
+  const reported = new Map<string, Opening>();
+  const fresh = opening.filter((o) => {
+    const own = known.find(
+      (l) =>
+        !o.outpoint &&
+        same(l, o.from, o.to) &&
+        l.channel.capacity_sat === o.capacity &&
+        !reported.has(l.id) &&
+        !o.others.includes(l.channel.funding_outpoint ?? ""),
+    );
+    if (own) reported.set(own.id, o);
+    return !own && !o.outpoint;
+  });
+  const seen = known.map((l) => {
+    const done = opening.find((o) => o.outpoint && o.outpoint === l.channel.funding_outpoint);
+    const ends = (done ?? reported.get(l.id))?.ends;
+    return ends ? { ...l, ends } : l;
+  });
   return fresh.reduce(
-    (all, { from, to, capacity }, i) => [
+    (all, { from, to, capacity, ends }, i) => [
       ...all,
       {
         id: `opening/${from}/${to}/${i}`,
@@ -82,6 +107,7 @@ export function withOpening(known: Link[], opening: Opening[]): Link[] {
         to,
         index: all.filter((l) => same(l, from, to) || same(l, to, from)).length,
         opening: true,
+        ends,
         channel: {
           id: "",
           funding_outpoint: null,
@@ -95,7 +121,7 @@ export function withOpening(known: Link[], opening: Opening[]): Link[] {
         },
       },
     ],
-    known,
+    seen,
   );
 }
 
@@ -172,6 +198,31 @@ function around(near: Position, far: Position, side: Side, room: Room): Cubic[] 
   ];
 }
 
+/** Between two cards, or over or under both, for ends that point away from each other. */
+function outside(from: Position, to: Position, ends: Ends, rooms: Record<End, Room>): Cubic[] {
+  const clear = 24;
+  const tops = [from.y - rooms.from.above, to.y - rooms.to.above] as const;
+  const bottoms = [from.y + rooms.from.below, to.y + rooms.to.below] as const;
+  const between = [Math.min(...bottoms), Math.max(...tops)] as const;
+  const levels = [Math.min(...tops) - clear, Math.max(...bottoms) + clear];
+  if (between[1] - between[0] > clear) levels.push((between[0] + between[1]) / 2);
+  const detour = (y: number) => Math.abs(from.y - y) + Math.abs(to.y - y);
+  const y = levels.reduce((a, b) => (detour(b) < detour(a) ? b : a));
+  const bend = (end: Position, side: Side) =>
+    end.x + outward(side) * Math.min(70, Math.abs(end.y - y) * 0.66);
+  const [out, back] = [bend(from, ends.from), bend(to, ends.to)];
+  const third = (to.x - from.x) / 3;
+  const [start, end] = [
+    { x: from.x, y },
+    { x: to.x, y },
+  ];
+  return [
+    [from, { x: out, y: from.y }, { x: out, y }, start],
+    [start, { x: start.x + third, y }, { x: end.x - third, y }, end],
+    [end, { x: back, y }, { x: back, y: to.y }, to],
+  ];
+}
+
 function direct(from: Position, to: Position, ends: Ends): Cubic {
   const height = Math.abs(to.y - from.y);
   const loops = ends.from === ends.to;
@@ -195,7 +246,9 @@ function direct(from: Position, to: Position, ends: Ends): Cubic {
  */
 export function curve(from: Position, to: Position, ends: Ends, rooms?: Record<End, Room>) {
   let parts: Cubic[] = [direct(from, to, ends)];
-  if (rooms && passes(to.x - from.x, ends)) {
+  const across = (to.x - from.x) * outward(ends.from);
+  if (rooms && ends.from !== ends.to && across < 0) parts = outside(from, to, ends, rooms);
+  else if (rooms && passes(to.x - from.x, ends)) {
     const forward = (to.x - from.x) * outward(ends.to) > 0;
     parts = forward
       ? around(from, to, ends.to, rooms.to)

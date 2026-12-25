@@ -81,7 +81,9 @@ pub struct Engine {
     /// Public addresses that are known to work.
     reachable: Mutex<HashSet<String>>,
     /// Held while containers of a network are created or removed, one entry per network.
-    changing: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    changing: Turns,
+    /// Held while channels of a network are opened, one entry per network.
+    opening: Turns,
     auto_mine_schedule: std::sync::Mutex<automine::Schedule>,
     /// Wakes [`Engine::auto_mine`] up when an interval was changed.
     auto_mine_changed: Notify,
@@ -95,10 +97,20 @@ struct Access<'a> {
     ports: &'a Ports,
 }
 
+impl Access<'_> {
+    /// A node that crashed can keep its container running and a command in it waiting forever.
+    async fn limit<T>(&self, work: impl Future<Output = Result<T>>) -> Result<T> {
+        timeout(ANSWER_TIMEOUT, work)
+            .await
+            .unwrap_or_else(|_| Err(Error::Timeout(format!("{} to answer", self.node))))
+    }
+}
+
 #[async_trait]
 impl NodeAccess for Access<'_> {
     async fn read_file(&self, path: &str) -> Result<Vec<u8>> {
-        self.runtime.read_file(self.network, self.node, path).await
+        self.limit(self.runtime.read_file(self.network, self.node, path))
+            .await
     }
 
     fn host_port(&self, container_port: u16) -> Result<u16> {
@@ -108,7 +120,8 @@ impl NodeAccess for Access<'_> {
     }
 
     async fn exec(&self, command: &[&str]) -> Result<String> {
-        self.runtime.exec(self.network, self.node, command).await
+        self.limit(self.runtime.exec(self.network, self.node, command))
+            .await
     }
 }
 
@@ -180,6 +193,18 @@ async fn is_synced(node: &dyn LightningNode, height: u32) -> Result<Option<()>> 
     Ok((info.synced && info.block_height >= height).then_some(()))
 }
 
+type Turns = Mutex<HashMap<String, Arc<Mutex<()>>>>;
+
+async fn turn(turns: &Turns, network: &str) -> Arc<Mutex<()>> {
+    let mut turns = turns.lock().await;
+    turns.entry(network.into()).or_default().clone()
+}
+
+/// Waits for its turn on a network.
+async fn lock(turns: &Turns, network: &str) -> OwnedMutexGuard<()> {
+    turn(turns, network).await.lock_owned().await
+}
+
 impl Engine {
     pub async fn new(home: &Path) -> Result<Self> {
         Ok(Self {
@@ -192,6 +217,7 @@ impl Engine {
             connections: Mutex::default(),
             reachable: Mutex::default(),
             changing: Mutex::default(),
+            opening: Mutex::default(),
             auto_mine_schedule: std::sync::Mutex::default(),
             auto_mine_changed: Notify::new(),
             shutting_down: watch::Sender::new(false),
@@ -205,17 +231,12 @@ impl Engine {
     /// Waits for other changes to the network's containers to finish, so that adding several nodes
     /// in a row never creates the same container twice.
     async fn change(&self, network: &str) -> OwnedMutexGuard<()> {
-        self.change_lock(network).await.lock_owned().await
+        lock(&self.changing, network).await
     }
 
     /// Like [`Engine::change`], but gives up when a change is being made right now.
     async fn try_change(&self, network: &str) -> Option<OwnedMutexGuard<()>> {
-        self.change_lock(network).await.try_lock_owned().ok()
-    }
-
-    async fn change_lock(&self, network: &str) -> Arc<Mutex<()>> {
-        let mut changing = self.changing.lock().await;
-        changing.entry(network.into()).or_default().clone()
+        turn(&self.changing, network).await.try_lock_owned().ok()
     }
 
     fn emit(&self, network: &str, node: &str, status: NodeStatus) {
@@ -1243,6 +1264,7 @@ impl Engine {
                 name: outpoint.into(),
             })?;
         node.close_channel(&channel, force).await?;
+        // Looks at the channel's own money, because somebody else can mine a block at any time.
         wait_for("the closing transaction", SETTLE_TIMEOUT, || async {
             Ok((!chain.is_unspent(outpoint).await?).then_some(()))
         })

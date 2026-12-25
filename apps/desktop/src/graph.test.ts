@@ -140,7 +140,7 @@ test("a channel being closed says so, and does not hide a new one between the sa
   const closing = withClosing(known, [known[0]!.channel.funding_outpoint!]);
   expect(closing.map((l) => l.channel.state)).toEqual(["closing"]);
   expect(known[0]!.channel.state).toBe("active");
-  const all = withOpening(closing, [{ from: "a", to: "b", capacity: 5 }]);
+  const all = withOpening(closing, [{ from: "a", to: "b", capacity: 5, others: [] }]);
   expect(all.map((l) => l.channel.state)).toEqual(["closing", "pending"]);
   expect(withClosing(known, ["other:0"])[0]).toBe(known[0]);
 });
@@ -165,6 +165,30 @@ test("a line to the far side of a card goes around it", () => {
       }
       expect(there.at(0)).toEqual(near);
       expect(there.at(1)).toEqual(far);
+    }
+  }
+});
+
+test("a line between two sides that point away from each other passes no card", () => {
+  const rooms = { from: { above: 53, below: 53 }, to: { above: 90, below: 40 } };
+  const ends = { from: "right", to: "left" } as const;
+  // The other card is to the left, a bit lower or higher, or right above or below.
+  for (const [dx, dy] of [
+    [-400, 0],
+    [-400, 60],
+    [-400, -300],
+    [0, 200],
+    [0, -200],
+  ] as const) {
+    const from = { x: CARD.width, y: 0 };
+    const to = { x: dx, y: dy };
+    const { at } = curve(from, to, ends, rooms);
+    expect([at(0), at(1)]).toEqual([from, to]);
+    for (let i = 0; i <= 60; i++) {
+      const { x, y } = at(i / 60);
+      const covered = (left: number, top: number, bottom: number) =>
+        x > left + 1 && x < left + CARD.width - 1 && y > top + 1 && y < bottom - 1;
+      expect(covered(0, -53, 53) || covered(dx, dy - 90, dy + 40)).toBe(false);
     }
   }
 });
@@ -221,7 +245,12 @@ const network = (pairs: [string, string][], alone: string[] = []): NetworkState 
       pairs.flatMap(([a, b], i) => (a === name ? [channel(`${i}`, `pk-${b}`, true)] : [])),
     ),
   );
-  return { name: "n", nodes: [...nodes, { ...node("btc", []), kind: "bitcoind" }] };
+  return {
+    name: "n",
+    mine_every: null,
+    next_block_at: null,
+    nodes: [...nodes, { ...node("btc", []), kind: "bitcoind" }],
+  };
 };
 
 test("arranged nodes never overlap, and channels never skip a column", () => {
@@ -312,14 +341,28 @@ test("a card grows with its channels, and always has room for one more", () => {
 
 test("a channel being opened is drawn until its node reports it", () => {
   const known = links(network([["a", "b"]]));
-  const opening = [{ from: "a", to: "b", capacity: 5 }];
-  expect(withOpening(known, opening).map((l) => [l.index, !!l.opening])).toEqual([
-    [0, false],
-    [1, true],
+  const [other] = known.map((l) => l.channel.funding_outpoint!);
+  const ends = { from: "left", to: "right" } as const;
+  const opening = { from: "a", to: "b", capacity: 1000, ends };
+  const before = withOpening(known, [{ ...opening, others: [other!] }]);
+  expect(before.map((l) => [l.index, !!l.opening, l.ends])).toEqual([
+    [0, false, undefined],
+    [1, true, ends],
   ]);
-  const reported = known.map((l) => ({
-    ...l,
-    channel: { ...l.channel, state: "pending" as const },
-  }));
-  expect(withOpening(reported, opening)).toHaveLength(1);
+  // Reported, whatever its state is, it takes over the sides that were chosen.
+  const after = withOpening(known, [{ ...opening, others: [] }]);
+  expect(after.map((l) => [!!l.opening, l.ends])).toEqual([[false, ends]]);
+  const done = { ...opening, others: [other!], outpoint: other! };
+  expect(withOpening(known, [done]).map((l) => [!!l.opening, l.ends])).toEqual([[false, ends]]);
+  expect(withOpening([], [done])).toEqual([]);
+});
+
+test("each of several channels being opened is drawn until it is reported itself", () => {
+  const known = links(network([["a", "b"]]));
+  const opening = { from: "a", to: "b", capacity: 1000, others: [] };
+  expect(withOpening(known, [opening, opening]).map((l) => !!l.opening)).toEqual([false, true]);
+  expect(withOpening(known, [{ ...opening, capacity: 5 }]).map((l) => !!l.opening)).toEqual([
+    false,
+    true,
+  ]);
 });
