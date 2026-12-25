@@ -1,4 +1,5 @@
 import type { Channel } from "./bindings/Channel";
+import type { ChannelState } from "./bindings/ChannelState";
 import type { NetworkState } from "./bindings/NetworkState";
 import type { Route } from "./bindings/Route";
 import type { RouteHop } from "./bindings/RouteHop";
@@ -162,43 +163,60 @@ export function curve(from: Position, to: Position, ends: Ends) {
   };
 }
 
-/** The size of the card of a Lightning node. Lines are drawn to it before it is measured. */
-export const CARD = { width: 224, height: 126 };
-/** The most that two lines on one side of a card are apart. */
-const GAP = 20;
+/** The size of a card. It grows with the channels on it, but never into the row below. */
+export const CARD = { width: 224, height: 106 };
+const TALLEST = 172;
+/** Space between two ports, and at both ends of a side. */
+const GAP = 22;
+const INSET = 8;
 
-/** Where on a line its label can be, the best first. */
-const SPOTS = [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74, 0.18, 0.82];
-
-/** How a channel is drawn between its two cards. */
-export interface Drawing {
-  ends: Ends;
-  /** How far from the middle of its side each end is attached. */
-  offsets: { from: number; to: number };
-  /** Where on the line its label is, from 0 to 1. */
-  label: number;
+/** Where a channel is attached to a card. */
+export interface Port {
+  /** The channel. */
+  id: string;
+  side: Side;
+  /** From the top of the card to the middle of the port. */
+  y: number;
+  state: ChannelState;
+  /** Whether this node opened the channel. */
+  opener: boolean;
 }
 
-/** Where a line is attached to a card. */
-export const anchor = (card: Position, side: Side, offset: number): Position => ({
-  x: card.x + (side === "right" ? CARD.width : 0),
-  y: card.y + CARD.height / 2 + offset,
-});
+/** What the channels of a node need on its card. */
+export interface Card {
+  height: number;
+  ports: Port[];
+  /** Where the next channel can start on each side. */
+  free: Record<Side, number>;
+}
+
+export const emptyCard: Card = {
+  height: CARD.height,
+  ports: [],
+  free: { left: CARD.height / 2, right: CARD.height / 2 },
+};
+
+/** Where on a line its label can be, the best first. */
+const SPOTS = [0.5, 0.44, 0.56, 0.38, 0.62, 0.32, 0.68];
+
+export interface Drawing {
+  cards: Record<string, Card>;
+  /** How far along its line the label of each channel is, from 0 to 1. */
+  labels: Map<string, number>;
+}
 
 /**
- * Gives every channel its own place on the cards, in the order of where they lead, and a spot for
- * its label where it covers as little as possible.
+ * Gives every channel a port of its own on both cards, in the order of where they lead, and a spot
+ * for its label where it covers as little as possible.
  */
 export function draw(
   links: Link[],
   spots: Record<string, Position>,
   endsOf: (link: Link) => Ends,
-): Map<string, Drawing> {
-  const drawings = new Map<string, Drawing>();
+): Drawing {
   const sides = new Map<string, { link: Link; end: "from" | "to"; order: number }[]>();
   for (const link of links) {
     const ends = endsOf(link);
-    drawings.set(link.id, { ends, offsets: { from: 0, to: 0 }, label: 0.5 });
     for (const end of ["from", "to"] as const) {
       const here = spots[link[end]]!;
       const there = spots[link[end === "from" ? "to" : "from"]]!;
@@ -211,45 +229,63 @@ export function draw(
       sides.set(key, [...(sides.get(key) ?? []), { link, end, order }]);
     }
   }
-  for (const side of sides.values()) {
-    const gap = Math.min(GAP, (CARD.height - 28) / Math.max(1, side.length - 1));
-    side
-      .sort((a, b) => a.order - b.order)
-      .forEach(({ link, end }, i) => {
-        drawings.get(link.id)!.offsets[end] = (i - (side.length - 1) / 2) * gap;
-      });
+  const cards: Record<string, Card> = {};
+  for (const name of Object.keys(spots)) {
+    const left = sides.get(`${name}/left`) ?? [];
+    const right = sides.get(`${name}/right`) ?? [];
+    // One more than there are channels, so that a new one always has a place to start.
+    const most = Math.max(left.length, right.length) + 1;
+    const gap = Math.min(GAP, (TALLEST - 2 * INSET) / most);
+    const height = Math.max(CARD.height, Math.ceil(most * gap + 2 * INSET));
+    const at = (i: number, count: number) => height / 2 + (i - count / 2) * gap;
+    const ports = (side: Side, all: typeof left) =>
+      all
+        .sort((a, b) => a.order - b.order)
+        .map(({ link, end }, i) => ({
+          id: link.id,
+          side,
+          y: at(i, all.length),
+          state: link.channel.state,
+          opener: end === "from",
+        }));
+    cards[name] = {
+      height,
+      ports: [...ports("left", left), ...ports("right", right)],
+      free: { left: at(left.length, left.length), right: at(right.length, right.length) },
+    };
   }
-  const labels: Position[] = [];
+
+  const anchor = (name: string, id: string): Position => {
+    const port = cards[name]!.ports.find((p) => p.id === id)!;
+    const { x, y } = spots[name]!;
+    return { x: x + (port.side === "right" ? CARD.width : 0), y: y + port.y };
+  };
+  const curves = links.map((l) => curve(anchor(l.from, l.id), anchor(l.to, l.id), endsOf(l)));
+  const traces = curves.map((line) => Array.from({ length: 21 }, (_, i) => line.at(i / 20)));
   const near = (a: Position, b: Position, x: number, y: number) =>
     Math.abs(a.x - b.x) < x && Math.abs(a.y - b.y) < y;
-  const cards = Object.values(spots).map(({ x, y }) => ({
+  const boxes = Object.entries(spots).map(([name, { x, y }]) => ({
     x: x + CARD.width / 2,
-    y: y + CARD.height / 2,
+    y: y + cards[name]!.height / 2,
+    height: cards[name]!.height,
   }));
-  const curves = links.map(({ id, from, to }) => {
-    const { ends, offsets } = drawings.get(id)!;
-    return curve(
-      anchor(spots[from]!, ends.from, offsets.from),
-      anchor(spots[to]!, ends.to, offsets.to),
-      ends,
-    );
-  });
-  const traces = curves.map((line) => Array.from({ length: 21 }, (_, i) => line.at(i / 20)));
+  const taken: Position[] = [];
+  const labels = new Map<string, number>();
   links.forEach(({ id }, i) => {
     /** How bad a spot is: covering things is worse than being far from the middle. */
     const cost = (t: number) => {
       const at = curves[i]!.at(t);
       const covered =
-        labels.filter((l) => near(l, at, 84, 28)).length +
-        cards.filter((c) => near(c, at, CARD.width / 2 + 34, CARD.height / 2 + 14)).length;
-      const crossed = traces.filter((t, j) => j !== i && t.some((p) => near(p, at, 42, 16))).length;
+        taken.filter((l) => near(l, at, 84, 28)).length +
+        boxes.filter((b) => near(b, at, CARD.width / 2 + 34, b.height / 2 + 14)).length;
+      const crossed = traces.filter((t, j) => j !== i && t.some((p) => near(p, at, 30, 12))).length;
       return covered * 10 + crossed + Math.abs(t - 0.5);
     };
     const label = SPOTS.reduce((a, b) => (cost(b) < cost(a) ? b : a));
-    drawings.get(id)!.label = label;
-    labels.push(curves[i]!.at(label));
+    labels.set(id, label);
+    taken.push(curves[i]!.at(label));
   });
-  return drawings;
+  return { cards, labels };
 }
 
 const COLUMN = 352;

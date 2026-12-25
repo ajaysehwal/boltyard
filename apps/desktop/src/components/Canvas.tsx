@@ -17,7 +17,7 @@ import {
   type ReactFlowInstance,
   useNodesState,
 } from "@xyflow/react";
-import { Globe, LayoutGrid, Plus } from "lucide-react";
+import { Globe, LayoutGrid, Plus, Tag } from "lucide-react";
 import {
   createContext,
   memo,
@@ -34,17 +34,16 @@ import {
 } from "react";
 import type { ChannelState } from "../bindings/ChannelState";
 import type { NetworkState } from "../bindings/NetworkState";
-import type { NodeKind } from "../bindings/NodeKind";
 import type { NodeState } from "../bindings/NodeState";
 import type { Route } from "../bindings/Route";
 import {
-  anchor,
   arrange,
+  type Card,
   CARD,
   curve,
   defaultPosition,
   draw,
-  type Drawing,
+  emptyCard,
   type Ends,
   type Flow,
   flow as flowOf,
@@ -63,9 +62,9 @@ import { useStored } from "../store";
 import { KindMark, StatusDot, sats, short } from "../ui";
 import { TorIcon } from "./TorIcon";
 
-type NodeCardType = Node<{ state: NodeState; faded: boolean }, "card">;
+type NodeCardType = Node<{ state: NodeState; card: Card; faded: boolean }, "card">;
 type ChannelEdgeType = Edge<
-  { link: Link; drawing: Drawing; flow?: Flow; faded: boolean; strong: boolean },
+  { link: Link; ends: Ends; label: number; flow?: Flow; faded: boolean; named: boolean },
   "channel"
 >;
 
@@ -75,49 +74,51 @@ const Events = createContext<Pick<Props, "onSelect" | "onMenu">>({
   onMenu: () => {},
 });
 
-/** Bitcoin Core has one row less. */
-const sizeOf = (kind: NodeKind) =>
-  kind === "bitcoind" ? { ...CARD, height: CARD.height - 20 } : CARD;
 const HANDLE = 10;
 /** The whole card takes a new channel, so nobody has to aim at a dot. */
 const ANYWHERE = "card";
+const sides = ["left", "right"] as const;
 
-const handles = [
-  ...[HandlePosition.Left, HandlePosition.Right].map((position) => ({
-    id: position as string,
+/** Every port of a card. React Flow needs them before the card is drawn for the first time. */
+const handlesOf = ({ height, ports, free }: Card) => [
+  ...[...ports, ...sides.map((side) => ({ id: side, side, y: free[side] }))].map(
+    ({ id, side, y }) => ({
+      id: id as string,
+      type: "source" as const,
+      position: side as HandlePosition,
+      x: (side === "right" ? CARD.width : 0) - HANDLE / 2,
+      y: y - HANDLE / 2,
+      width: HANDLE,
+      height: HANDLE,
+    }),
+  ),
+  {
+    id: ANYWHERE,
     type: "source" as const,
-    position,
-    x: (position === HandlePosition.Right ? CARD.width : 0) - HANDLE / 2,
-    y: (CARD.height - HANDLE) / 2,
-    width: HANDLE,
-    height: HANDLE,
-  })),
-  { id: ANYWHERE, type: "source" as const, position: HandlePosition.Top, x: 0, y: 0, ...CARD },
+    position: HandlePosition.Top,
+    x: 0,
+    y: 0,
+    width: CARD.width,
+    height,
+  },
 ];
 
-const NodeCard = memo(({ data: { state, faded }, selected }: NodeProps<NodeCardType>) => {
-  const { name, kind, status, balance, channels } = state;
+/** The colour of a channel, on its line and its ports. */
+const colors = {
+  active: "var(--accent)",
+  inactive: "var(--muted)",
+  pending: "var(--warn)",
+} satisfies Record<ChannelState, string>;
+
+const NodeCard = memo(({ data: { state, card, faded }, selected }: NodeProps<NodeCardType>) => {
+  const { name, kind, status } = state;
   const lightning = kind !== "bitcoind";
-  const inbound = channels.reduce(
-    (sum, c) => sum + (c.state === "pending" ? 0 : c.remote_msat / 1000),
-    0,
-  );
-  const rows = lightning
-    ? [
-        ["Lightning", sats(balance.lightning_sat), "What it can send, less a small reserve"],
-        ["Inbound", sats(inbound), "What it can receive, less a small reserve"],
-        ["On-chain", sats(balance.onchain_sat)],
-      ]
-    : [
-        ["Height", state.block_height === null ? "–" : sats(state.block_height)],
-        ["On-chain", sats(balance.onchain_sat)],
-      ];
   return (
     <div
-      style={sizeOf(kind)}
-      className={`group rounded-xl border bg-surface transition ${faded ? "opacity-40" : ""} ${selected ? "border-accent ring-3 ring-accent/20" : "border-line-strong shadow-sm hover:border-muted hover:shadow-md"} ${status === "stopped" ? "border-dashed text-muted" : ""}`}
+      style={{ width: CARD.width, height: card.height }}
+      className={`rounded-xl border bg-surface transition-[border-color,box-shadow,opacity] ${faded ? "opacity-40" : ""} ${selected ? "border-accent ring-3 ring-accent/20" : "border-line-strong shadow-sm hover:shadow-md"} ${status === "stopped" ? "text-muted" : ""}`}
     >
-      <div className="flex h-10 items-center gap-2.5 px-3.5">
+      <div className="flex h-11 items-center gap-2.5 px-4">
         <StatusDot status={status} />
         <span className="flex-1 truncate text-[14px] font-semibold">{name}</span>
         {state.tunnel && (
@@ -132,25 +133,39 @@ const NodeCard = memo(({ data: { state, faded }, selected }: NodeProps<NodeCardT
         )}
         <KindMark kind={kind} />
       </div>
-      <dl className="border-t border-line px-3.5 py-2.5 tabular-nums">
-        {rows.map(([label, value, hint]) => (
-          <div key={label} title={hint} className="flex h-5 items-center justify-between">
-            <dt className="text-muted">{label}</dt>
-            <dd>{value}</dd>
-          </div>
-        ))}
+      <dl className="grid grid-cols-[auto_1fr] gap-y-0.5 border-t border-line px-4 py-2.5 tabular-nums">
+        <dt className="text-muted">{lightning ? "Lightning" : "Height"}</dt>
+        <dd className="text-right">
+          {lightning ? sats(state.balance.lightning_sat) : (state.block_height ?? "–")}
+        </dd>
+        <dt className="text-muted">On-chain</dt>
+        <dd className="text-right">{sats(state.balance.onchain_sat)}</dd>
       </dl>
-      {lightning && status === "running" && (
+      {card.ports.map((port) => (
+        <Handle
+          key={port.id}
+          id={port.id}
+          type="source"
+          position={port.side as HandlePosition}
+          isConnectable={false}
+          title={port.opener ? "Opened from here" : "Opened to here"}
+          className={`port ${port.opener ? "opener" : ""}`}
+          style={{ top: port.y, color: colors[port.state] }}
+        />
+      ))}
+      {lightning && (
         <>
-          {[HandlePosition.Left, HandlePosition.Right].map((side) => (
+          {sides.map((side) => (
             <Handle
               key={side}
               id={side}
               type="source"
-              position={side}
+              position={side as HandlePosition}
+              isConnectable={status === "running"}
               title="Drag to another node to open a channel"
               aria-label="Drag to open a channel"
-              className={channels.length ? "in-use" : ""}
+              className={status === "running" ? "free" : "invisible"}
+              style={{ top: card.free[side] }}
             >
               <Plus size={12} strokeWidth={3} aria-hidden />
             </Handle>
@@ -159,6 +174,7 @@ const NodeCard = memo(({ data: { state, faded }, selected }: NodeProps<NodeCardT
             id={ANYWHERE}
             type="source"
             position={HandlePosition.Top}
+            isConnectable={status === "running"}
             isConnectableStart={false}
             aria-hidden
             className="anywhere"
@@ -169,14 +185,13 @@ const NodeCard = memo(({ data: { state, faded }, selected }: NodeProps<NodeCardT
   );
 });
 
-/** What each state of a channel looks like. One line has one colour, and its label the balance. */
-const lines = {
-  active: { stroke: "var(--accent)" },
-  inactive: { stroke: "var(--muted)", strokeDasharray: "2 6" },
-  pending: { stroke: "var(--warn)", strokeDasharray: "6 6", className: "opening" },
+const dashes = {
+  active: {},
+  inactive: { strokeDasharray: "2 6" },
+  pending: { strokeDasharray: "6 6", className: "opening" },
 } satisfies Record<ChannelState, SVGProps<SVGPathElement>>;
 
-/** Lines start at the edge of a card, but React Flow counts from the outside of the handle. */
+/** Lines start in the middle of a port, but React Flow counts from its outside. */
 const edgeOf = (x: number, side: Side) => x + (side === "right" ? -HANDLE / 2 : HANDLE / 2);
 
 const ChannelEdge = memo(
@@ -184,13 +199,12 @@ const ChannelEdge = memo(
     const { onSelect, onMenu } = useContext(Events);
     const [hovered, setHovered] = useState(false);
     if (!data) return null;
-    const { link, drawing, flow, faded, strong } = data;
+    const { link, ends, label, flow, faded, named } = data;
     const { channel, from, to, opening } = link;
-    const { ends, offsets } = drawing;
-    const start = { x: edgeOf(sourceX, ends.from), y: sourceY + offsets.from };
-    const end = { x: edgeOf(targetX, ends.to), y: targetY + offsets.to };
+    const start = { x: edgeOf(sourceX, ends.from), y: sourceY };
+    const end = { x: edgeOf(targetX, ends.to), y: targetY };
     const { path, at } = curve(start, end, ends);
-    const middle = at(drawing.label);
+    const middle = at(label);
     const hover = {
       onPointerEnter: () => setHovered(true),
       onPointerLeave: () => setHovered(false),
@@ -227,55 +241,73 @@ const ChannelEdge = memo(
             />
           </>
         ) : (
-          <path
-            d={path}
-            fill="none"
-            strokeLinecap="round"
-            strokeWidth={open || strong ? 3.5 : 2}
-            opacity={faded && !open ? 0.25 : 1}
-            pointerEvents="none"
-            {...lines[channel.state]}
-          />
-        )}
-        <EdgeLabelRenderer>
-          <button
-            type="button"
-            disabled={opening}
-            aria-pressed={!!selected}
-            aria-label={`Channel ${from} to ${to}, ${sats(channel.capacity_sat)} sat, ${opening ? "opening" : channel.state}`}
-            title={opening ? undefined : `${from} → ${to}, ${sats(channel.capacity_sat)} sat`}
-            onClick={() => onSelect({ type: "channel", id: link.id })}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              if (!opening) onMenu({ type: "channel", id: link.id }, pointOf(e));
-            }}
-            {...hover}
-            // Above the edges, which React Flow raises to 1000 when an attached node is selected.
-            style={{
-              zIndex: open ? 1002 : 1001,
-              transform: `translate(-50%, -50%) translate(${middle.x}px, ${middle.y}px)`,
-            }}
-            className={`nodrag nopan pointer-events-auto absolute flex h-6 items-center gap-2 rounded-full border bg-surface px-2.5 text-[11px] whitespace-nowrap tabular-nums shadow-sm ${flow ? "border-ok font-semibold text-ok" : open ? "border-accent" : "border-line-strong"} ${!flow && channel.state !== "active" ? "text-muted" : ""} ${faded && !open ? "opacity-40" : ""}`}
-          >
-            {flow ? (
-              `${sats(flow.amount_msat / 1000)} sat`
-            ) : channel.state === "pending" ? (
-              `Opening ${short(channel.capacity_sat)}`
-            ) : (
-              <>
-                {open ? sats(balances[0]!) : short(channel.capacity_sat)}
-                <span aria-hidden className="h-1 w-8 overflow-hidden rounded-full bg-muted/35">
-                  <span
-                    className={`block h-full ${channel.state === "active" ? "bg-accent" : "bg-muted"}`}
-                    style={{ width: `${share}%` }}
-                  />
-                </span>
-                {open && sats(balances[1]!)}
-              </>
+          <>
+            {open && (
+              <path
+                d={path}
+                fill="none"
+                stroke={colors[channel.state]}
+                strokeOpacity={0.18}
+                strokeWidth={14}
+                strokeLinecap="round"
+                pointerEvents="none"
+              />
             )}
-          </button>
-        </EdgeLabelRenderer>
+            <path
+              d={path}
+              fill="none"
+              stroke={colors[channel.state]}
+              strokeWidth={2.5}
+              strokeLinecap="round"
+              opacity={faded && !open ? 0.25 : 1}
+              pointerEvents="none"
+              {...dashes[channel.state]}
+            />
+          </>
+        )}
+        {(open || named || flow || channel.state === "pending") && (
+          <EdgeLabelRenderer>
+            <button
+              type="button"
+              disabled={opening}
+              aria-pressed={!!selected}
+              aria-label={`Channel ${from} to ${to}, ${sats(channel.capacity_sat)} sat, ${opening ? "opening" : channel.state}`}
+              title={opening ? undefined : `${from} → ${to}, ${sats(channel.capacity_sat)} sat`}
+              onClick={() => onSelect({ type: "channel", id: link.id })}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (!opening) onMenu({ type: "channel", id: link.id }, pointOf(e));
+              }}
+              {...hover}
+              // Above the edges, which React Flow raises to 1000 when an attached node is selected.
+              style={{
+                zIndex: open ? 1002 : 1001,
+                transform: `translate(-50%, -50%) translate(${middle.x}px, ${middle.y}px)`,
+              }}
+              className={`nodrag nopan pointer-events-auto absolute flex h-6 items-center gap-2 rounded-full border bg-surface px-2.5 text-[11px] whitespace-nowrap tabular-nums shadow-sm ${flow ? "border-ok font-semibold text-ok" : open ? "border-accent" : "border-line-strong"} ${!flow && channel.state !== "active" ? "text-muted" : ""} ${faded && !open ? "opacity-40" : ""}`}
+            >
+              {flow ? (
+                `${sats(flow.amount_msat / 1000)} sat`
+              ) : channel.state === "pending" ? (
+                `Opening ${short(channel.capacity_sat)}`
+              ) : open ? (
+                <>
+                  {sats(balances[0]!)}
+                  <span aria-hidden className="h-1 w-8 overflow-hidden rounded-full bg-muted/35">
+                    <span
+                      className={`block h-full ${channel.state === "active" ? "bg-accent" : "bg-muted"}`}
+                      style={{ width: `${share}%` }}
+                    />
+                  </span>
+                  {sats(balances[1]!)}
+                </>
+              ) : (
+                short(channel.capacity_sat)
+              )}
+            </button>
+          </EdgeLabelRenderer>
+        )}
       </>
     );
   },
@@ -293,12 +325,19 @@ function NewChannel({
   const side = fromPosition as Side;
   const from = { x: edgeOf(fromX, side), y: fromY };
   const card = toNode?.internals.positionAbsolute;
+  const height = toNode?.measured.height ?? CARD.height;
   const to: Side = card
     ? nearestEnds({ x: from.x - (side === "right" ? CARD.width : 0), y: 0 }, card).to
     : toX > from.x
       ? "left"
       : "right";
-  const { path } = curve(from, card ? anchor(card, to, 0) : { x: toX, y: toY }, { from: side, to });
+  const { path } = curve(
+    from,
+    card
+      ? { x: card.x + (to === "right" ? CARD.width : 0), y: card.y + height / 2 }
+      : { x: toX, y: toY },
+    { from: side, to },
+  );
   return (
     <path
       d={path}
@@ -369,6 +408,8 @@ function useSpots(nodes: NodeCardType[]) {
   return spots.current;
 }
 
+const same = (a: Card, b: Card) => JSON.stringify(a) === JSON.stringify(b);
+
 /** Where the ends of a channel are kept until it has an ID. */
 const plan = (from: string, to: string) => `${from}/${to}`;
 
@@ -385,51 +426,12 @@ export function Canvas({
   const [layout, setLayout] = useStored<Record<string, Position>>(layoutKey(network.name), {});
   /** Chosen once for each channel, so that moving a node never moves a line to its other side. */
   const [ends, setEnds] = useStored<Record<string, Ends>>(endsKey(network.name), {});
-  const [{ grid }] = usePreferences();
+  const [{ grid, amounts }, update] = usePreferences();
   const flow = useRef<ReactFlowInstance<NodeCardType, ChannelEdgeType>>(null);
   const [nodes, setNodes, onNodesChange] = useNodesState<NodeCardType>([]);
   const [connecting, setConnecting] = useState(false);
   const spots = useSpots(nodes);
   const frameRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const touched =
-      route && new Set([route.from, route.to, ...route.paths.flat().map((h) => h.to)]);
-    setNodes((current) => {
-      const previous = new Map(current.map((n) => [n.id, n]));
-      const placed = new Map(
-        network.nodes.flatMap(({ name }) => {
-          const position = previous.get(name)?.position ?? layout[name];
-          return position ? [[name, position] as const] : [];
-        }),
-      );
-      const place = (name: string) => {
-        const position =
-          placed.get(name) ?? freePosition(defaultPosition(network, name), [...placed.values()]);
-        placed.set(name, position);
-        return position;
-      };
-      return network.nodes.map((state) => {
-        const known = previous.get(state.name);
-        const faded = !!touched && !touched.has(state.name);
-        return {
-          ...known,
-          id: state.name,
-          type: "card",
-          // Known in advance, so that cards outside the window count when everything is fitted in.
-          measured: known?.measured ?? sizeOf(state.kind),
-          handles: state.kind === "bitcoind" ? undefined : handles,
-          position: place(state.name),
-          selected: selection?.type === "node" && selection.id === state.name,
-          // The same object as before if nothing changed, so that the card is not drawn again.
-          data:
-            known?.data.state === state && known.data.faded === faded
-              ? known.data
-              : { state, faded },
-        };
-      });
-    });
-  }, [network, layout, selection, route, setNodes]);
 
   // Both cards have to be on the canvas already.
   const channels = useMemo(
@@ -480,12 +482,55 @@ export function Canvas({
   };
 
   // Only changes once a card is dropped, so that moving one redraws only the lines attached to it.
-  const drawings = useMemo(() => draw(channels, spots, endsOf), [channels, spots, endsOf]);
+  const drawing = useMemo(() => draw(channels, spots, endsOf), [channels, spots, endsOf]);
+
+  useEffect(() => {
+    const touched =
+      route && new Set([route.from, route.to, ...route.paths.flat().map((h) => h.to)]);
+    setNodes((current) => {
+      const previous = new Map(current.map((n) => [n.id, n]));
+      const placed = new Map(
+        network.nodes.flatMap(({ name }) => {
+          const position = previous.get(name)?.position ?? layout[name];
+          return position ? [[name, position] as const] : [];
+        }),
+      );
+      const place = (name: string) => {
+        const position =
+          placed.get(name) ?? freePosition(defaultPosition(network, name), [...placed.values()]);
+        placed.set(name, position);
+        return position;
+      };
+      return network.nodes.map((state) => {
+        const known = previous.get(state.name);
+        const faded = !!touched && !touched.has(state.name);
+        const fresh = drawing.cards[state.name] ?? emptyCard;
+        // The same objects as before if nothing changed, so that the card is not drawn again.
+        const card = known && same(known.data.card, fresh) ? known.data.card : fresh;
+        const data =
+          known?.data.state === state && known.data.card === card && known.data.faded === faded
+            ? known.data
+            : { state, card, faded };
+        return {
+          ...known,
+          id: state.name,
+          type: "card",
+          // Known in advance, so that cards outside the window count when everything is fitted in.
+          measured: { width: CARD.width, height: card.height },
+          handles: data.card === known?.data.card ? known.handles : handlesOf(card),
+          position: place(state.name),
+          selected: selection?.type === "node" && selection.id === state.name,
+          data,
+        };
+      });
+    });
+  }, [network, layout, selection, route, drawing, setNodes]);
+
   const edges = useMemo<ChannelEdgeType[]>(
     () =>
       channels.map((link) => {
         const flow = route && flowOf(route, link);
-        const drawing = drawings.get(link.id)!;
+        const ends = endsOf(link);
         const picked = selection?.type === "node" ? selection.id : undefined;
         const attached = link.from === picked || link.to === picked;
         // Bitcoin Core has no channels, so picking it changes nothing.
@@ -496,13 +541,20 @@ export function Canvas({
           type: "channel",
           source: link.from,
           target: link.to,
-          sourceHandle: drawing.ends.from,
-          targetHandle: drawing.ends.to,
+          sourceHandle: link.id,
+          targetHandle: link.id,
           selected: selection?.type === "channel" && selection.id === link.id,
-          data: { link, drawing, flow, strong: attached, faded: route ? !flow : apart },
+          data: {
+            link,
+            ends,
+            label: drawing.labels.get(link.id)!,
+            flow,
+            named: amounts || attached,
+            faded: route ? !flow : apart,
+          },
         };
       }),
-    [channels, drawings, selection, route],
+    [channels, drawing, endsOf, amounts, selection, route],
   );
   // The panel that opens for a selection can cover it, so move the canvas just enough to show it.
   const picked = selection && `${selection.type}/${selection.id}`;
@@ -592,6 +644,14 @@ export function Canvas({
         <Controls showInteractive={false} orientation="horizontal">
           <ControlButton title="Arrange nodes" aria-label="Arrange nodes" onClick={tidy}>
             <LayoutGrid style={{ fill: "none" }} />
+          </ControlButton>
+          <ControlButton
+            title="Show the capacity of every channel"
+            aria-label="Show the capacity of every channel"
+            aria-pressed={amounts}
+            onClick={() => update({ amounts: !amounts })}
+          >
+            <Tag style={{ fill: "none" }} />
           </ControlButton>
         </Controls>
         {!channels.length && ready.length > 1 && (

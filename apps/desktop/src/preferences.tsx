@@ -8,6 +8,8 @@ const defaults = {
   theme: "system" as (typeof themes)[number],
   accent: "blue" as (typeof accents)[number],
   grid: true,
+  /** Whether every channel on the canvas shows its capacity. */
+  amounts: false,
   sidebar: true,
   panelWidth: 380,
   dockHeight: 280,
