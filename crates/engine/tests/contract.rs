@@ -178,6 +178,68 @@ async fn wait_for_state(
     panic!("wanted {wanted:?}, but the channels are {seen:?}");
 }
 
+/// Everything a user can start before the last thing is done.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker"]
+async fn channels_can_change_at_the_same_time() {
+    use NodeKind::{Cln, Lnd};
+    let name = format!("test-overlap-{}", std::process::id());
+    let home = std::env::temp_dir().join(&name);
+    let engine = Engine::new(&home).await.expect("Docker must be running");
+    let run = async |pair: &str, kinds: &[(NodeKind, usize)]| {
+        let network = format!("{name}-{pair}");
+        let result = overlap(&engine, &network, kinds).await;
+        result.and(engine.remove(&network).await)
+    };
+    let results = tokio::join!(
+        run("lnd", &[(Lnd, 2)]),
+        run("cln", &[(Cln, 2)]),
+        run("both", &[(Lnd, 1), (Cln, 1)]),
+    );
+    let _ = std::fs::remove_dir_all(&home);
+    results.0.unwrap();
+    results.1.unwrap();
+    results.2.unwrap();
+}
+
+async fn overlap(
+    engine: &Engine,
+    network: &str,
+    kinds: &[(NodeKind, usize)],
+) -> boltyard_core::Result<()> {
+    engine.create(&engine.draft(network, kinds)?)?;
+    engine.up(network).await?;
+    engine.fund(network, "alice", 10_000_000).await?;
+    engine.fund(network, "bob", 10_000_000).await?;
+    let (first, second) = tokio::try_join!(
+        engine.open_channel(network, "alice", "bob", CHANNEL_SAT),
+        engine.open_channel(network, "bob", "alice", CHANNEL_SAT),
+    )?;
+
+    // Blocks that arrive at any moment must not hide a transaction that is being waited for.
+    let change = async {
+        let (first, second) = (first.funding_outpoint, second.funding_outpoint);
+        engine
+            .close_channel(network, "alice", &first.unwrap(), false)
+            .await?;
+        engine
+            .open_channel(network, "alice", "bob", CHANNEL_SAT)
+            .await?;
+        engine
+            .close_channel(network, "bob", &second.unwrap(), false)
+            .await
+    };
+    tokio::pin!(change);
+    loop {
+        tokio::select! {
+            changed = &mut change => return changed,
+            () = tokio::time::sleep(std::time::Duration::from_millis(250)) => {
+                engine.mine(network, 1).await?;
+            }
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs Docker"]
 async fn nodes_can_be_added_configured_and_removed() {

@@ -407,7 +407,7 @@ interface Props {
   opening: Opening[];
   /** The funding outputs of channels that are being closed. */
   closing: string[];
-  onConnect: (from: string, to: string) => void;
+  onConnect: (from: string, to: string, ends: Ends) => void;
   onMenu: (target: Selection, at: Position) => void;
 }
 
@@ -431,9 +431,6 @@ function useSpots(nodes: NodeCardType[]) {
 }
 
 const same = (a: Card, b: Card) => JSON.stringify(a) === JSON.stringify(b);
-
-/** Where the ends of a channel are kept until it has an ID. */
-const plan = (from: string, to: string) => `${from}/${to}`;
 
 export function Canvas({
   ref,
@@ -465,22 +462,14 @@ export function Canvas({
     [network, opening, closing, spots],
   );
   const endsOf = useCallback(
-    ({ id, from, to }: Link) =>
-      ends[id] ?? ends[plan(from, to)] ?? nearestEnds(spots[from]!, spots[to]!),
+    (link: Link) => ends[link.id] ?? link.ends ?? nearestEnds(spots[link.from]!, spots[link.to]!),
     [ends, spots],
   );
   useEffect(() => {
     // Before the funding output is known, the ID can still change.
     const fresh = channels.filter((l) => l.channel.funding_outpoint && !ends[l.id]);
     if (!fresh.length) return;
-    setEnds((all) => {
-      const next = { ...all };
-      for (const link of fresh) {
-        next[link.id] = endsOf(link);
-        delete next[plan(link.from, link.to)];
-      }
-      return next;
-    });
+    setEnds((all) => ({ ...all, ...Object.fromEntries(fresh.map((l) => [l.id, endsOf(l)])) }));
   }, [channels, ends, endsOf, setEnds]);
 
   useImperativeHandle(ref, () => ({
@@ -502,7 +491,11 @@ export function Canvas({
   const tidy = () => {
     const positions = arrange(network);
     setLayout(positions);
-    setEnds({});
+    setEnds(
+      Object.fromEntries(
+        links(network).map((l) => [l.id, nearestEnds(positions[l.from]!, positions[l.to]!)]),
+      ),
+    );
     setNodes((all) => all.map((n) => ({ ...n, position: positions[n.id] ?? n.position })));
     requestAnimationFrame(() => flow.current?.fitView({ ...fit, duration: 200 }));
   };
@@ -551,6 +544,13 @@ export function Canvas({
       });
     });
   }, [network, layout, selection, route, drawing, setNodes]);
+
+  // Default positions depend on the number of nodes, so they are only good until that changes.
+  const names = nodes.map((n) => n.id).join("/");
+  useEffect(() => {
+    const placed = nodes.map((n) => [n.id, n.position] as const);
+    if (names) setLayout((all) => ({ ...Object.fromEntries(placed), ...all }));
+  }, [names, setLayout]);
 
   const edges = useMemo<ChannelEdgeType[]>(
     () =>
@@ -636,8 +636,14 @@ export function Canvas({
         onInit={(instance) => {
           flow.current = instance;
         }}
-        onNodesChange={onNodesChange}
-        onNodeDragStop={(_, node) => setLayout((all) => ({ ...all, [node.id]: node.position }))}
+        onNodesChange={(changes) => {
+          onNodesChange(changes);
+          // Several cards can move at once, and the arrow keys move them too.
+          const moved = changes
+            .getByType("position")
+            .flatMap((c) => (c.position && !c.dragging ? [[c.id, c.position] as const] : []));
+          if (moved.length) setLayout((all) => ({ ...all, ...Object.fromEntries(moved) }));
+        }}
         onNodeClick={(_, node) => onSelect({ type: "node", id: node.id })}
         onEdgeClick={(_, edge) =>
           edge.data?.link.opening || onSelect({ type: "channel", id: edge.id })
@@ -654,9 +660,7 @@ export function Canvas({
         onPaneClick={() => onSelect(undefined)}
         onConnect={({ source, target, sourceHandle, targetHandle }: Connection) => {
           if (source === target) return;
-          const ends = { from: sideOf(sourceHandle!), to: sideOf(targetHandle!) };
-          setEnds((all) => ({ ...all, [plan(source, target)]: ends }));
-          onConnect(source, target);
+          onConnect(source, target, { from: sideOf(sourceHandle!), to: sideOf(targetHandle!) });
         }}
         deleteKeyCode={null}
         fitView

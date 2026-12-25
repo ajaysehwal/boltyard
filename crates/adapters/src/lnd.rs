@@ -402,7 +402,19 @@ impl LightningNode for LndNode {
             "local_funding_amount": capacity_sat.to_string(),
             "push_sat": push_sat.to_string(),
         });
-        self.post("/v1/channels", body).await.map(drop)
+        let mut tries = 0;
+        loop {
+            match self.post("/v1/channels", body.clone()).await {
+                // For a moment after every block. Nothing has been opened yet.
+                Err(Error::Node { message, .. })
+                    if message.contains("before the wallet is fully synced") && tries < 50 =>
+                {
+                    tries += 1;
+                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                }
+                other => return other.map(drop),
+            }
+        }
     }
 
     async fn channels(&self) -> Result<Vec<Channel>> {

@@ -64,7 +64,7 @@ import { SnapshotsDialog, type SnapshotsView } from "./components/Snapshots";
 import { Sidebar } from "./components/Sidebar";
 import { SetupBar } from "./components/Templates";
 import { version } from "./changelog";
-import { type Link, links, type Position, isOpen, withClosing } from "./graph";
+import { type Ends, type Link, links, type Position, isOpen, withClosing } from "./graph";
 import { useRestoredLayouts } from "./layout";
 import { interval } from "./time";
 import { themes, usePreferences } from "./preferences";
@@ -338,7 +338,7 @@ function Workspace({
   const { data: network, error } = useNetwork(name);
   const problem = offline ?? (network || !error ? undefined : String(error));
   const [selection, setSelection] = useState<Selection>();
-  const [connecting, setConnecting] = useState<{ from: string; to: string }>();
+  const [connecting, setConnecting] = useState<{ from: string; to: string; ends?: Ends }>();
   const [channelDialog, setChannelDialog] = useState<{ type: ChannelAction; link: Link }>();
   const opening = useOpening(name);
   const closing = useClosing(name);
@@ -462,7 +462,13 @@ function Workspace({
           ]
         : []),
       ...(isRunning(link.from) && isRunning(link.to)
-        ? [{ label: "Open another channel…", icon: Cable, run: () => setConnecting(link) }]
+        ? [
+            {
+              label: "Open another channel…",
+              icon: Cable,
+              run: () => setConnecting({ from: link.from, to: link.to }),
+            },
+          ]
         : []),
     ],
     canClose(link)
@@ -735,7 +741,7 @@ function Workspace({
               onSelect={setSelection}
               opening={opening}
               closing={closing}
-              onConnect={(from, to) => setConnecting({ from, to })}
+              onConnect={(from, to, ends) => setConnecting({ from, to, ends })}
               onMenu={openMenu}
             />
           )}
@@ -798,6 +804,7 @@ function Workspace({
           nodes={nodes}
           from={connecting.from}
           to={connecting.to}
+          ends={connecting.ends}
           onClose={() => setConnecting(undefined)}
         />
       )}

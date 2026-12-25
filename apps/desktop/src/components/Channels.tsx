@@ -2,7 +2,7 @@ import { ArrowLeftRight } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api";
 import type { NodeState } from "../bindings/NodeState";
-import type { Link } from "../graph";
+import type { Ends, Link } from "../graph";
 import { usePreferences } from "../preferences";
 import { useAction, useCloseChannel, useOpenChannel } from "../store";
 import { Amount, Button, FormDialog, Segmented, sats } from "../ui";
@@ -23,6 +23,8 @@ interface OpenProps {
   network: string;
   from: string;
   to: string;
+  /** The sides of the cards it was dragged between. */
+  ends?: Ends;
   nodes: NodeState[];
   onClose: () => void;
 }
@@ -41,7 +43,9 @@ export function OpenChannelDialog({ network, nodes, onClose, ...picked }: OpenPr
       busy={false}
       onClose={onClose}
       onSubmit={() => {
-        open.run([network, from, to, capacity]);
+        const { ends } = picked;
+        const swapped = ends && from !== picked.from ? { from: ends.to, to: ends.from } : ends;
+        open.run(network, from, to, capacity, swapped);
         onClose();
       }}
     >
