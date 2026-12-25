@@ -17,6 +17,7 @@ mod store;
 mod templates;
 mod tor;
 mod tunnel;
+mod updates;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -58,6 +59,7 @@ use store::Store;
 pub use templates::{PlannedChannel, SetupProgress, Template, TemplateNode};
 pub use tor::Tor;
 pub use tunnel::Tunnel;
+pub use updates::{DOWNLOADS, newer_version};
 
 /// Coinbase outputs mature after 100 blocks, so this leaves one spendable reward.
 const MATURE_HEIGHT: u32 = 101;

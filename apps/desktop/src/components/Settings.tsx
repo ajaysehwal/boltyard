@@ -1,7 +1,8 @@
-import { ChevronDown, Download, RotateCcw } from "lucide-react";
+import { ChevronDown, Download, RefreshCw, RotateCcw } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { api } from "../api";
 import type { ImageSettings } from "../bindings/ImageSettings";
+import { version } from "../changelog";
 import { accents, usePreferences, themes } from "../preferences";
 import { useAction, useImages } from "../store";
 import { Amount, Button, IconButton, KindMark, kinds, Segmented, Switch, Toolbar } from "../ui";
@@ -89,6 +90,9 @@ export function Settings() {
               />
             </div>
           </Group>
+          <Group title="Updates">
+            <Updates />
+          </Group>
         </div>
       </div>
     </main>
@@ -123,7 +127,7 @@ function Setting({
   children,
 }: {
   label: string;
-  detail?: string;
+  detail?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -134,6 +138,37 @@ function Setting({
       </div>
       {children}
     </div>
+  );
+}
+
+/** Contacts GitHub when the button is clicked, and never by itself. */
+function Updates() {
+  /** Undefined until checked, null when there is nothing newer. */
+  const [newer, setNewer] = useState<string | null>();
+  const check = useAction(api.checkForUpdates);
+  const open = useAction(api.openDownloads);
+  const detail =
+    newer === undefined
+      ? "Boltyard only looks for a new version when you ask."
+      : newer
+        ? `Version ${newer} is available. Your networks stay when you install it.`
+        : "This is the latest version.";
+  return (
+    <Setting label={`Boltyard ${version}`} detail={<span role="status">{detail}</span>}>
+      {newer ? (
+        <Button variant="primary" icon={Download} busy={open.pending} onClick={() => open.run([])}>
+          Download
+        </Button>
+      ) : (
+        <Button
+          icon={RefreshCw}
+          busy={check.pending}
+          onClick={() => check.run([], (latest) => setNewer(latest))}
+        >
+          Check for updates
+        </Button>
+      )}
+    </Setting>
   );
 }
 

@@ -15,9 +15,9 @@ use boltyard_core::{
     Channel, Credential, HoldInvoice, Invoice, NetworkSpec, NodeKind, NodeSpec, Payment,
 };
 use boltyard_engine::{
-    Engine, Exported, ImageSettings, ImportPlan, Imported, LncSession, NetworkState,
+    DOWNLOADS, Engine, Exported, ImageSettings, ImportPlan, Imported, LncSession, NetworkState,
     NetworkSummary, NewLncSession, PlannedChannel, Route, SetupProgress, Snapshot, Template,
-    Terminal, TerminalInput, Tor, Tunnel, default_home,
+    Terminal, TerminalInput, Tor, Tunnel, default_home, newer_version,
 };
 use futures_util::StreamExt;
 use tauri::{
@@ -571,6 +571,30 @@ async fn available_versions(
         .map_err(message)
 }
 
+/// Works without Docker, like the rest of the settings that belong to the app.
+#[tauri::command]
+async fn check_for_updates() -> CommandResult<Option<String>> {
+    newer_version().await.map_err(message)
+}
+
+/// Shows the latest release in the browser. The address is fixed, so that the page can never open
+/// anything else.
+#[tauri::command]
+fn open_downloads() -> CommandResult<()> {
+    let program = match std::env::consts::OS {
+        "macos" => "open",
+        "windows" => "explorer",
+        _ => "xdg-open",
+    };
+    let mut browser = std::process::Command::new(program)
+        .arg(DOWNLOADS)
+        .spawn()
+        .map_err(|e| format!("cannot open the browser: {e}"))?;
+    // It ends right away, and has to be waited for to be gone.
+    std::thread::spawn(move || browser.wait());
+    Ok(())
+}
+
 #[tauri::command]
 async fn set_default_version(
     app: State<'_, App>,
@@ -1025,6 +1049,8 @@ fn main() {
             stop_logs,
             images,
             available_versions,
+            check_for_updates,
+            open_downloads,
             set_default_version,
             spec,
             draft,

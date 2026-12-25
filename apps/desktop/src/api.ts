@@ -134,6 +134,10 @@ export const api = {
   setDefaultVersion: (kind: NodeKind, version: string | null) =>
     invoke<void>("set_default_version", { kind, version }),
   pull: (kind: NodeKind, version: string) => invoke<void>("pull", { kind, version }),
+  /** Asks GitHub for the latest version. Null if this one is as new. */
+  checkForUpdates: () => invoke<string | null>("check_for_updates"),
+  /** Shows the latest release in the browser. */
+  openDownloads: () => invoke<void>("open_downloads"),
   /** Leaves nodes running that have not stopped yet. */
   quitNow: () => invoke<void>("quit_now"),
 };
