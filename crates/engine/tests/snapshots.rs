@@ -90,14 +90,29 @@ async fn pay(engine: &Engine, network: &str, from: &str, to: &str, sats: u64) ->
     }
 }
 
+/// Whether no LND node has a payment in its channels. While it does, it keeps back a higher fee, so
+/// its balance is a little lower than it will be.
+fn is_idle(network: &str, state: &NetworkState) -> bool {
+    let mut nodes = state.nodes.iter().filter(|n| n.kind == NodeKind::Lnd);
+    nodes.all(|n| {
+        let container = format!("boltyard-{network}--{}", n.name);
+        let command = ["lncli", "--network=regtest", "listchannels"];
+        let listed = docker(&[&["exec", &container], &command[..]].concat());
+        let listed: serde_json::Value = serde_json::from_str(&listed).unwrap();
+        let mut channels = listed["channels"].as_array().unwrap().iter();
+        channels.all(|c| c["pending_htlcs"].as_array().unwrap().is_empty())
+    })
+}
+
 /// The state once bob has received a payment. The sender is told first, and the channel changes later.
 async fn settled(engine: &Engine, network: &str, sats: u64) -> Result<NetworkState> {
     for _ in 0..40 {
         let state = engine.state(network).await?;
         let nodes = essence(&state);
         let done = |n: &Essence| n.2.iter().map(|c| c.1).sum::<u64>() / 1000 == n.1;
-        if nodes["bob"].1 == sats && nodes.values().all(done) {
-            return Ok(state);
+        if nodes["bob"].1 == sats && nodes.values().all(done) && is_idle(network, &state) {
+            // Asked again, because the balances above can be from just before.
+            return engine.state(network).await;
         }
         sleep(Duration::from_millis(250)).await;
     }
