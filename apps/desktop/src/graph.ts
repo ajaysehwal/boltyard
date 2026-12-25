@@ -54,6 +54,19 @@ export interface Opening {
   capacity: number;
 }
 
+/** Whether a channel is neither being opened nor being closed. */
+export const isOpen = ({ state }: Channel) => state === "active" || state === "inactive";
+
+/** Shows channels as closing from the moment that is asked for, before the nodes report it. */
+export const withClosing = (known: Link[], closing: string[]): Link[] =>
+  closing.length
+    ? known.map((l) =>
+        closing.includes(l.channel.funding_outpoint ?? "")
+          ? { ...l, channel: { ...l.channel, state: "closing" } }
+          : l,
+      )
+    : known;
+
 /** Adds channels that are being opened, until the node that opens them reports them. */
 export function withOpening(known: Link[], opening: Opening[]): Link[] {
   const same = (l: Link, from: string, to: string) => l.from === from && l.to === to;

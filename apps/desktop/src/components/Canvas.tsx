@@ -55,6 +55,7 @@ import {
   type Position,
   type Room,
   type Side,
+  withClosing,
   withOpening,
 } from "../graph";
 import { endsKey, layoutKey } from "../layout";
@@ -119,6 +120,7 @@ const colors = {
   active: "var(--accent)",
   inactive: "var(--muted)",
   pending: "var(--warn)",
+  closing: "var(--muted)",
 } satisfies Record<ChannelState, string>;
 
 const NodeCard = memo(({ data: { state, card, faded }, selected }: NodeProps<NodeCardType>) => {
@@ -200,6 +202,7 @@ const dashes = {
   active: {},
   inactive: { strokeDasharray: "2 6" },
   pending: { strokeDasharray: "6 6", className: "opening" },
+  closing: { strokeDasharray: "6 6" },
 } satisfies Record<ChannelState, SVGProps<SVGPathElement>>;
 
 /** Lines start in the middle of a port, but React Flow counts from its outside. */
@@ -221,6 +224,9 @@ const ChannelEdge = memo(
       onPointerLeave: () => setHovered(false),
     };
     const open = selected || hovered;
+    const underway = { pending: "Opening", closing: "Closing", active: "", inactive: "" }[
+      channel.state
+    ];
     // The label reads like the canvas: from the left card to the right one, or from top to bottom.
     const flipped = Math.abs(start.x - end.x) > CARD.width / 2 ? start.x > end.x : start.y > end.y;
     const balances = [channel.local_msat / 1000, channel.remote_msat / 1000];
@@ -276,7 +282,7 @@ const ChannelEdge = memo(
             />
           </>
         )}
-        {(open || named || flow || channel.state === "pending") && (
+        {(open || named || flow || underway) && (
           <EdgeLabelRenderer>
             <button
               type="button"
@@ -300,8 +306,8 @@ const ChannelEdge = memo(
             >
               {flow ? (
                 `${sats(flow.amount_msat / 1000)} sat`
-              ) : channel.state === "pending" ? (
-                `Opening ${short(channel.capacity_sat)}`
+              ) : underway ? (
+                `${underway} ${short(channel.capacity_sat)}`
               ) : open ? (
                 <>
                   {sats(balances[0]!)}
@@ -399,6 +405,8 @@ interface Props {
   onSelect: (selection?: Selection) => void;
   /** Channels that are being opened. */
   opening: Opening[];
+  /** The funding outputs of channels that are being closed. */
+  closing: string[];
   onConnect: (from: string, to: string) => void;
   onMenu: (target: Selection, at: Position) => void;
 }
@@ -433,6 +441,7 @@ export function Canvas({
   selection,
   route,
   opening,
+  closing,
   onSelect,
   onConnect,
   onMenu,
@@ -449,8 +458,11 @@ export function Canvas({
 
   // Both cards have to be on the canvas already.
   const channels = useMemo(
-    () => withOpening(links(network), opening).filter((l) => spots[l.from] && spots[l.to]),
-    [network, opening, spots],
+    () =>
+      withOpening(withClosing(links(network), closing), opening).filter(
+        (l) => spots[l.from] && spots[l.to],
+      ),
+    [network, opening, closing, spots],
   );
   const endsOf = useCallback(
     ({ id, from, to }: Link) =>

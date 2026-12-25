@@ -15,6 +15,7 @@ import {
   nearestEnds,
   stops,
   templatePositions,
+  withClosing,
   withOpening,
 } from "./graph";
 
@@ -132,6 +133,16 @@ test("a line leaves each card on its own side, wherever the other card is", () =
       }
     }
   }
+});
+
+test("a channel being closed says so, and does not hide a new one between the same nodes", () => {
+  const known = links(network([["a", "b"]]));
+  const closing = withClosing(known, [known[0]!.channel.funding_outpoint!]);
+  expect(closing.map((l) => l.channel.state)).toEqual(["closing"]);
+  expect(known[0]!.channel.state).toBe("active");
+  const all = withOpening(closing, [{ from: "a", to: "b", capacity: 5 }]);
+  expect(all.map((l) => l.channel.state)).toEqual(["closing", "pending"]);
+  expect(withClosing(known, ["other:0"])[0]).toBe(known[0]);
 });
 
 test("a line to the far side of a card goes around it", () => {

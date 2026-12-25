@@ -4,7 +4,7 @@ import { api } from "../api";
 import type { NodeState } from "../bindings/NodeState";
 import type { Link } from "../graph";
 import { usePreferences } from "../preferences";
-import { useAction, useOpenChannel } from "../store";
+import { useAction, useCloseChannel, useOpenChannel } from "../store";
 import { Amount, Button, FormDialog, Segmented, sats } from "../ui";
 
 /** Who pays and who receives, with a button that swaps them. */
@@ -105,16 +105,19 @@ export function CloseChannelDialog({ network, link, onClose }: LinkProps) {
   const { from, to, channel } = link;
   const active = channel.state === "active";
   const [way, setWay] = useState<(typeof ways)[number]>(active ? "together" : "force");
-  const close = useAction(api.closeChannel, `Channel ${from} → ${to} closed`);
+  const close = useCloseChannel();
   const outpoint = channel.funding_outpoint;
   return (
     <FormDialog
       title={`Close channel ${from} → ${to}?`}
       submit={way === "force" ? "Force close" : "Close channel"}
       danger
-      busy={close.pending}
+      busy={false}
       onClose={onClose}
-      onSubmit={() => outpoint && close.run([network, from, outpoint, way === "force"], onClose)}
+      onSubmit={() => {
+        if (outpoint) close.run([network, from, to, outpoint, way === "force"]);
+        onClose();
+      }}
     >
       {active && (
         <Segmented
@@ -128,7 +131,7 @@ export function CloseChannelDialog({ network, link, onClose }: LinkProps) {
       <p className="text-muted">
         {way === "together"
           ? "Both nodes agree, and get their money on-chain."
-          : `${from} publishes the latest state without asking ${to}. Its own money stays locked for some blocks.`}
+          : `${from} publishes the latest state without asking ${to}. Its own money stays locked until enough blocks are mined.`}
       </p>
     </FormDialog>
   );

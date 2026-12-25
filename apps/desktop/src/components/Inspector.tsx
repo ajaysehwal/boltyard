@@ -11,7 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { NodeState } from "../bindings/NodeState";
 import type { Route } from "../bindings/Route";
-import { flow, type Link } from "../graph";
+import { flow, isOpen, type Link } from "../graph";
 import { portName } from "../ports";
 import { useAction, useCredentials, useTor, useTunnel } from "../store";
 import {
@@ -412,7 +412,12 @@ export function ChannelInspector({
             Close channel
           </Button>
         </div>
-        {channel.state !== "pending" && !closable && (
+        {channel.state === "closing" && (
+          <p className="text-muted">
+            It goes away once the money is back on-chain. Mine more blocks if it stays.
+          </p>
+        )}
+        {isOpen(channel) && !closable && (
           <p className="text-muted">Start {from} to close this channel.</p>
         )}
       </Section>

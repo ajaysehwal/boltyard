@@ -246,6 +246,34 @@ export const useOpenChannel = () =>
     OPEN_CHANNEL,
   );
 
+const CLOSE_CHANNEL = ["close-channel"];
+
+export const useCloseChannel = () =>
+  useAction(
+    (network: string, from: string, to: string, outpoint: string, force: boolean) =>
+      api
+        .closeChannel(network, from, outpoint, force)
+        .then(() =>
+          force
+            ? `Channel ${from} → ${to} is closing. Mine blocks to unlock the money of ${from}.`
+            : `Channel ${from} → ${to} closed`,
+        ),
+    (message) => message,
+    CLOSE_CHANNEL,
+  );
+
+/** The funding outputs of the channels being closed in a network, wherever that began. */
+export function useClosing(network: string): string[] {
+  const pending = useMutationState({
+    filters: { mutationKey: CLOSE_CHANNEL, status: "pending" },
+    select: ({ state }) => state.variables as [string, string, string, string],
+  });
+  return useMemo(
+    () => pending.flatMap(([n, , , outpoint]) => (n === network ? [outpoint] : [])),
+    [pending, network],
+  );
+}
+
 /** The channels being opened in a network, wherever that began. */
 export function useOpening(network: string): Opening[] {
   const pending = useMutationState({

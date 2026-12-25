@@ -64,7 +64,7 @@ import { SnapshotsDialog, type SnapshotsView } from "./components/Snapshots";
 import { Sidebar } from "./components/Sidebar";
 import { SetupBar } from "./components/Templates";
 import { version } from "./changelog";
-import { type Link, links, type Position } from "./graph";
+import { type Link, links, type Position, isOpen, withClosing } from "./graph";
 import { useRestoredLayouts } from "./layout";
 import { interval } from "./time";
 import { themes, usePreferences } from "./preferences";
@@ -74,6 +74,7 @@ import {
   useEngineEvents,
   useNetwork,
   useNetworks,
+  useClosing,
   useOpening,
   usePayments,
   usePower,
@@ -340,6 +341,7 @@ function Workspace({
   const [connecting, setConnecting] = useState<{ from: string; to: string }>();
   const [channelDialog, setChannelDialog] = useState<{ type: ChannelAction; link: Link }>();
   const opening = useOpening(name);
+  const closing = useClosing(name);
   const [{ mineBlocks, panelWidth }, update] = usePreferences();
   const [tray, setTray] = useState(false);
   const [hovered, setHovered] = useState(false);
@@ -404,7 +406,7 @@ function Workspace({
   const busy = !!changing;
   const layouts = useRestoredLayouts();
   const node = selection?.type === "node" ? nodes.find((n) => n.name === selection.id) : undefined;
-  const allLinks = network ? links(network) : [];
+  const allLinks = network ? withClosing(links(network), closing) : [];
   const link =
     selection?.type === "channel" ? allLinks.find((l) => l.id === selection.id) : undefined;
   const { data: payments } = usePayments(
@@ -433,7 +435,7 @@ function Workspace({
   const canPay = ({ from, to, channel }: Link) =>
     channel.state === "active" && isRunning(from) && isRunning(to);
   const canClose = ({ from, channel }: Link) =>
-    channel.state !== "pending" && !!channel.funding_outpoint && isRunning(from);
+    isOpen(channel) && !!channel.funding_outpoint && isRunning(from);
   const channelMenu = (link: Link): MenuItem[][] => [
     canPay(link)
       ? [
@@ -732,6 +734,7 @@ function Workspace({
               route={route}
               onSelect={setSelection}
               opening={opening}
+              closing={closing}
               onConnect={(from, to) => setConnecting({ from, to })}
               onMenu={openMenu}
             />

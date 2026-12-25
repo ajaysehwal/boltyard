@@ -43,12 +43,14 @@ pub struct Balance {
 #[serde(rename_all = "lowercase")]
 #[ts(export)]
 pub enum ChannelState {
-    /// Opening or closing.
+    /// Being opened, or not usable everywhere yet.
     Pending,
     /// Ready to route payments.
     Active,
     /// Open, but the peer is offline.
     Inactive,
+    /// Being closed. After a force close this lasts until the locked money is free.
+    Closing,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
