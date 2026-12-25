@@ -13,6 +13,8 @@ pub struct Capabilities {
     pub remote_port: Option<u16>,
     /// Whether apps can use it through Lightning Node Connect.
     pub lnc: bool,
+    /// Whether that is always on, because the implementation brings it.
+    pub lnc_built_in: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

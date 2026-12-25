@@ -94,6 +94,7 @@ export function LightningNodeConnect({ network, node }: Props) {
         <LncDialog
           network={network}
           node={node.name}
+          builtIn={node.capabilities?.lnc_built_in}
           initial={view}
           onClose={() => setView(undefined)}
         />
@@ -105,12 +106,14 @@ export function LightningNodeConnect({ network, node }: Props) {
 interface DialogProps {
   network: string;
   node: string;
+  /** Whether it is part of the node, so that it cannot be turned off. */
+  builtIn?: boolean;
   initial?: View;
   onClose: () => void;
 }
 
 /** Everything about the sessions of a node: the list, a new one, and the phrase of one. */
-export function LncDialog({ network, node, initial = "list", onClose }: DialogProps) {
+export function LncDialog({ network, node, builtIn, initial = "list", onClose }: DialogProps) {
   const [view, setView] = useState<View>(initial);
   const { data: sessions, error } = useLncSessions(network, node, true);
   const shown = typeof view === "object" ? sessions?.find((s) => s.id === view.session) : undefined;
@@ -143,6 +146,7 @@ export function LncDialog({ network, node, initial = "list", onClose }: DialogPr
         <Sessions
           network={network}
           node={node}
+          builtIn={builtIn}
           sessions={sessions}
           error={error}
           onNew={() => setView("new")}
@@ -157,6 +161,7 @@ export function LncDialog({ network, node, initial = "list", onClose }: DialogPr
 interface SessionsProps {
   network: string;
   node: string;
+  builtIn?: boolean;
   sessions?: LncSession[];
   error: unknown;
   onNew: () => void;
@@ -166,7 +171,16 @@ interface SessionsProps {
 
 const lists = ["active", "past"] as const;
 
-function Sessions({ network, node, sessions, error, onNew, onPair, onClose }: SessionsProps) {
+function Sessions({
+  network,
+  node,
+  builtIn,
+  sessions,
+  error,
+  onNew,
+  onPair,
+  onClose,
+}: SessionsProps) {
   const [list, setList] = useState<(typeof lists)[number]>("active");
   const turnOff = useAction(
     () => api.setLnc(network, node, false),
@@ -233,13 +247,15 @@ function Sessions({ network, node, sessions, error, onNew, onPair, onClose }: Se
           Unless a session names another server, apps reach {node} through{" "}
           <span className="select-text">{MAILBOX}</span>, which cannot read their traffic.
         </p>
-        <Button
-          busy={turnOff.pending}
-          title="Restarts the node. Sessions work again when you turn it back on."
-          onClick={() => turnOff.run([], onClose)}
-        >
-          Turn off
-        </Button>
+        {!builtIn && (
+          <Button
+            busy={turnOff.pending}
+            title="Restarts the node. Sessions work again when you turn it back on."
+            onClick={() => turnOff.run([], onClose)}
+          >
+            Turn off
+          </Button>
+        )}
       </footer>
     </>
   );

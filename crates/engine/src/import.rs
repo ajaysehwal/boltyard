@@ -20,6 +20,7 @@ use zip::ZipArchive;
 use crate::{
     Engine,
     export::{FORMAT, MANIFEST, Manifest, QUEUE, blocking, folder, io_err},
+    lnc,
     memory::Nodes,
     polar,
 };
@@ -188,7 +189,7 @@ fn open(path: &Path) -> Result<Opened> {
         names.push(name);
     }
 
-    let plan = if names.iter().any(|n| n == MANIFEST) {
+    let mut plan = if names.iter().any(|n| n == MANIFEST) {
         from_boltyard(&description(&mut zip, MANIFEST)?)?
     } else if names.iter().any(|n| n == polar::DESCRIPTION) {
         polar::plan(&description(&mut zip, polar::DESCRIPTION)?)?
@@ -198,6 +199,7 @@ fn open(path: &Path) -> Result<Opened> {
 
     let mut size_bytes: u64 = 0;
     let mut files = vec![Vec::new(); plan.data.len()];
+    let mut had_sessions = vec![false; plan.data.len()];
     for (index, name) in names.iter().enumerate() {
         let entry = zip.by_index_raw(index).map_err(damaged)?;
         if entry.is_symlink() {
@@ -205,16 +207,29 @@ fn open(path: &Path) -> Result<Opened> {
                 "the file is not safe to import, because `{name}` is a link"
             )));
         }
-        for (data, files) in plan.data.iter().zip(&mut files) {
+        for (node, data) in plan.data.iter().enumerate() {
             let inside = name
                 .strip_prefix(&data.folder)
                 .and_then(|n| n.strip_prefix('/'))
                 .filter(|n| !n.is_empty());
-            if let Some(target) = inside.and_then(data.place) {
+            // Apps of the original must not be able to use the copy.
+            if inside.is_some_and(lnc::holds_sessions) {
+                had_sessions[node] = true;
+            } else if let Some(target) = inside.and_then(data.place) {
                 size_bytes = size_bytes.saturating_add(entry.size());
-                files.push((index, target));
+                files[node].push((index, target));
             }
         }
+    }
+    for (node, _) in plan.network.nodes.iter().zip(had_sessions).filter(|n| n.1) {
+        plan.notes.push(note(
+            NoteKind::LeftOut,
+            format!(
+                "the apps paired with {} through Lightning Node Connect, and their accounts. Pair \
+                 them again to use the copy.",
+                node.name
+            ),
+        ));
     }
     if size_bytes > MAX_BYTES {
         return Err(Error::invalid(format!(
@@ -263,11 +278,15 @@ fn from_boltyard(text: &str) -> Result<Plan> {
 
     let mut notes = Vec::new();
     for name in go_offline(&mut network) {
+        let off = match network.node(&name)?.kind {
+            NodeKind::Litd => "Tor is off",
+            _ => "Tor and Lightning Node Connect are off",
+        };
         notes.push(note(
             NoteKind::Changed,
             format!(
-                "Tor and Lightning Node Connect are off in {name} until you turn them on, because \
-                 the original has the same addresses."
+                "{off} in {name} until you change that, because the original has the same \
+                 addresses."
             ),
         ));
     }
@@ -594,6 +613,37 @@ mod tests {
         entry.read_to_string(&mut text).unwrap();
         assert_eq!(text, "secret");
         assert!(entries.next().is_none());
+    }
+
+    #[test]
+    fn apps_of_the_original_stay_behind() {
+        let kept = ("nodes/alice/data/wallet.db", "keys");
+        let sessions = [
+            (
+                NodeKind::Lnd,
+                "boltyard-lnc/",
+                "boltyard-lnc/regtest/litd.db",
+            ),
+            (
+                NodeKind::Litd,
+                "lit/regtest/litd.db",
+                "lit/regtest/litd.db-wal",
+            ),
+        ];
+        for (kind, one, other) in sessions {
+            let mut manifest: Manifest = toml::from_str(&manifest(FORMAT)).unwrap();
+            manifest.network.nodes[1].kind = kind;
+            let manifest = toml::to_string(&manifest).unwrap();
+            let [one, other] = [one, other].map(|path| format!("nodes/alice/{path}"));
+            let files = [(MANIFEST, &*manifest), (&*one, ""), (&*other, "x"), kept];
+            let opened = open(&archive("sessions", &files).0).unwrap();
+            assert_eq!(opened.files[1], [(3, "data/wallet.db".into())]);
+            let notes: Vec<_> = opened.plan.notes.iter().map(|n| n.kind).collect();
+            assert_eq!(notes, [NoteKind::LeftOut]);
+
+            let opened = open(&archive("no-sessions", &[(MANIFEST, &*manifest), kept]).0).unwrap();
+            assert!(opened.plan.notes.is_empty(), "nothing to tell");
+        }
     }
 
     #[test]

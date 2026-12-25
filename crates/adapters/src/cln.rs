@@ -30,6 +30,7 @@ impl Driver for Cln {
             hold_invoices: false,
             remote_port: Some(REST_PORT),
             lnc: false,
+            lnc_built_in: false,
         }
     }
 

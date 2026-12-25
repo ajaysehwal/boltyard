@@ -34,16 +34,21 @@ fn call(proxy: &Tor, target: &Tor, header: &str, path: &str, body: &str) -> Stri
 }
 
 async fn run(engine: &Engine, network: &str) -> Result<()> {
-    let mut spec = engine.draft(network, &[(NodeKind::Lnd, 1), (NodeKind::Cln, 1)])?;
+    let mut spec = engine.draft(
+        network,
+        &[(NodeKind::Lnd, 1), (NodeKind::Cln, 1), (NodeKind::Litd, 1)],
+    )?;
     spec.nodes[2].tor = true;
+    spec.nodes[3].tor = true;
     engine.create(&spec)?;
     assert!(engine.set_tor(network, "bitcoind", true).await.is_err());
     engine.up(network).await?;
-    // One is created with Tor, the other gets it while running.
+    // Two are created with Tor, the other gets it while running.
     engine.set_tor(network, "alice", true).await?;
-    let (alice, bob) = tokio::try_join!(
+    let (alice, bob, carol) = tokio::try_join!(
         engine.wait_for_tor(network, "alice"),
-        engine.wait_for_tor(network, "bob")
+        engine.wait_for_tor(network, "bob"),
+        engine.wait_for_tor(network, "carol")
     )?;
     assert!(alice.link.starts_with("lndconnect://") && alice.link.contains(".onion:8080?"));
     assert!(bob.link.starts_with("clnrest+https://") && bob.link.contains(".onion:3010?"));
@@ -53,6 +58,9 @@ async fn run(engine: &Engine, network: &str) -> Result<()> {
     assert!(info.contains("\"alias\":\"alice\""), "{info}");
     let info = call(&alice, &bob, "Rune", "/v1/getinfo", "{}");
     assert!(info.contains("\"alias\":\"bob\""), "{info}");
+    let info = call(&alice, &carol, macaroon, "/v1/getinfo", "");
+    assert!(info.contains("\"alias\":\"carol\""), "{info}");
+    assert!(carol.link.starts_with("lndconnect://") && carol.peer.is_some());
 
     // Peers connect by onion address, and a channel works over that connection.
     let peer = bob.peer.clone().expect("bob announces an onion address");
@@ -95,7 +103,7 @@ async fn run(engine: &Engine, network: &str) -> Result<()> {
     assert!(engine.tor(network, "shop").await?.is_none());
     let state = engine.state(network).await?;
     let tor: Vec<_> = state.nodes.iter().map(|n| n.tor).collect();
-    assert_eq!(tor, [false, false, true]);
+    assert_eq!(tor, [false, false, true, true]);
     assert_eq!(state.nodes[1].channels[0].state, ChannelState::Active);
     Ok(())
 }

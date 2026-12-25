@@ -93,7 +93,8 @@ async fn pay(engine: &Engine, network: &str, from: &str, to: &str, sats: u64) ->
 /// Whether no LND node has a payment in its channels. While it does, it keeps back a higher fee, so
 /// its balance is a little lower than it will be.
 fn is_idle(network: &str, state: &NetworkState) -> bool {
-    let mut nodes = state.nodes.iter().filter(|n| n.kind == NodeKind::Lnd);
+    let is_lnd = |kind| matches!(kind, NodeKind::Lnd | NodeKind::Litd);
+    let mut nodes = state.nodes.iter().filter(|n| is_lnd(n.kind));
     nodes.all(|n| {
         let container = format!("boltyard-{network}--{}", n.name);
         let command = ["lncli", "--network=regtest", "listchannels"];

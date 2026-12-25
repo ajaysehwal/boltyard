@@ -244,7 +244,7 @@ export function AddNodeDialog({
       <Segmented
         label="Implementation"
         options={offered}
-        names={{ lnd: kinds.lnd.label, cln: kinds.cln.label }}
+        names={{ lnd: kinds.lnd.label, cln: kinds.cln.label, litd: kinds.litd.label }}
         value={kind}
         onChange={setKind}
       />

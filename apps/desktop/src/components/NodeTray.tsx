@@ -81,7 +81,7 @@ export function NodeTray({ open, onHover, onDrop, onPick, onClose }: Props) {
       inert={!open}
       className={`grid shrink-0 bg-surface transition-[grid-template-rows] duration-200 ${open ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}
     >
-      <div className="overflow-hidden">
+      <div className="@container overflow-hidden">
         <div className="flex items-center gap-3 border-b border-line px-4 py-3">
           {offered.map((kind) => (
             <button
@@ -100,7 +100,7 @@ export function NodeTray({ open, onHover, onDrop, onPick, onClose }: Props) {
             >
               <GripVertical size={15} aria-hidden className="text-muted" />
               <span className="min-w-0 flex-1">
-                <span className="block font-medium">{kinds[kind].label}</span>
+                <span className="block font-medium whitespace-nowrap">{kinds[kind].label}</span>
                 <span className="block truncate font-mono text-[11px] text-muted">
                   {versions.get(kind)}
                 </span>
@@ -108,7 +108,9 @@ export function NodeTray({ open, onHover, onDrop, onPick, onClose }: Props) {
               <KindMark kind={kind} />
             </button>
           ))}
-          <p className="ml-1 text-muted">Drag onto the canvas, or click to choose a name first.</p>
+          <p className="ml-1 hidden text-muted @3xl:block">
+            Drag onto the canvas, or click to choose a name first.
+          </p>
           <IconButton icon={X} label="Close" className="ml-auto" onClick={onClose} />
         </div>
       </div>

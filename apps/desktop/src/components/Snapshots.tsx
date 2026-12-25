@@ -291,7 +291,7 @@ function Restore({
           onChange={(e) => setBackup(e.target.value)}
         />
       )}
-      {data?.nodes.some((n) => n.lnc) && (
+      {data?.nodes.some((n) => n.lnc || n.capabilities?.lnc_built_in) && (
         <p className="text-warn">
           Apps that you revoked in Lightning Node Connect since then can connect again.
         </p>

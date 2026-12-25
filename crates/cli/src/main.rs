@@ -5,7 +5,7 @@ use std::{
 };
 
 use anyhow::{Context, bail};
-use boltyard_core::{HoldInvoice, NetworkSpec, NodeKind};
+use boltyard_core::{HoldInvoice, NetworkSpec, NodeKind, NodeSpec};
 use boltyard_engine::{
     Engine, ImportPlan, ImportSource, LncAccess, LncSession, LncStatus, NetworkState,
     NewLncSession, NodeStatus, NoteKind, Route, SetupProgress, Snapshot, default_home,
@@ -37,13 +37,16 @@ enum Command {
         /// Number of Core Lightning nodes.
         #[arg(long, default_value_t = 0)]
         cln: usize,
+        /// Number of Lightning Terminal nodes.
+        #[arg(long, default_value_t = 0)]
+        litd: usize,
         /// Number of LDK Server nodes.
         #[arg(long, default_value_t = 0)]
         ldk: usize,
-        #[arg(long, conflicts_with_all = ["name", "lnd", "cln", "ldk"])]
+        #[arg(long, conflicts_with_all = ["name", "lnd", "cln", "litd", "ldk"])]
         file: Option<PathBuf>,
         /// Start a ready-made network that has money and channels. See `boltyard templates`.
-        #[arg(long, conflicts_with_all = ["file", "lnd", "cln", "ldk"])]
+        #[arg(long, conflicts_with_all = ["file", "lnd", "cln", "litd", "ldk"])]
         template: Option<String>,
     },
     /// List the ready-made networks.
@@ -116,7 +119,7 @@ enum Command {
     ///
     /// The nodes of both have the same keys, so only one of the two can run at a time.
     Duplicate { network: String, name: String },
-    /// Add a node to a network: lnd, cln or ldk-server.
+    /// Add a node to a network: lnd, cln, litd or ldk-server.
     AddNode {
         network: String,
         #[arg(value_parser = parse_kind)]
@@ -198,7 +201,7 @@ enum Command {
         #[arg(long, short)]
         yes: bool,
     },
-    /// List published versions of an implementation: bitcoind, lnd or cln.
+    /// List published versions of an implementation: bitcoind, lnd, cln or litd.
     Versions {
         #[arg(value_parser = parse_kind)]
         kind: NodeKind,
@@ -249,7 +252,7 @@ enum Command {
         sats: u64,
         #[arg(long, default_value = "")]
         memo: String,
-        /// Keep the payment on hold until `settle` or `cancel`. LND only.
+        /// Keep the payment on hold until `settle` or `cancel`. LND and Lightning Terminal only.
         #[arg(long)]
         hold: bool,
     },
@@ -338,6 +341,7 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
             name,
             lnd,
             cln,
+            litd,
             ldk,
             file,
             template,
@@ -357,6 +361,7 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
                     let counts = [
                         (NodeKind::Lnd, lnd),
                         (NodeKind::Cln, cln),
+                        (NodeKind::Litd, litd),
                         (NodeKind::LdkServer, ldk),
                     ];
                     let spec = engine.draft(&name, &counts)?;
@@ -531,7 +536,7 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
             mailbox,
             any_certificate,
         } => {
-            if !engine.spec(&network)?.node(&node)?.lnc {
+            if !engine.spec(&network)?.node(&node)?.has_lnc() {
                 engine.set_lnc(&network, &node, true).await?;
             }
             let new = NewLncSession {
@@ -632,7 +637,7 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
         } => {
             let mut question =
                 format!("Replace the current state of `{network}` with `{snapshot}`?");
-            if engine.spec(&network)?.nodes.iter().any(|n| n.lnc) {
+            if engine.spec(&network)?.nodes.iter().any(NodeSpec::has_lnc) {
                 question += " Apps that were revoked since then can connect again.";
             }
             if !yes && !confirm(&question)? {
@@ -953,6 +958,7 @@ fn kind_label(kind: NodeKind) -> &'static str {
         NodeKind::Lnd => "LND",
         NodeKind::Cln => "Core Lightning",
         NodeKind::LdkServer => "LDK Server",
+        NodeKind::Litd => "Lightning Terminal",
     }
 }
 
@@ -974,7 +980,7 @@ fn render_plan(plan: &ImportPlan) -> String {
     for node in &plan.nodes {
         let was = node.was.as_ref().map(|was| format!("  (was {was})"));
         lines.push(format!(
-            "  {:<16}{:<16}{}{}",
+            "  {:<16}{:<20}{}{}",
             node.name,
             kind_label(node.kind),
             node.version,

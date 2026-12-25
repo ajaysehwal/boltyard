@@ -92,7 +92,7 @@ async fn run(
     // The node's own client works in the terminal without any setup.
     let mut terminal = engine.terminal(network, "alice").await?;
     let command = match engine.state(network).await?.nodes[1].kind {
-        NodeKind::Lnd => "lncli getinfo",
+        NodeKind::Lnd | NodeKind::Litd => "lncli getinfo",
         NodeKind::Cln => "lightning-cli getinfo",
         NodeKind::LdkServer => "ldk-server-cli get-node-info",
         NodeKind::Bitcoind => unreachable!("alice is a Lightning node"),
@@ -398,4 +398,28 @@ async fn cln_to_lnd() {
 #[ignore = "needs Docker"]
 async fn cln_to_cln() {
     contract("cln-cln", NodeKind::Cln, NodeKind::Cln).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker"]
+async fn lnd_to_litd() {
+    contract("lnd-litd", NodeKind::Lnd, NodeKind::Litd).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker"]
+async fn litd_to_lnd() {
+    contract("litd-lnd", NodeKind::Litd, NodeKind::Lnd).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker"]
+async fn cln_to_litd() {
+    contract("cln-litd", NodeKind::Cln, NodeKind::Litd).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker"]
+async fn litd_to_cln() {
+    contract("litd-cln", NodeKind::Litd, NodeKind::Cln).await;
 }
