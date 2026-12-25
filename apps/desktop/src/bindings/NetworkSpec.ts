@@ -4,4 +4,8 @@ import type { NodeSpec } from "./NodeSpec";
 /**
  * The desired state of a network. Its TOML form is meant to be committed and shared.
  */
-export type NetworkSpec = { name: string, node: Array<NodeSpec>, };
+export type NetworkSpec = { name: string, 
+/**
+ * Seconds between blocks that are mined automatically while the app is open.
+ */
+mine_every?: number, node: Array<NodeSpec>, };

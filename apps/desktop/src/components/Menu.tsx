@@ -1,4 +1,4 @@
-import type { LucideIcon } from "lucide-react";
+import { Check, type LucideIcon } from "lucide-react";
 import { Fragment, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Position } from "../graph";
@@ -10,6 +10,8 @@ export interface MenuItem {
   tone?: keyof typeof tones;
   /** For what cannot be undone. */
   danger?: boolean;
+  /** For a choice between several. Marks the one that is in use. */
+  checked?: boolean;
   run: () => void;
 }
 
@@ -42,8 +44,12 @@ export function Menu({ label, at, groups, onClose }: Props) {
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
     ref.current?.focus();
-    const onOutside = (e: Event) =>
-      !ref.current?.contains(e.target as globalThis.Node) && close.current();
+    const onOutside = (e: Event) => {
+      const target = e.target as Element;
+      // The button that opened the menu closes it with its own click.
+      const opener = target.closest?.("[aria-haspopup=menu][aria-expanded=true]");
+      if (!opener && !ref.current?.contains(target)) close.current();
+    };
     const onBlur = () => close.current();
     // Capturing, because the canvas stops these events from bubbling.
     window.addEventListener("pointerdown", onOutside, true);
@@ -60,7 +66,7 @@ export function Menu({ label, at, groups, onClose }: Props) {
   }, []);
 
   const onKeyDown = (e: KeyboardEvent) => {
-    const items = [...ref.current!.querySelectorAll<HTMLElement>("[role=menuitem]")];
+    const items = [...ref.current!.querySelectorAll<HTMLElement>("[role^=menuitem]")];
     const current = items.indexOf(document.activeElement as HTMLElement);
     const targets: Record<string, number> = {
       ArrowDown: (current + 1) % items.length,
@@ -92,11 +98,12 @@ export function Menu({ label, at, groups, onClose }: Props) {
         .map((items, i) => (
           <Fragment key={items[0]!.label}>
             {i > 0 && <div role="separator" className="-mx-1 my-1 h-px bg-line" />}
-            {items.map(({ label, icon: Icon, tone, danger, run }) => (
+            {items.map(({ label, icon: Icon, tone, danger, checked, run }) => (
               <button
                 key={label}
                 type="button"
-                role="menuitem"
+                role={checked === undefined ? "menuitem" : "menuitemradio"}
+                aria-checked={checked}
                 tabIndex={-1}
                 onPointerMove={(e) => e.currentTarget.focus({ preventScroll: true })}
                 onClick={() => {
@@ -111,6 +118,7 @@ export function Menu({ label, at, groups, onClose }: Props) {
                   className={tone ? tones[tone] : danger ? "" : "text-muted"}
                 />
                 {label}
+                {checked && <Check size={15} aria-hidden className="ml-auto" />}
               </button>
             ))}
           </Fragment>

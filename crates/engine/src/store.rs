@@ -124,6 +124,7 @@ mod tests {
         let nodes = vec![NodeSpec::new("bitcoind", NodeKind::Bitcoind)];
         let spec = NetworkSpec {
             name: "demo".into(),
+            mine_every: None,
             nodes,
         };
 

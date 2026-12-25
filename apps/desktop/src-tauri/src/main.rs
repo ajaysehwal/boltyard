@@ -5,7 +5,7 @@
 use std::{
     collections::HashMap,
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicU8, Ordering},
     },
 };
@@ -27,7 +27,7 @@ use tokio::sync::{Mutex as AsyncMutex, OnceCell, broadcast::error::RecvError};
 /// succeeds once it is.
 #[derive(Default)]
 struct App {
-    engine: OnceCell<Engine>,
+    engine: OnceCell<Arc<Engine>>,
     logs: Mutex<HashMap<u32, JoinHandle<()>>>,
     terminals: AsyncMutex<HashMap<u32, TerminalInput>>,
     quit: AtomicU8,
@@ -47,7 +47,9 @@ fn message(e: boltyard_core::Error) -> String {
 impl App {
     async fn engine(&self, handle: &AppHandle) -> CommandResult<&Engine> {
         let connect = async || {
-            let engine = Engine::new(&default_home()?).await?;
+            let engine = Arc::new(Engine::new(&default_home()?).await?);
+            let miner = engine.clone();
+            tauri::async_runtime::spawn(async move { miner.auto_mine().await });
             let mut events = engine.subscribe();
             let handle = handle.clone();
             tauri::async_runtime::spawn(async move {
@@ -61,7 +63,8 @@ impl App {
             });
             Ok(engine)
         };
-        self.engine.get_or_try_init(connect).await.map_err(message)
+        let engine = self.engine.get_or_try_init(connect).await;
+        engine.map(|e| &**e).map_err(message)
     }
 
     /// Stops what this app shows as running. Without Docker there is nothing to stop.
@@ -563,6 +566,19 @@ async fn mine(
 }
 
 #[tauri::command]
+async fn set_auto_mine(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    every: Option<u32>,
+) -> CommandResult<()> {
+    app.engine(&handle)
+        .await?
+        .set_auto_mine(&network, every)
+        .map_err(message)
+}
+
+#[tauri::command]
 async fn fund(
     app: State<'_, App>,
     handle: AppHandle,
@@ -893,6 +909,7 @@ fn main() {
             down,
             remove,
             mine,
+            set_auto_mine,
             fund,
             open_channel,
             close_channel,

@@ -24,6 +24,7 @@ built with Rust and Tauri.
 
 - **Visual editor.** Drop nodes onto a canvas and drag between them to open channels.
 - **Node operations.** Mine, fund, invoice, pay, and open or close channels, on any implementation.
+- **Automatic mining.** Get a new block every 30 seconds, every 5 minutes, or at any interval of your own.
 - **Hold invoices.** Keep a payment waiting on an LND node, then settle it or send it back.
 - **Payment routes.** See the way a payment went on the canvas, hop by hop, with amounts and fees.
 - **Terminals and logs.** `lncli`, `lightning-cli` and `bitcoin-cli` work in every node without setup.
@@ -129,6 +130,19 @@ boltyard status demo --json
 
 `boltyard help` lists every command.
 
+### Automatic mining
+
+In the app, open the menu next to **Mine block** and pick an interval. The toolbar counts down to the next block
+while it is on. It is saved with the network and pauses while the network is stopped or the app is closed.
+
+The command line mines for as long as the command runs, for example in the background of a test:
+
+```bash
+boltyard mine demo --every 30s          # or 5m, or 1h, until Ctrl+C
+```
+
+Payments on hold end when enough blocks have passed, and short intervals get there sooner.
+
 ### Templates
 
 A template is a ready-made network. Its nodes have money and open channels, and payments work as soon as it
@@ -197,6 +211,7 @@ Set `BOLTYARD_HOME` to use another folder. Changes apply the next time a node st
 
 ```toml
 name = "demo"
+mine_every = 30   # seconds, optional
 
 [[node]]
 name = "bitcoind"

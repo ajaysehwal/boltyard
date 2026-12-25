@@ -2,6 +2,7 @@
 //!
 //! The CLI and the desktop app are both thin layers over [`Engine`].
 
+mod automine;
 mod hold;
 mod lnc;
 mod memory;
@@ -35,7 +36,7 @@ use futures_util::{
     future::{join_all, try_join_all},
 };
 use tokio::{
-    sync::{Mutex, OwnedMutexGuard, broadcast, watch},
+    sync::{Mutex, Notify, OwnedMutexGuard, broadcast, watch},
     time::{Instant, sleep, timeout, timeout_at},
 };
 
@@ -81,6 +82,9 @@ pub struct Engine {
     reachable: Mutex<HashSet<String>>,
     /// Held while containers of a network are created or removed, one entry per network.
     changing: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    auto_mine_schedule: std::sync::Mutex<automine::Schedule>,
+    /// Wakes [`Engine::auto_mine`] up when an interval was changed.
+    auto_mine_changed: Notify,
     shutting_down: watch::Sender<bool>,
 }
 
@@ -188,6 +192,8 @@ impl Engine {
             connections: Mutex::default(),
             reachable: Mutex::default(),
             changing: Mutex::default(),
+            auto_mine_schedule: std::sync::Mutex::default(),
+            auto_mine_changed: Notify::new(),
             shutting_down: watch::Sender::new(false),
         })
     }
@@ -199,14 +205,17 @@ impl Engine {
     /// Waits for other changes to the network's containers to finish, so that adding several nodes
     /// in a row never creates the same container twice.
     async fn change(&self, network: &str) -> OwnedMutexGuard<()> {
-        let lock = self
-            .changing
-            .lock()
-            .await
-            .entry(network.into())
-            .or_default()
-            .clone();
-        lock.lock_owned().await
+        self.change_lock(network).await.lock_owned().await
+    }
+
+    /// Like [`Engine::change`], but gives up when a change is being made right now.
+    async fn try_change(&self, network: &str) -> Option<OwnedMutexGuard<()>> {
+        self.change_lock(network).await.try_lock_owned().ok()
+    }
+
+    async fn change_lock(&self, network: &str) -> Arc<Mutex<()>> {
+        let mut changing = self.changing.lock().await;
+        changing.entry(network.into()).or_default().clone()
     }
 
     fn emit(&self, network: &str, node: &str, status: NodeStatus) {
@@ -1128,6 +1137,8 @@ impl Engine {
         self.memory.complete(network, &mut nodes);
         Ok(NetworkState {
             name: spec.name,
+            mine_every: spec.mine_every,
+            next_block_at: self.next_block_at(network),
             nodes,
         })
     }

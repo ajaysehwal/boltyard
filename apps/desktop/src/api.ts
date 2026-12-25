@@ -60,6 +60,9 @@ export const api = {
   down: (network: string) => invoke<void>("down", { network }),
   remove: (network: string) => invoke<void>("remove", { network }),
   mine: (network: string, blocks: number) => invoke<number>("mine", { network, blocks }),
+  /** Mines a block again and again, `every` so many seconds, or stops with `null`. */
+  setAutoMine: (network: string, every: number | null) =>
+    invoke<void>("set_auto_mine", { network, every }),
   fund: (network: string, node: string, sats: number) =>
     invoke<void>("fund", { network, node, sats }),
   openChannel: (network: string, from: string, to: string, sats: number) =>
