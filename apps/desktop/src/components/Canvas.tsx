@@ -17,7 +17,7 @@ import {
   type ReactFlowInstance,
   useNodesState,
 } from "@xyflow/react";
-import { Globe, LayoutGrid, Plus, Tag } from "lucide-react";
+import { Globe, LayoutGrid, Tag } from "lucide-react";
 import {
   createContext,
   memo,
@@ -53,6 +53,7 @@ import {
   nearestEnds,
   type Opening,
   type Position,
+  type Room,
   type Side,
   withOpening,
 } from "../graph";
@@ -64,7 +65,15 @@ import { TorIcon } from "./TorIcon";
 
 type NodeCardType = Node<{ state: NodeState; card: Card; faded: boolean }, "card">;
 type ChannelEdgeType = Edge<
-  { link: Link; ends: Ends; label: number; flow?: Flow; faded: boolean; named: boolean },
+  {
+    link: Link;
+    ends: Ends;
+    rooms: Record<keyof Ends, Room>;
+    label: number;
+    flow?: Flow;
+    faded: boolean;
+    named: boolean;
+  },
   "channel"
 >;
 
@@ -75,9 +84,11 @@ const Events = createContext<Pick<Props, "onSelect" | "onMenu">>({
 });
 
 const HANDLE = 10;
-/** The whole card takes a new channel, so nobody has to aim at a dot. */
-const ANYWHERE = "card";
 const sides = ["left", "right"] as const;
+/** Half of a card and some space beside it, from where a new channel lands on the free port there. */
+const AROUND = 24;
+const landing = { left: "land-left", right: "land-right" } as const;
+const sideOf = (handle: string): Side => (handle.endsWith("left") ? "left" : "right");
 
 /** Every port of a card. React Flow needs them before the card is drawn for the first time. */
 const handlesOf = ({ height, ports, free }: Card) => [
@@ -92,15 +103,15 @@ const handlesOf = ({ height, ports, free }: Card) => [
       height: HANDLE,
     }),
   ),
-  {
-    id: ANYWHERE,
+  ...sides.map((side) => ({
+    id: landing[side],
     type: "source" as const,
-    position: HandlePosition.Top,
-    x: 0,
+    position: side as HandlePosition,
+    x: side === "right" ? CARD.width / 2 : -AROUND,
     y: 0,
-    width: CARD.width,
+    width: CARD.width / 2 + AROUND,
     height,
-  },
+  })),
 ];
 
 /** The colour of a channel, on its line and its ports. */
@@ -113,16 +124,9 @@ const colors = {
 const NodeCard = memo(({ data: { state, card, faded }, selected }: NodeProps<NodeCardType>) => {
   const { name, kind, status } = state;
   const lightning = kind !== "bitcoind";
-  /** The half of the card the pointer is on, where a new channel is offered. */
-  const [side, setSide] = useState<Side>();
   return (
     <div
       style={{ width: CARD.width, height: card.height }}
-      onPointerMove={(e) => {
-        const { left, width } = e.currentTarget.getBoundingClientRect();
-        setSide(e.clientX < left + width / 2 ? "left" : "right");
-      }}
-      onPointerLeave={() => setSide(undefined)}
       className={`rounded-xl border bg-surface transition-[border-color,box-shadow,opacity] ${faded ? "opacity-40" : ""} ${selected ? "border-accent ring-3 ring-accent/20" : "border-line-strong shadow-sm hover:shadow-md"} ${status === "stopped" ? "text-muted" : ""}`}
     >
       <div className="flex h-11 items-center gap-2.5 px-4">
@@ -148,6 +152,20 @@ const NodeCard = memo(({ data: { state, card, faded }, selected }: NodeProps<Nod
         <dt className="text-muted">On-chain</dt>
         <dd className="text-right">{sats(state.balance.onchain_sat)}</dd>
       </dl>
+      {status === "running" &&
+        lightning &&
+        sides.map((side) => (
+          <Handle
+            key={side}
+            id={landing[side]}
+            type="source"
+            position={side as HandlePosition}
+            isConnectableStart={false}
+            aria-hidden
+            className="landing"
+            style={{ [side]: -AROUND, width: CARD.width / 2 + AROUND }}
+          />
+        ))}
       {card.ports.map((port) => (
         <Handle
           key={port.id}
@@ -160,36 +178,20 @@ const NodeCard = memo(({ data: { state, card, faded }, selected }: NodeProps<Nod
           style={{ top: port.y, color: colors[port.state] }}
         />
       ))}
-      {lightning && (
-        <>
-          {sides.map((here) => (
-            <Handle
-              key={here}
-              id={here}
-              type="source"
-              position={here as HandlePosition}
-              isConnectable={status === "running"}
-              title="Drag to another node to open a channel"
-              aria-label="Drag to open a channel"
-              className={
-                status === "running" ? `free ${here === side ? "offered" : ""}` : "invisible"
-              }
-              style={{ top: card.free[here] }}
-            >
-              <Plus size={12} strokeWidth={3} aria-hidden />
-            </Handle>
-          ))}
+      {lightning &&
+        sides.map((side) => (
           <Handle
-            id={ANYWHERE}
+            key={side}
+            id={side}
             type="source"
-            position={HandlePosition.Top}
+            position={side as HandlePosition}
             isConnectable={status === "running"}
-            isConnectableStart={false}
-            aria-hidden
-            className="anywhere"
+            title="Drag to a dot on another node to open a channel"
+            aria-label="Drag to open a channel"
+            className={status === "running" ? "free" : "invisible"}
+            style={{ top: card.free[side] }}
           />
-        </>
-      )}
+        ))}
     </div>
   );
 });
@@ -208,11 +210,11 @@ const ChannelEdge = memo(
     const { onSelect, onMenu } = useContext(Events);
     const [hovered, setHovered] = useState(false);
     if (!data) return null;
-    const { link, ends, label, flow, faded, named } = data;
+    const { link, ends, rooms, label, flow, faded, named } = data;
     const { channel, from, to, opening } = link;
     const start = { x: edgeOf(sourceX, ends.from), y: sourceY };
     const end = { x: edgeOf(targetX, ends.to), y: targetY };
-    const { path, at } = curve(start, end, ends);
+    const { path, at } = curve(start, end, ends, rooms);
     const middle = at(label);
     const hover = {
       onPointerEnter: () => setHovered(true),
@@ -322,31 +324,34 @@ const ChannelEdge = memo(
   },
 );
 
-/** Follows the pointer while a channel is dragged, and settles on the card below it. */
+/** Follows the pointer while a channel is dragged, and lands on the free port it is near. */
 function NewChannel({
   fromX,
   fromY,
   fromPosition,
   toX,
   toY,
+  fromNode,
   toNode,
-}: ConnectionLineComponentProps) {
+  toHandle,
+  connectionStatus,
+}: ConnectionLineComponentProps<NodeCardType>) {
   const side = fromPosition as Side;
-  const from = { x: edgeOf(fromX, side), y: fromY };
-  const card = toNode?.internals.positionAbsolute;
-  const height = toNode?.measured.height ?? CARD.height;
-  const to: Side = card
-    ? nearestEnds({ x: from.x - (side === "right" ? CARD.width : 0), y: 0 }, card).to
-    : toX > from.x
-      ? "left"
-      : "right";
-  const { path } = curve(
-    from,
-    card
-      ? { x: card.x + (to === "right" ? CARD.width : 0), y: card.y + height / 2 }
-      : { x: toX, y: toY },
-    { from: side, to },
-  );
+  const from = { x: fromX, y: fromY };
+  const lands = connectionStatus === "valid" && toNode && toHandle?.id;
+  const to = lands ? sideOf(lands) : toX > from.x ? "left" : "right";
+  const end = { x: toX, y: toY };
+  if (lands) {
+    const { x, y } = toNode.internals.positionAbsolute;
+    end.x = x + (to === "right" ? CARD.width : 0);
+    end.y = y + toNode.data.card.free[to];
+  }
+  const roomOf = ({ data: { card } }: typeof fromNode, at: Side): Room => ({
+    above: card.free[at],
+    below: card.height - card.free[at],
+  });
+  const rooms = lands ? { from: roomOf(fromNode, side), to: roomOf(toNode, to) } : undefined;
+  const { path } = curve(from, end, { from: side, to }, rooms);
   return (
     <path
       d={path}
@@ -354,7 +359,7 @@ function NewChannel({
       stroke="var(--accent)"
       strokeWidth={2.5}
       strokeLinecap="round"
-      strokeDasharray={card ? undefined : "6 6"}
+      strokeDasharray={lands ? undefined : "6 6"}
     />
   );
 }
@@ -556,6 +561,7 @@ export function Canvas({
           data: {
             link,
             ends,
+            rooms: drawing.rooms.get(link.id)!,
             label: drawing.labels.get(link.id)!,
             flow,
             named: amounts || attached,
@@ -602,6 +608,8 @@ export function Canvas({
         ref={frameRef}
         className={connecting ? "connecting" : undefined}
         connectionLineComponent={NewChannel}
+        connectionRadius={0}
+        connectOnClick={false}
         isValidConnection={({ source, target }) => source !== target}
         onConnectStart={() => setConnecting(true)}
         onConnectEnd={() => setConnecting(false)}
@@ -634,12 +642,8 @@ export function Canvas({
         onPaneClick={() => onSelect(undefined)}
         onConnect={({ source, target, sourceHandle, targetHandle }: Connection) => {
           if (source === target) return;
-          const from = sourceHandle as Side;
-          const to =
-            targetHandle === ANYWHERE
-              ? nearestEnds(spots[source]!, spots[target]!).to
-              : (targetHandle as Side);
-          setEnds((all) => ({ ...all, [plan(source, target)]: { from, to } }));
+          const ends = { from: sideOf(sourceHandle!), to: sideOf(targetHandle!) };
+          setEnds((all) => ({ ...all, [plan(source, target)]: ends }));
           onConnect(source, target);
         }}
         deleteKeyCode={null}
@@ -665,7 +669,7 @@ export function Canvas({
         </Controls>
         {!channels.length && ready.length > 1 && (
           <Panel position="bottom-center" className="pointer-events-none text-muted">
-            Drag from the edge of one node to another to open a channel.
+            Drag from a dot on one node to a dot on another to open a channel.
           </Panel>
         )}
       </ReactFlow>

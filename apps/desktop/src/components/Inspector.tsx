@@ -180,7 +180,7 @@ function Info({ node, links, onChannel }: Pick<InspectorProps, "node" | "links" 
             </ul>
           ) : (
             <p className="text-muted">
-              No channels yet. Drag from this node to another to open one.
+              No channels yet. Drag from a dot on this node to one on another.
             </p>
           )}
         </Section>
