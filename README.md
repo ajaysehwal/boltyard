@@ -10,8 +10,8 @@
 </div>
 
 **Lightweight, fast Lightning networks for local development and testing.** Boltyard runs real Bitcoin
-Core, LND and Core Lightning nodes in Docker on regtest, and controls them from a desktop app or a
-scriptable command line. It is a modern alternative to [Polar](https://github.com/jamaljsr/polar),
+Core, LND, Core Lightning and Lightning Terminal nodes in Docker on regtest, and controls them from a
+desktop app or a scriptable command line. It is a modern alternative to [Polar](https://github.com/jamaljsr/polar),
 built with Rust and Tauri.
 
 <img alt="A network of three Lightning nodes and Bitcoin Core, next to the ways to connect to one of the nodes" src="docs/overview.webp">
@@ -26,12 +26,12 @@ built with Rust and Tauri.
 - **Channels on the canvas.** Each has a connection of its own. Point at one for its balance, or right-click it to pay or close.
 - **Node operations.** Mine, fund, invoice, pay, and open or close channels, on any implementation.
 - **Automatic mining.** Get a new block every 30 seconds, every 5 minutes, or at any interval of your own.
-- **Hold invoices.** Keep a payment waiting on an LND node, then settle it or send it back.
+- **Hold invoices.** Keep a payment waiting on an LND or Lightning Terminal node, then settle it or send it back.
 - **Payment routes.** See the way a payment went on the canvas, hop by hop, with amounts and fees.
-- **Terminals and logs.** `lncli`, `lightning-cli` and `bitcoin-cli` work in every node without setup.
+- **Terminals and logs.** `lncli`, `litcli`, `lightning-cli` and `bitcoin-cli` work in every node without setup.
 - **Any version.** Run any published tag of the official images, or an image of your own, per node.
 - **Remote access.** Reach a node from a phone through a Cloudflare tunnel or a Tor onion service.
-- **Lightning Node Connect.** Pair apps with an LND node by a phrase, and revoke each one on its own.
+- **Lightning Node Connect.** Pair apps with a node by a phrase, and revoke each one on its own.
 - **Templates.** Start with a ready-made network that has money and open channels, such as a shop with customers.
 - **Snapshots.** Save a whole network, with its channels and balances, and go back to it for every test.
 - **Export and import.** Move a whole network to another computer as one file, bring one over from Polar, or duplicate it.
@@ -44,8 +44,9 @@ built with Rust and Tauri.
 | Bitcoin Core | Yes | Yes | RPC `18443`, ZMQ `28334` `28335` |
 | LND | Yes | Yes | P2P `9735`, REST `8080`, gRPC `10009` |
 | Core Lightning | Yes | Yes | P2P `9735`, REST `3010`, gRPC `9736` |
+| Lightning Terminal | Yes | Yes | The ports of LND, web `8443` (HTTPS) and `8444` (HTTP) |
 | LDK Server | On hold | Yes | |
-| Lightning Terminal, LNDhub | Planned | Planned | |
+| LNDhub | Planned | Planned | |
 
 Each port is published on `127.0.0.1` under the same number, or the next free one: the first LND node
 gets `8080` for REST and the second `8081`. A node keeps its ports, also while it is stopped. If another
@@ -134,6 +135,19 @@ boltyard status demo --json
 
 `boltyard help` lists every command.
 
+### Lightning Terminal
+
+A Lightning Terminal node is an LND node with Lightning Labs' web interface and Taproot Assets, all in one
+container. Everything that works with LND works with it too.
+
+```bash
+boltyard new demo --lnd 1 --litd 1      # or: boltyard add-node demo litd
+boltyard up demo
+```
+
+`litcli`, `lncli` and `tapcli` work in the node's terminal. Loop and Pool are off, because they need servers
+that do not exist on regtest.
+
 ### Automatic mining
 
 In the app, open the menu next to **Mine block** and pick an interval. The toolbar counts down to the next block
@@ -214,7 +228,8 @@ In the app, right-click a network and choose **Export** or **Duplicate**. The im
 - A network and its copy have the same keys, so only one of the two can run at a time. Running both could
   make their nodes close channels over the difference.
 - An import never replaces a network, and nothing is left of one that fails or is cancelled. Tor and Lightning
-  Node Connect are off afterwards, until you turn them on.
+  Node Connect are off afterwards, until you turn them on. Apps paired with the original are left out,
+  so that they cannot use the copy.
 - Files from others can choose Docker images and arguments for their nodes. The import points that out, so look
   at it before you start such a network.
 - Snapshots are not part of an export.
@@ -271,13 +286,13 @@ args = ["--debuglevel=debug"]
 
 | Key | Meaning |
 | --- | --- |
-| `kind` | `bitcoind`, `lnd`, `cln` or `ldk-server` |
+| `kind` | `bitcoind`, `lnd`, `cln`, `litd` or `ldk-server` |
 | `version` | Tag of the official image |
 | `image` | Full image name, to run a build of your own instead |
 | `args` | Arguments added to the node's command line |
 | `env` | Environment variables |
-| `tor` | Whether the node uses Tor. LND and Core Lightning only |
-| `lnc` | Whether apps can use Lightning Node Connect. LND only |
+| `tor` | Whether the node uses Tor. Not for `bitcoind` and `ldk-server` |
+| `lnc` | Whether apps can use Lightning Node Connect. LND only, because it is always on in Lightning Terminal |
 
 ## Remote access
 
@@ -307,8 +322,8 @@ still connect to each other directly, so this tests Tor support but does not mak
 
 ### Lightning Node Connect
 
-Apps built with [`lnc-web`](https://github.com/lightninglabs/lnc-web) connect to an LND node with a
-pairing phrase instead of an address, a certificate and a macaroon. The **Connect** tab lists the sessions
+Apps built with [`lnc-web`](https://github.com/lightninglabs/lnc-web) connect to an LND or Lightning
+Terminal node with a pairing phrase instead of an address, a certificate and a macaroon. The **Connect** tab lists the sessions
 of a node, also those that have ended, and creates and revokes them. So does the command line:
 
 ```sh
@@ -322,8 +337,9 @@ boltyard lnc-revoke demo alice <id>
 - Apps and nodes meet at a mailbox server, which passes on encrypted messages. That is Lightning Labs'
   `mailbox.terminal.lightning.today:443`, so both sides need internet access. To use another, add
   `--mailbox host:port`. Browsers only accept one with a trusted certificate.
-- Lightning Terminal runs next to the node and uses about 30 MB of memory. Its image, about 300 MB, is
-  downloaded the first time. Turning this on or off restarts the node.
+- For an LND node, Lightning Terminal runs next to it and uses about 30 MB of memory. Its image, about
+  300 MB, is downloaded the first time. Turning this on or off restarts the node.
+- Lightning Terminal nodes have this built in, so there is nothing to turn on.
 
 ## Architecture
 
@@ -355,11 +371,13 @@ Polar is mature and does more. Boltyard focuses on being small, quick and script
 | Download, macOS on Apple silicon | 5.7 MB | 94 MB |
 | Built with | Tauri 2, Rust | Electron 13 |
 | Bitcoin Core, LND, Core Lightning | Yes | Yes |
-| Eclair, Lightning Terminal, Taproot Assets | No | Yes |
+| Lightning Terminal | Yes | Yes |
+| Taproot Assets | In the terminal of a Lightning Terminal node | Yes |
+| Eclair | No | Yes |
 | LDK Server | Command line | No |
 | Node images | Official, any published tag | Polar's own, a list per release, or custom |
 | Public address for a phone | Built in | No |
-| Tor for LND and Core Lightning | Built in | Not built in |
+| Tor for Lightning nodes | Built in | Not built in |
 | Command line | Yes | No |
 | Control by AI agents | Through the command line | MCP server |
 | Node ports open to | This computer only | All network interfaces |
@@ -374,11 +392,14 @@ Polar is mature and does more. Boltyard focuses on being small, quick and script
 
 - **Closing channels between LND and Core Lightning.** When LND closes a channel that Core Lightning
   opened, the two stall. Close it from the Core Lightning side, as the app always does.
-- **Hold invoices.** Only LND nodes can create them, because Core Lightning needs a plugin that its image
-  does not include. Any node can pay them. Those created by other software can only be cancelled here.
+- **Hold invoices.** Only LND and Lightning Terminal nodes can create them, because Core Lightning needs a
+  plugin that its image does not include. Any node can pay them. Those created by other software can only
+  be cancelled here.
 - **Payment routes.** LND reports payments it passed on up to 15 seconds later, so a route can appear in
   steps. Routes need every node on the way to be running, and LDK Server does not report its part yet.
 - **Core Lightning gRPC.** It needs client certificates, which the app does not show yet. REST works.
+- **Older Lightning Terminal.** Versions with an LND that does not know Bitcoin Core 31 yet, such as
+  `v0.13.0-alpha`, stop at once. Pick an older Bitcoin Core for them, just as for that LND by itself.
 - **Downgrades.** Moving a node to an older version can fail, because nodes upgrade their database.
 - **Payments right after opening a channel.** Nodes learn about each other's channels a few seconds
   later, so a routed payment sent at once can fail.

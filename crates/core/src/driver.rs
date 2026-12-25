@@ -69,7 +69,7 @@ pub trait Driver: Send + Sync {
 }
 
 fn no_hold_invoices() -> Error {
-    Error::invalid("only LND nodes can create hold invoices")
+    Error::invalid("only LND and Lightning Terminal nodes can create hold invoices")
 }
 
 /// The operations every Lightning node supports, whatever its implementation.

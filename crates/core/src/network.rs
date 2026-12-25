@@ -16,6 +16,8 @@ pub enum NodeKind {
     Lnd,
     Cln,
     LdkServer,
+    /// Lightning Terminal, which runs an LND node of its own.
+    Litd,
 }
 
 impl NodeKind {
@@ -87,6 +89,11 @@ impl NodeSpec {
         }
     }
 
+    /// Whether apps can connect with a pairing phrase, because of its settings or its kind.
+    pub fn has_lnc(&self) -> bool {
+        self.lnc || self.kind == NodeKind::Litd
+    }
+
     pub fn volume(&self) -> &str {
         self.volume.as_deref().unwrap_or(&self.name)
     }
@@ -143,9 +150,15 @@ impl NetworkSpec {
                     node.name
                 )));
             }
-            if node.tor && !matches!(node.kind, NodeKind::Lnd | NodeKind::Cln) {
+            if node.tor && !matches!(node.kind, NodeKind::Lnd | NodeKind::Cln | NodeKind::Litd) {
                 return Err(Error::invalid(format!(
-                    "`{}` cannot use Tor, only LND and Core Lightning can",
+                    "`{}` cannot use Tor, only LND, Core Lightning and Lightning Terminal can",
+                    node.name
+                )));
+            }
+            if node.lnc && node.kind == NodeKind::Litd {
+                return Err(Error::invalid(format!(
+                    "Lightning Node Connect is always on in `{}`, so remove `lnc`",
                     node.name
                 )));
             }
@@ -416,10 +429,10 @@ mod tests {
             spec(vec![bitcoind, node]).validate().is_ok()
         };
         let tor = |kind| valid(kind, |n| n.tor = true);
-        assert!(tor(NodeKind::Lnd) && tor(NodeKind::Cln));
+        assert!(tor(NodeKind::Lnd) && tor(NodeKind::Cln) && tor(NodeKind::Litd));
         assert!(!tor(NodeKind::LdkServer));
         let lnc = |kind| valid(kind, |n| n.lnc = true);
         assert!(lnc(NodeKind::Lnd));
-        assert!(!lnc(NodeKind::Cln) && !lnc(NodeKind::LdkServer));
+        assert!(!lnc(NodeKind::Cln) && !lnc(NodeKind::LdkServer) && !lnc(NodeKind::Litd));
     }
 }

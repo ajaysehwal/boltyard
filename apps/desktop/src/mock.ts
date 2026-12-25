@@ -33,6 +33,19 @@ const macaroon = {
 const walletLink = (host: string) =>
   `lndconnect://${host}?macaroon=AgEDbG5kAvgBAwoQ${base64("macaroon", 180)}`;
 
+const versions: Record<NodeKind, string> = {
+  bitcoind: "31.3",
+  lnd: "v0.22.0-beta",
+  cln: "v26.12.1",
+  litd: "v0.18.0",
+  "ldk-server": "e355309",
+};
+
+const ports: { [kind in NodeKind]?: Record<number, number> } = {
+  bitcoind: { 18443: 50001 },
+  litd: { 9735: 50010, 8080: 50012, 8443: 50013, 8444: 50014, 10009: 50011 },
+};
+
 const node = (
   name: string,
   kind: NodeKind,
@@ -41,24 +54,23 @@ const node = (
 ): NetworkState["nodes"][number] => ({
   name,
   kind,
-  version: { bitcoind: "31.3", lnd: "v0.22.0-beta", cln: "v26.12.1", "ldk-server": "e355309" }[
-    kind
-  ],
+  version: versions[kind],
   status: "running",
   error: null,
-  ports: kind === "bitcoind" ? { 18443: 50001 } : { 9735: 50010, 8080: 50012, 10009: 50011 },
+  ports: ports[kind] ?? { 9735: 50010, 8080: 50012, 10009: 50011 },
   tunnel: false,
   tor: false,
-  lnc: false,
+  lnc: kind === "litd",
   capabilities:
     kind === "bitcoind"
       ? null
       : {
           bolt12: false,
           splicing: false,
-          hold_invoices: kind === "lnd",
+          hold_invoices: kind !== "cln",
           remote_port: 8080,
-          lnc: kind === "lnd",
+          lnc: kind !== "cln",
+          lnc_built_in: kind === "litd",
         },
   info:
     kind === "bitcoind"
@@ -103,6 +115,7 @@ const nodes = count
       node("alice", "lnd", 870_000, 8_500_000),
       node("bob", "lnd", 750_000),
       node("carol", "cln", 1_880_000, 8_000_000),
+      node("dave", "litd", 400_000),
       node("bitcoind", "bitcoind", 0, 215_000_000_000),
     ];
 if (!count) {
@@ -111,6 +124,7 @@ if (!count) {
     open("b", "carol", 500_000, 120_000),
   );
   nodes[2]!.channels.push(open("c", "bob", 2_000_000, 1_500_000));
+  nodes[3]!.channels.push(open("d", "carol", 1_000_000, 400_000));
 }
 
 const hop = (channel: string, from: string, to: string, amount_msat: number) => ({
@@ -261,7 +275,7 @@ async function setUp(
 }
 
 let networks = [
-  { name: "demo", nodes: 4, running: 4, error: null },
+  { name: "demo", nodes: 5, running: 5, error: null },
   { name: "staging", nodes: 4, running: 0, error: null },
 ];
 
@@ -442,7 +456,7 @@ mockIPC(
     const spec = (name: string, kind: NodeKind) => ({
       name,
       kind,
-      version: kind === "lnd" ? "v0.22.0-beta" : kind === "cln" ? "v26.12.1" : "31.3",
+      version: versions[kind],
       tor: false,
       lnc: false,
       args: [],
@@ -553,6 +567,12 @@ mockIPC(
           repository: "elementsproject/lightningd",
           version: "v26.12.1",
           default_version: "v26.12.1",
+        },
+        {
+          kind: "litd",
+          repository: "lightninglabs/lightning-terminal",
+          version: "v0.18.0",
+          default_version: "v0.18.0",
         },
       ];
     if (cmd === "available_versions")

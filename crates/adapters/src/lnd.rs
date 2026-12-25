@@ -8,7 +8,7 @@ use base64::{
 use boltyard_core::{
     Balance, Capabilities, Channel, ChannelState, ContainerSpec, Credential, Driver, Error,
     Forward, HoldInvoice, HoldStatus, Hop, Invoice, LightningNode, NodeAccess, NodeContext,
-    NodeInfo, Payment, Result, SentPayment,
+    NodeInfo, NodeSpec, Payment, Result, SentPayment,
 };
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -36,73 +36,18 @@ impl Driver for Lnd {
             hold_invoices: true,
             remote_port: Some(REST_PORT),
             lnc: true,
+            lnc_built_in: false,
         }
     }
 
     fn container(&self, ctx: &NodeContext<'_>) -> ContainerSpec {
-        let NodeContext {
-            spec,
-            bitcoind_host,
-            tor,
-        } = ctx;
-        let mut cmd: Vec<String> = [
-            "--bitcoin.regtest",
-            "--bitcoin.node=bitcoind",
-            // Creates and unlocks a wallet automatically. Only acceptable because this is regtest.
-            "--noseedbackup",
-            "--accept-keysend",
-            "--debuglevel=info",
-            // Announce channels right away instead of batching for 90 seconds.
-            "--trickledelay=500",
-            // Looking for more peers connects again to ones it already has, which takes their channels
-            // offline for a moment.
-            "--nobootstrap",
-        ]
-        .map(String::from)
-        .into();
-        cmd.extend([
-            format!("--alias={}", spec.name),
-            format!("--tlsextradomain={}", spec.name),
-            format!("--listen=0.0.0.0:{P2P_PORT}"),
-            format!("--rpclisten=0.0.0.0:{GRPC_PORT}"),
-            format!("--restlisten=0.0.0.0:{REST_PORT}"),
-            format!("--bitcoind.rpchost={bitcoind_host}:{}", bitcoind::RPC_PORT),
-            format!("--bitcoind.rpcuser={}", bitcoind::RPC_USER),
-            format!("--bitcoind.rpcpass={}", bitcoind::RPC_PASSWORD),
-            format!(
-                "--bitcoind.zmqpubrawblock=tcp://{bitcoind_host}:{}",
-                bitcoind::ZMQ_BLOCK_PORT
-            ),
-            format!(
-                "--bitcoind.zmqpubrawtx=tcp://{bitcoind_host}:{}",
-                bitcoind::ZMQ_TX_PORT
-            ),
-        ]);
-        match tor {
-            // LND looks every host name up through Tor, which does not know this network's names.
-            // It announces its onion address instead.
-            Some(tor) => cmd.extend([
-                "--tor.active".into(),
-                "--tor.v3".into(),
-                "--tor.skip-proxy-for-clearnet-targets".into(),
-                format!("--tor.socks={}:{}", tor.host, tor.socks_port),
-                format!("--tor.control={}:{}", tor.host, tor.control_port),
-                format!("--tor.password={}", tor.password),
-            ]),
-            None => cmd.push(format!("--externalip={}:{P2P_PORT}", spec.name)),
-        }
-        if spec.lnc {
+        let mut cmd = options(ctx);
+        if ctx.spec.lnc {
             // Lightning Terminal needs this to limit what each app can do.
             cmd.push("--rpcmiddleware.enable".into());
         }
-        cmd.extend(spec.args.iter().cloned());
-        ContainerSpec {
-            image: crate::image(spec),
-            cmd,
-            env: spec.env.clone(),
-            ports: vec![P2P_PORT, REST_PORT, GRPC_PORT],
-            data_dir: DATA_DIR.into(),
-        }
+        cmd.extend(ctx.spec.args.iter().cloned());
+        container(ctx.spec, cmd)
     }
 
     async fn connect(&self, name: &str, access: &dyn NodeAccess) -> Result<Arc<dyn LightningNode>> {
@@ -172,6 +117,72 @@ pub async fn unless_syncing<T, F: Future<Output = Result<T>>>(
             }
             other => return other,
         }
+    }
+}
+
+/// How LND has to be set up, whether it runs on its own or inside Lightning Terminal.
+pub fn options(ctx: &NodeContext<'_>) -> Vec<String> {
+    let NodeContext {
+        spec,
+        bitcoind_host,
+        tor,
+    } = ctx;
+    let mut options: Vec<String> = [
+        "--bitcoin.regtest",
+        "--bitcoin.node=bitcoind",
+        // Creates and unlocks a wallet automatically. Only acceptable because this is regtest.
+        "--noseedbackup",
+        "--accept-keysend",
+        "--debuglevel=info",
+        // Announce channels right away instead of batching for 90 seconds.
+        "--trickledelay=500",
+        // Looking for more peers connects again to ones it already has, which takes their channels
+        // offline for a moment.
+        "--nobootstrap",
+    ]
+    .map(String::from)
+    .into();
+    options.extend([
+        format!("--alias={}", spec.name),
+        format!("--tlsextradomain={}", spec.name),
+        format!("--listen=0.0.0.0:{P2P_PORT}"),
+        format!("--rpclisten=0.0.0.0:{GRPC_PORT}"),
+        format!("--restlisten=0.0.0.0:{REST_PORT}"),
+        format!("--bitcoind.rpchost={bitcoind_host}:{}", bitcoind::RPC_PORT),
+        format!("--bitcoind.rpcuser={}", bitcoind::RPC_USER),
+        format!("--bitcoind.rpcpass={}", bitcoind::RPC_PASSWORD),
+        format!(
+            "--bitcoind.zmqpubrawblock=tcp://{bitcoind_host}:{}",
+            bitcoind::ZMQ_BLOCK_PORT
+        ),
+        format!(
+            "--bitcoind.zmqpubrawtx=tcp://{bitcoind_host}:{}",
+            bitcoind::ZMQ_TX_PORT
+        ),
+    ]);
+    match tor {
+        // LND looks every host name up through Tor, which does not know this network's names.
+        // It announces its onion address instead.
+        Some(tor) => options.extend([
+            "--tor.active".into(),
+            "--tor.v3".into(),
+            "--tor.skip-proxy-for-clearnet-targets".into(),
+            format!("--tor.socks={}:{}", tor.host, tor.socks_port),
+            format!("--tor.control={}:{}", tor.host, tor.control_port),
+            format!("--tor.password={}", tor.password),
+        ]),
+        None => options.push(format!("--externalip={}:{P2P_PORT}", spec.name)),
+    }
+    options
+}
+
+pub fn container(spec: &NodeSpec, cmd: Vec<String>) -> ContainerSpec {
+    ContainerSpec {
+        image: crate::image(spec),
+        cmd,
+        env: spec.env.clone(),
+        ports: vec![P2P_PORT, REST_PORT, GRPC_PORT],
+        data_dir: DATA_DIR.into(),
     }
 }
 

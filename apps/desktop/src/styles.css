@@ -22,6 +22,7 @@
   --bitcoin: light-dark(#b85c00, #f2a24b);
   --lnd: light-dark(#6d4bd1, #a78bfa);
   --cln: light-dark(#0b7a80, #4fc4c9);
+  --litd: light-dark(#56720f, #b4cf5a);
   --ldk: light-dark(#a8326b, #ee86b7);
 }
 [data-accent="blue"] {
@@ -60,6 +61,7 @@
   --color-bitcoin: var(--bitcoin);
   --color-lnd: var(--lnd);
   --color-cln: var(--cln);
+  --color-litd: var(--litd);
   --color-ldk: var(--ldk);
   --color-ok: var(--ok);
   --color-warn: var(--warn);

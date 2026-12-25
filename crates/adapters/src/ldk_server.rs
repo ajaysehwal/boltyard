@@ -39,6 +39,7 @@ impl Driver for LdkServer {
             hold_invoices: false,
             remote_port: None,
             lnc: false,
+            lnc_built_in: false,
         }
     }
 

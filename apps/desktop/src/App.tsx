@@ -902,7 +902,12 @@ function Workspace({
         />
       )}
       {dialog?.type === "lnc" ? (
-        <LncDialog network={name} node={dialog.node} onClose={() => setDialog(undefined)} />
+        <LncDialog
+          network={name}
+          node={dialog.node}
+          builtIn={nodes.find((n) => n.name === dialog.node)?.capabilities?.lnc_built_in}
+          onClose={() => setDialog(undefined)}
+        />
       ) : dialog?.type === "remove" ? (
         <RemoveNodeDialog network={name} node={dialog.node} onClose={() => setDialog(undefined)} />
       ) : dialog?.type === "rename" ? (

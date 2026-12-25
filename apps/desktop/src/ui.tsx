@@ -33,11 +33,12 @@ export const kinds: Record<NodeKind, { label: string; short: string; color: stri
   bitcoind: { label: "Bitcoin Core", short: "BTC", color: "text-bitcoin" },
   lnd: { label: "LND", short: "LND", color: "text-lnd" },
   cln: { label: "Core Lightning", short: "CLN", color: "text-cln" },
+  litd: { label: "Lightning Terminal", short: "LIT", color: "text-litd" },
   "ldk-server": { label: "LDK Server", short: "LDK", color: "text-ldk" },
 };
 
 /** What the app offers for new nodes. LDK Server is on hold here; the engine still supports it. */
-export const offered = ["lnd", "cln"] as const satisfies NodeKind[];
+export const offered = ["lnd", "cln", "litd"] as const satisfies NodeKind[];
 
 /** Names an implementation in its own colour, so kinds can be told apart at a glance. */
 export function KindMark({ kind }: { kind: NodeKind }) {

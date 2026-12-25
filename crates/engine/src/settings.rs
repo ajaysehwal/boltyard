@@ -10,10 +10,11 @@ use boltyard_core::{Error, NodeKind, Result, validate_tag};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-const KINDS: [NodeKind; 4] = [
+const KINDS: [NodeKind; 5] = [
     NodeKind::Bitcoind,
     NodeKind::Lnd,
     NodeKind::Cln,
+    NodeKind::Litd,
     NodeKind::LdkServer,
 ];
 /// Docker Hub returns at most 100 tags at a time. LND alone publishes one a day.
@@ -146,15 +147,16 @@ pub async fn available_versions(kind: NodeKind) -> Result<Vec<String>> {
     Ok(tags)
 }
 
-/// Hides tags that would bury the releases: dated daily builds and single-architecture copies.
+/// Hides tags that would bury the releases: dated daily builds, single-architecture copies, and
+/// builds of Lightning Terminal whose web interface only works behind a proxy.
 fn is_useful(tag: &str) -> bool {
     let dated = tag
         .strip_prefix("daily-testing-")
         .is_some_and(|d| d.starts_with(char::is_numeric));
     !dated
-        && !["-amd64", "-arm64", "-arm32v7", "-arm64v8"]
+        && !["-amd64", "-arm64", "-arm32v7", "-arm64v8", "-path-prefix"]
             .iter()
-            .any(|arch| tag.ends_with(arch))
+            .any(|suffix| tag.ends_with(suffix))
 }
 
 #[cfg(test)]
@@ -191,6 +193,7 @@ mod tests {
     fn noisy_tags_are_hidden() {
         assert!(!is_useful("daily-testing-20261223"));
         assert!(!is_useful("master-arm64"));
+        assert!(!is_useful("v0.18.0-path-prefix"));
         for tag in [
             "daily-testing-only",
             "v0.22.0-beta",

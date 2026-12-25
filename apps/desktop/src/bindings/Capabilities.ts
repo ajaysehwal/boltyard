@@ -15,4 +15,8 @@ remote_port: number | null,
 /**
  * Whether apps can use it through Lightning Node Connect.
  */
-lnc: boolean, };
+lnc: boolean, 
+/**
+ * Whether that is always on, because the implementation brings it.
+ */
+lnc_built_in: boolean, };

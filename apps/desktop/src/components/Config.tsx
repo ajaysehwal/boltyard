@@ -12,6 +12,7 @@ const examples: Record<NodeSpec["kind"], string> = {
   bitcoind: "-blockmaxweight=1000000",
   lnd: "--debuglevel=debug",
   cln: "--log-level=debug",
+  litd: "--lnd.debuglevel=debug",
   "ldk-server": "--node-alias=custom",
 };
 

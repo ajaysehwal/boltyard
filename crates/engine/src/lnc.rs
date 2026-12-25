@@ -1,12 +1,14 @@
 //! Lightning Node Connect: apps reach a node with a pairing phrase, without an address, a
 //! certificate or a macaroon.
 //!
-//! Lightning Terminal provides it. One runs next to every node that uses it and reaches LND over
-//! the network, so the node itself stays an ordinary LND node. Apps and Lightning Terminal meet at a
+//! Lightning Terminal provides it. One runs next to every LND node that uses it and reaches LND over
+//! the network, so the node itself stays an ordinary LND node. Nodes that are a Lightning Terminal
+//! themselves need no second one. Apps and Lightning Terminal meet at a
 //! mailbox server, which passes on messages that it cannot read.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use boltyard_adapters::sub_servers;
 use boltyard_core::{Error, Result};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -14,6 +16,10 @@ use ts_rs::TS;
 pub const IMAGE: &str = "lightninglabs/lightning-terminal:v0.18.0";
 /// Where the node's volume is mounted. Sessions are kept there, so they last as long as its wallet.
 pub const NODE_DIR: &str = "/node";
+/// Where the one next to a node keeps its data.
+pub const LIT_DIR: &str = "/node/boltyard-lnc";
+/// The same folder, as seen from the data of the node.
+const LIT_FOLDER: &str = "boltyard-lnc/";
 /// The mailbox server of Lightning Labs, which every LNC app uses unless told otherwise.
 pub const MAILBOX: &str = "mailbox.terminal.lightning.today:443";
 /// Lightning Terminal gives up on a phrase that no app has used after this time.
@@ -103,6 +109,12 @@ exec litd \
     --disableui
 "#;
 
+/// Whether a file in the data of a node is about apps that can use it, wherever its Lightning
+/// Terminal runs.
+pub fn holds_sessions(path: &str) -> bool {
+    path.starts_with(LIT_FOLDER) || boltyard_adapters::holds_sessions(path)
+}
+
 /// Replaces what the image would run.
 pub fn entrypoint() -> Vec<String> {
     ["sh", "-c", SCRIPT].map(String::from).into()
@@ -112,28 +124,20 @@ pub fn env(node: &str) -> Vec<String> {
     vec![format!("NODE={node}")]
 }
 
-fn cli<const N: usize>(args: [&str; N]) -> Vec<String> {
-    [
-        "litcli",
-        "--network=regtest",
-        "--basedir=/node/boltyard-lnc",
-    ]
-    .into_iter()
-    .chain(args)
-    .map(String::from)
-    .collect()
-}
+// Arguments for `litcli`.
 
 pub fn status() -> Vec<String> {
-    cli(["status"])
+    vec!["status".into()]
 }
 
 pub fn list() -> Vec<String> {
-    cli(["sessions", "list", "all"])
+    ["sessions", "list", "all"].map(String::from).into()
 }
 
 pub fn revoke(session: &LncSession) -> Vec<String> {
-    cli(["sessions", "revoke", "--localpubkey", &session.key])
+    ["sessions", "revoke", "--localpubkey", &session.key]
+        .map(String::from)
+        .into()
 }
 
 pub fn add(new: &NewLncSession) -> Result<Vec<String>> {
@@ -159,7 +163,7 @@ pub fn add(new: &NewLncSession) -> Result<Vec<String>> {
         LncAccess::ReadOnly => "readonly",
         LncAccess::Admin => "admin",
     };
-    let mut command = cli(["sessions", "add"]);
+    let mut command: Vec<String> = ["sessions", "add"].map(String::from).into();
     command.extend([
         format!("--label={label}"),
         format!("--type={access}"),
@@ -179,33 +183,15 @@ fn parse<'a, T: Deserialize<'a>>(output: &'a str) -> Result<T> {
 
 /// Whether sessions can be used yet, from the output of [`status`].
 pub fn is_ready(output: &str) -> Result<bool> {
-    #[derive(Deserialize)]
-    struct Status {
-        sub_servers: SubServers,
-    }
-    #[derive(Deserialize)]
-    struct SubServers {
-        lit: SubServer,
-        lnd: SubServer,
-    }
-    #[derive(Deserialize)]
-    struct SubServer {
-        running: bool,
-        error: String,
-    }
-    // The command prints a second object after this one.
-    let status = serde_json::Deserializer::from_str(output)
-        .into_iter::<Status>()
-        .next();
-    let Some(Ok(Status { sub_servers })) = status else {
+    let Some(mut servers) = sub_servers(output) else {
         return Ok(false);
     };
-    match [sub_servers.lnd.error, sub_servers.lit.error]
-        .into_iter()
-        .find(|e| !e.is_empty())
-    {
+    let (Some(lnd), Some(lit)) = (servers.remove("lnd"), servers.remove("lit")) else {
+        return Ok(false);
+    };
+    match [lnd.error, lit.error].into_iter().find(|e| !e.is_empty()) {
         Some(error) => Err(Error::node("Lightning Terminal", error)),
-        None => Ok(sub_servers.lit.running),
+        None => Ok(lit.running),
     }
 }
 
@@ -307,6 +293,8 @@ pub fn sessions(output: &str) -> Result<Vec<LncSession>> {
 
 #[cfg(test)]
 mod tests {
+    use boltyard_core::{NodeKind, NodeSpec};
+
     use super::*;
 
     fn new() -> NewLncSession {
@@ -333,6 +321,12 @@ mod tests {
             local_public_key: "02".into(),
             remote_public_key: app.into(),
         }
+    }
+
+    #[test]
+    fn nodes_and_helpers_share_one_download() {
+        let node = NodeSpec::new("alice", NodeKind::Litd);
+        assert_eq!(boltyard_adapters::image(&node), IMAGE);
     }
 
     #[test]

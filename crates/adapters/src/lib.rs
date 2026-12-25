@@ -4,12 +4,14 @@ mod bitcoind;
 mod cln;
 mod http;
 mod ldk_server;
+mod litd;
 mod lnd;
 mod preimage;
 
 use boltyard_core::{Driver, NodeKind, NodeSpec};
 
 pub use bitcoind::Bitcoind;
+pub use litd::{LIT_DIR, holds_sessions, litcli, sub_servers};
 
 /// The driver for a Lightning node kind, or `None` for a node that is not one.
 pub fn driver(kind: NodeKind) -> Option<&'static dyn Driver> {
@@ -18,6 +20,7 @@ pub fn driver(kind: NodeKind) -> Option<&'static dyn Driver> {
         NodeKind::Lnd => Some(&lnd::Lnd),
         NodeKind::Cln => Some(&cln::Cln),
         NodeKind::LdkServer => Some(&ldk_server::LdkServer),
+        NodeKind::Litd => Some(&litd::Litd),
     }
 }
 
@@ -32,6 +35,7 @@ pub fn repository(kind: NodeKind) -> &'static str {
         NodeKind::Cln => "elementsproject/lightningd",
         // Built locally from images/ldk-server.
         NodeKind::LdkServer => "boltyard/ldk-server",
+        NodeKind::Litd => "lightninglabs/lightning-terminal",
     }
 }
 
@@ -43,6 +47,7 @@ pub fn default_version(kind: NodeKind) -> &'static str {
         NodeKind::Cln => "v26.12.1",
         // The commit the client dependency is pinned to.
         NodeKind::LdkServer => "e355309",
+        NodeKind::Litd => "v0.18.0",
     }
 }
 
@@ -57,20 +62,31 @@ pub fn image(spec: &NodeSpec) -> String {
         .unwrap_or_else(|| format!("{}:{version}", repository(spec.kind)))
 }
 
-/// An implementation's command-line client, with the options it needs inside the container.
-pub fn cli(kind: NodeKind) -> (&'static str, &'static str) {
+/// An implementation's command-line clients, the main one first, each with the options it needs
+/// inside the container.
+pub fn cli(kind: NodeKind) -> &'static [(&'static str, &'static str)] {
+    const LNCLI: (&str, &str) = ("lncli", "--network=regtest");
     match kind {
-        NodeKind::Bitcoind => (
+        NodeKind::Bitcoind => &[(
             "bitcoin-cli",
             "-regtest -rpcuser=boltyard -rpcpassword=boltyard -rpcwallet=boltyard",
-        ),
-        NodeKind::Lnd => ("lncli", "--network=regtest"),
-        NodeKind::Cln => ("lightning-cli", "--network=regtest"),
-        NodeKind::LdkServer => (
+        )],
+        NodeKind::Lnd => &[LNCLI],
+        NodeKind::Cln => &[("lightning-cli", "--network=regtest")],
+        NodeKind::LdkServer => &[(
             "ldk-server-cli",
             "--base-url localhost:3536 --tls-cert /data/tls.crt \
              --macaroon $(cat /data/regtest/macaroons/admin.macaroon)",
-        ),
+        )],
+        NodeKind::Litd => &[
+            LNCLI,
+            ("litcli", "--network=regtest --basedir=/root/.lnd/lit"),
+            (
+                "tapcli",
+                "--network=regtest --rpcserver=localhost:10009 --tlscertpath=/root/.lnd/tls.cert \
+                 --macaroonpath=/root/.lnd/tapd/data/regtest/admin.macaroon",
+            ),
+        ],
     }
 }
 
@@ -99,7 +115,12 @@ mod tests {
 
     #[tokio::test]
     async fn an_unfinished_certificate_means_the_node_is_still_starting() {
-        for kind in [NodeKind::Lnd, NodeKind::Cln, NodeKind::LdkServer] {
+        for kind in [
+            NodeKind::Lnd,
+            NodeKind::Cln,
+            NodeKind::LdkServer,
+            NodeKind::Litd,
+        ] {
             let driver = super::driver(kind).unwrap();
             let error = driver.connect("alice", &HalfStarted).await.err().unwrap();
             assert!(

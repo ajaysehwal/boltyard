@@ -27,7 +27,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use boltyard_adapters::{Bitcoind, P2P_PORT, cli, driver, image};
+use boltyard_adapters::{Bitcoind, LIT_DIR, P2P_PORT, cli, driver, image, litcli};
 use boltyard_core::{
     Channel, ChannelState, ContainerSpec, Credential, Driver, Error, Invoice, LightningNode,
     NetworkSpec, NodeAccess, NodeContext, NodeKind, NodeSpec, Payment, Result, next_name,
@@ -436,7 +436,7 @@ impl Engine {
             Some(driver) => driver.credentials(&access).await?,
             None => Bitcoind::credentials(),
         };
-        let (program, options) = cli(node.kind);
+        let (program, options) = cli(node.kind)[0];
         let container = Runtime::container_name(network, &node.name);
         let command = format!("docker exec -it {container} {program} {options}");
         credentials.push(Credential::new("Shell command", command));
@@ -447,15 +447,25 @@ impl Engine {
     pub async fn terminal(&self, network: &str, node: &str) -> Result<Terminal> {
         let spec = self.store.load(network)?;
         let node = spec.node(node)?;
-        let (program, options) = cli(node.kind);
+        let programs = cli(node.kind);
+        let alias = |(program, options): &_| format!("alias {program}='{program} {options}'\n");
+        let aliases: String = programs.iter().map(alias).collect();
+        let names: Vec<_> = programs.iter().map(|(program, _)| *program).collect();
+        let ready = match names.split_last() {
+            Some((last, others)) if !others.is_empty() => {
+                format!("{} and {last} are", others.join(", "))
+            }
+            _ => format!("{} is", names[0]),
+        };
         let setup = format!(
-            "alias {program}='{program} {options}'\nPS1='{} $ '\n\
-             printf '\\033[2m{program} is set up for this node. Try: {program} {}\\033[0m\\n'\n",
+            "{aliases}PS1='{} $ '\n\
+             printf '\\033[2m{ready} set up for this node. Try: {} {}\\033[0m\\n'\n",
             node.name,
+            names[0],
             match node.kind {
                 NodeKind::Bitcoind => "getblockchaininfo",
                 NodeKind::LdkServer => "get-node-info",
-                NodeKind::Lnd | NodeKind::Cln => "getinfo",
+                NodeKind::Lnd | NodeKind::Cln | NodeKind::Litd => "getinfo",
             },
         );
         self.runtime.terminal(network, &node.name, &setup).await
@@ -718,7 +728,7 @@ impl Engine {
         )
         .await?;
         // It stops working when its node restarts, and does not recover.
-        let works = node.lnc && started.kept && self.is_lnc_ready(network, &node.name).await;
+        let works = node.lnc && started.kept && self.is_lnc_ready(network, node).await;
         if !works {
             self.runtime
                 .remove_helper(network, &node.name, Helper::Lnc)
@@ -984,7 +994,7 @@ impl Engine {
         wait_for("Lightning Terminal to start", START_TIMEOUT, || async {
             self.ensure_helper(network, &node.name, Helper::Lnc).await?;
             // The command fails until there is something that answers.
-            let Ok(status) = self.lnc_exec(network, &node.name, lnc::status()).await else {
+            let Ok(status) = self.lnc_exec(network, node, lnc::status()).await else {
                 return Ok(None);
             };
             Ok(lnc::is_ready(&status)?.then_some(()))
@@ -992,16 +1002,23 @@ impl Engine {
         .await
     }
 
-    async fn is_lnc_ready(&self, network: &str, node: &str) -> bool {
+    async fn is_lnc_ready(&self, network: &str, node: &NodeSpec) -> bool {
         let status = self.lnc_exec(network, node, lnc::status()).await;
         status.is_ok_and(|s| lnc::is_ready(&s).unwrap_or(false))
     }
 
-    async fn lnc_exec(&self, network: &str, node: &str, command: Vec<String>) -> Result<String> {
+    /// Runs `litcli` in the Lightning Terminal next to a node, or in the node if it is one itself.
+    async fn lnc_exec(&self, network: &str, node: &NodeSpec, args: Vec<String>) -> Result<String> {
+        let command = litcli(if node.lnc { lnc::LIT_DIR } else { LIT_DIR }, args);
         let command: Vec<_> = command.iter().map(String::as_str).collect();
-        self.runtime
-            .helper_exec(network, node, Helper::Lnc, &command)
-            .await
+        match node.lnc {
+            true => {
+                self.runtime
+                    .helper_exec(network, &node.name, Helper::Lnc, &command)
+                    .await
+            }
+            false => self.runtime.exec(network, &node.name, &command).await,
+        }
     }
 
     /// Turns Lightning Node Connect on or off for a node. A running node is restarted, a stopped
@@ -1010,20 +1027,26 @@ impl Engine {
         self.change_node(network, node, |spec| spec.lnc = on).await
     }
 
-    async fn ensure_lnc(&self, network: &str, node: &str) -> Result<()> {
-        if !self.store.load(network)?.node(node)?.lnc {
+    /// Fails unless a node can manage sessions right now.
+    async fn lnc_node(&self, network: &str, node: &str) -> Result<NodeSpec> {
+        let node = self.store.load(network)?.node(node)?.clone();
+        if !node.has_lnc() {
             return Err(Error::invalid(format!(
-                "`{node}` does not use Lightning Node Connect"
+                "`{}` does not use Lightning Node Connect",
+                node.name
             )));
         }
-        self.ports(network, node).await?;
-        self.ensure_helper(network, node, Helper::Lnc).await
+        self.ports(network, &node.name).await?;
+        if node.lnc {
+            self.ensure_helper(network, &node.name, Helper::Lnc).await?;
+        }
+        Ok(node)
     }
 
     /// Every session, also those that have ended, newest first.
     pub async fn lnc_sessions(&self, network: &str, node: &str) -> Result<Vec<LncSession>> {
-        self.ensure_lnc(network, node).await?;
-        lnc::sessions(&self.lnc_exec(network, node, lnc::list()).await?)
+        let node = self.lnc_node(network, node).await?;
+        lnc::sessions(&self.lnc_exec(network, &node, lnc::list()).await?)
     }
 
     /// Lets one app use a node. Its phrase has to be used within ten minutes.
@@ -1034,8 +1057,8 @@ impl Engine {
         session: &NewLncSession,
     ) -> Result<LncSession> {
         let command = lnc::add(session)?;
-        self.ensure_lnc(network, node).await?;
-        lnc::added(&self.lnc_exec(network, node, command).await?)
+        let node = self.lnc_node(network, node).await?;
+        lnc::added(&self.lnc_exec(network, &node, command).await?)
     }
 
     /// Disconnects an app for good.
@@ -1046,7 +1069,8 @@ impl Engine {
             what: "open session",
             name: id.into(),
         })?;
-        self.lnc_exec(network, node, lnc::revoke(session)).await?;
+        let node = self.lnc_node(network, node).await?;
+        self.lnc_exec(network, &node, lnc::revoke(session)).await?;
         Ok(())
     }
 
@@ -1229,7 +1253,8 @@ impl Engine {
         for node in &mut nodes {
             node.tunnel = tunnels.contains(&node.name);
             node.tor = tor.contains(&node.name);
-            node.lnc = lnc.contains(&node.name);
+            let built_in = node.capabilities.is_some_and(|c| c.lnc_built_in);
+            node.lnc = lnc.contains(&node.name) || built_in && node.status == NodeStatus::Running;
         }
         self.memory.complete(network, &mut nodes);
         Ok(NetworkState {

@@ -13,7 +13,9 @@ use std::{
 };
 
 use boltyard_core::{ChannelState, NodeKind, Result};
-use boltyard_engine::{Engine, ImportSource, NetworkState, NodeStatus, NoteKind};
+use boltyard_engine::{
+    Engine, ImportSource, LncAccess, NetworkState, NewLncSession, NodeStatus, NoteKind,
+};
 use tokio::time::sleep;
 use zip::{ZipWriter, write::SimpleFileOptions};
 
@@ -105,7 +107,8 @@ async fn pay(engine: &Engine, network: &str, from: &str, to: &str, sats: u64) ->
 /// Whether no LND node has a payment in its channels. While it does, it keeps back a higher fee, so
 /// its balance is a little lower than it will be.
 fn is_idle(network: &str, state: &NetworkState) -> bool {
-    let mut nodes = state.nodes.iter().filter(|n| n.kind == NodeKind::Lnd);
+    let is_lnd = |kind| matches!(kind, NodeKind::Lnd | NodeKind::Litd);
+    let mut nodes = state.nodes.iter().filter(|n| is_lnd(n.kind));
     nodes.all(|n| {
         let container = format!("boltyard-{network}--{}", n.name);
         let command = ["lncli", "--network=regtest", "listchannels"];
@@ -243,6 +246,70 @@ async fn a_duplicate_has_the_same_wallets_and_a_life_of_its_own() {
         assert_eq!(essence(&original)["bob"].1, 0, "it did not change");
         engine.remove(network).await?;
         pay(engine, copy, "alice", "bob", 1_000).await
+    })
+    .await;
+}
+
+/// Sessions let apps in from anywhere, so they must not work with a copy that someone else has. One
+/// node is a Lightning Terminal, and the other has one next to it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker"]
+async fn paired_apps_cannot_use_an_imported_network() {
+    with_place("paired", async |place| {
+        let (engine, network, copy) = (&place.engine, &place.name("a"), &place.name("b"));
+        let mut spec = engine.draft(network, &[(NodeKind::Litd, 1), (NodeKind::Lnd, 1)])?;
+        spec.nodes[2].lnc = true;
+        engine.create(&spec)?;
+        engine.up(network).await?;
+        engine.fund(network, "alice", 10_000_000).await?;
+        engine
+            .open_channel(network, "alice", "bob", 1_000_000)
+            .await?;
+        pay(engine, network, "alice", "bob", 100_000).await?;
+        let before = settled(engine, network, 100_000).await?;
+        let session = NewLncSession {
+            label: "app".into(),
+            access: LncAccess::Admin,
+            days: 1,
+            // Nothing has to answer there yet.
+            mailbox: Some("mailbox.invalid:443".into()),
+            any_certificate: false,
+        };
+        for node in ["alice", "bob"] {
+            engine.add_lnc_session(network, node, &session).await?;
+        }
+
+        let path = place.home.join("a.zip");
+        engine.export(network, &path, None).await?;
+        let notes = engine.plan_import(&path).await?.notes;
+        let left_out = notes.iter().filter(|n| n.kind == NoteKind::LeftOut);
+        assert_eq!(left_out.count(), 2, "{notes:?}");
+        let imported = engine.import(&path, None).await?.name;
+        // On this computer, a copy is as good as the original.
+        engine.duplicate(network, copy).await?;
+        engine.down(network).await?;
+
+        for (copy, sessions) in [(&imported, 0), (copy, 1)] {
+            if copy == &imported {
+                engine.set_lnc(copy, "bob", true).await?;
+            }
+            engine.up(copy).await?;
+            assert_eq!(essence(&engine.state(copy).await?), essence(&before));
+            for node in ["alice", "bob"] {
+                let left = engine.lnc_sessions(copy, node).await?.len();
+                assert_eq!(left, sessions, "{node} in {copy}");
+                engine.add_lnc_session(copy, node, &session).await?;
+            }
+            pay(engine, copy, "alice", "bob", 50_000).await?;
+            pay(engine, copy, "bob", "alice", 20_000).await?;
+            engine.down(copy).await?;
+        }
+        engine.up(network).await?;
+        for node in ["alice", "bob"] {
+            let kept = engine.lnc_sessions(network, node).await?.len();
+            assert_eq!(kept, 1, "the original keeps them");
+        }
+        Ok(())
     })
     .await;
 }
