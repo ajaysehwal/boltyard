@@ -280,7 +280,7 @@ enum Command {
         node: String,
         invoice: String,
     },
-    /// Show the latest payments and the way they went
+    /// Show the latest payments and the way they went, or why they failed
     Payments { network: String },
     /// Print a node's logs.
     Logs {
@@ -1013,19 +1013,33 @@ fn age(since: u64) -> String {
 }
 
 fn render_route(route: &Route) -> String {
+    let outcome = match &route.failure {
+        Some(failure) => format!("FAILED. {}", failure.reason),
+        None => format!("fee {} msat", route.fee_msat),
+    };
     let mut lines = vec![format!(
-        "{} -> {}: {} msat, fee {} msat",
-        route.from, route.to, route.amount_msat, route.fee_msat
+        "{} -> {}: {} msat, {outcome}",
+        route.from, route.to, route.amount_msat
     )];
     for path in &route.paths {
         let mut line = format!("  {}", route.from);
         for hop in path {
             line += &format!(" -[{}]-> {}", hop.channel, hop.to);
         }
-        if !route.complete && path.last().is_none_or(|h| h.to != route.to) {
+        if route.failure.is_some() {
+            if !route.complete {
+                line += " -> (not reported)";
+            }
+        } else if !route.complete && path.last().is_none_or(|h| h.to != route.to) {
             line += " -> (not reported yet)";
         }
         lines.push(line);
+    }
+    if let Some(at) = route.failure.as_ref().and_then(|f| f.at.as_ref()) {
+        lines.push(format!(
+            "  failed at {} -[{}]-> {}",
+            at.from, at.channel, at.to
+        ));
     }
     lines.join("\n")
 }

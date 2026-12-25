@@ -10,7 +10,8 @@ mod network;
 pub use driver::{ContainerSpec, Driver, LightningNode, NodeAccess, NodeContext, TorAccess};
 pub use error::{Error, Result};
 pub use model::{
-    Balance, Capabilities, Channel, ChannelState, Credential, Forward, HoldInvoice, HoldStatus,
-    Hop, Invoice, NodeInfo, Payment, SentPayment, WebInterface,
+    Balance, Capabilities, Channel, ChannelState, Credential, FailedHop, Failure, FailureReason,
+    Forward, HoldInvoice, HoldStatus, Hop, Invoice, NodeInfo, Outcome, Payment, SentPayment,
+    WebInterface,
 };
 pub use network::{NetworkSpec, NodeKind, NodeSpec, next_name, validate_name, validate_tag};

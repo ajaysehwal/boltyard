@@ -68,7 +68,7 @@ These tests start real nodes and need Docker. They clean up after themselves.
 | `cargo test -p boltyard-engine --test memory -- --ignored` | Keeping channels visible through renames and restarts | Every pull request |
 | `cargo test -p boltyard-engine --test ports -- --ignored` | Choosing host ports, and moving from busy ones | Every pull request |
 | `cargo test -p boltyard-engine --test resilience -- --ignored` | Broken files, frozen nodes and changes at the same time | Every pull request |
-| `cargo test -p boltyard-engine --test routes -- --ignored` | Following payments through LND and Core Lightning | Every pull request |
+| `cargo test -p boltyard-engine --test routes -- --ignored` | Following payments through LND and Core Lightning, and explaining those that fail | Every pull request |
 | `cargo test -p boltyard-engine --test shutdown -- --ignored` | Stopping everything on quit | Every pull request |
 | `cargo test -p boltyard-engine --test snapshots -- --ignored` | Saving and restoring networks, and restores that fail | Every pull request |
 | `cargo test -p boltyard-engine --test transfer -- --ignored` | Exporting, importing and duplicating networks, and importing one from Polar's own images | Every pull request |

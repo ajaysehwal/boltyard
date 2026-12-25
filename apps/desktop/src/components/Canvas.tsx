@@ -17,7 +17,7 @@ import {
   type ReactFlowInstance,
   useNodesState,
 } from "@xyflow/react";
-import { Globe, LayoutGrid, Tag } from "lucide-react";
+import { Globe, LayoutGrid, Tag, X } from "lucide-react";
 import {
   createContext,
   memo,
@@ -55,6 +55,7 @@ import {
   type Position,
   type Room,
   type Side,
+  touched,
   withClosing,
   withOpening,
 } from "../graph";
@@ -198,6 +199,12 @@ const NodeCard = memo(({ data: { state, card, faded }, selected }: NodeProps<Nod
   );
 });
 
+const flowStyle = {
+  paid: { stroke: "var(--ok)", label: "border-ok text-ok" },
+  tried: { stroke: "var(--danger)", label: "border-danger text-danger" },
+  failed: { stroke: "var(--danger)", label: "border-danger bg-danger text-canvas" },
+} satisfies Record<Flow["outcome"], { stroke: string; label: string }>;
+
 const dashes = {
   active: {},
   inactive: { strokeDasharray: "2 6" },
@@ -244,18 +251,26 @@ const ChannelEdge = memo(
         />
         {flow ? (
           <>
-            <path d={path} fill="none" stroke="var(--ok)" strokeOpacity={0.3} strokeWidth={4} />
             <path
               d={path}
               fill="none"
-              stroke="var(--ok)"
+              stroke={flowStyle[flow.outcome].stroke}
+              strokeOpacity={0.3}
               strokeWidth={4}
-              strokeLinecap="round"
-              strokeDasharray="6 8"
-              className="route-flow"
-              // The path is drawn from the opener, so a payment to them runs backwards.
-              style={{ animationDirection: flow.forward ? "normal" : "reverse" }}
             />
+            {flow.outcome !== "failed" && (
+              <path
+                d={path}
+                fill="none"
+                stroke={flowStyle[flow.outcome].stroke}
+                strokeWidth={4}
+                strokeLinecap="round"
+                strokeDasharray="6 8"
+                className="route-flow"
+                // The path is drawn from the opener, so a payment to them runs backwards.
+                style={{ animationDirection: flow.forward ? "normal" : "reverse" }}
+              />
+            )}
           </>
         ) : (
           <>
@@ -302,9 +317,14 @@ const ChannelEdge = memo(
                 zIndex: open ? 1002 : 1001,
                 transform: `translate(-50%, -50%) translate(${middle.x}px, ${middle.y}px)`,
               }}
-              className={`nodrag nopan pointer-events-auto absolute flex h-6 items-center gap-2 rounded-full border bg-surface px-2.5 text-[11px] whitespace-nowrap tabular-nums shadow-sm ${flow ? "border-ok font-semibold text-ok" : open ? "border-accent" : "border-line-strong"} ${!flow && channel.state !== "active" ? "text-muted" : ""} ${faded && !open ? "opacity-40" : ""}`}
+              className={`nodrag nopan pointer-events-auto absolute flex h-6 items-center gap-2 rounded-full border px-2.5 text-[11px] whitespace-nowrap tabular-nums shadow-sm ${flow?.outcome === "failed" ? "" : "bg-surface"} ${flow ? `font-semibold ${flowStyle[flow.outcome].label}` : open ? "border-accent" : "border-line-strong"} ${!flow && channel.state !== "active" ? "text-muted" : ""} ${faded && !open ? "opacity-40" : ""}`}
             >
-              {flow ? (
+              {flow?.outcome === "failed" ? (
+                <span className="flex items-center gap-1">
+                  <X size={12} strokeWidth={3} aria-hidden />
+                  Failed here
+                </span>
+              ) : flow ? (
                 `${sats(flow.amount_msat / 1000)} sat`
               ) : underway ? (
                 `${underway} ${short(channel.capacity_sat)}`
@@ -504,8 +524,7 @@ export function Canvas({
   const drawing = useMemo(() => draw(channels, spots, endsOf), [channels, spots, endsOf]);
 
   useEffect(() => {
-    const touched =
-      route && new Set([route.from, route.to, ...route.paths.flat().map((h) => h.to)]);
+    const onWay = route && touched(route);
     setNodes((current) => {
       const previous = new Map(current.map((n) => [n.id, n]));
       const placed = new Map(
@@ -522,7 +541,7 @@ export function Canvas({
       };
       return network.nodes.map((state) => {
         const known = previous.get(state.name);
-        const faded = !!touched && !touched.has(state.name);
+        const faded = !!onWay && !onWay.has(state.name);
         const fresh = drawing.cards[state.name] ?? emptyCard;
         // The same objects as before if nothing changed, so that the card is not drawn again.
         const card = known && same(known.data.card, fresh) ? known.data.card : fresh;

@@ -135,7 +135,7 @@ pub struct Hop {
     pub to: Option<String>,
 }
 
-/// A successful payment, as its sender remembers it.
+/// A payment that succeeded or failed, as its sender remembers it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SentPayment {
     pub payment_hash: String,
@@ -144,15 +144,58 @@ pub struct SentPayment {
     pub created_at: u64,
     pub amount_msat: u64,
     pub fee_msat: u64,
-    /// One path per part. Some implementations only remember the first hop of each.
+    /// One path per part. Some implementations only remember the first hop of each. For a payment
+    /// that failed, the way it got in its most telling attempt.
     pub paths: Vec<Vec<Hop>>,
+    pub failure: Option<Failure>,
 }
 
-/// A payment that a node passed on.
+/// What a sender knows about a payment that failed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Failure {
+    pub reason: Option<FailureReason>,
+    /// The channel that did not carry the payment.
+    pub at: Option<FailedHop>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FailureReason {
+    /// Too little balance on the near side of the channel, or of all channels of the sender.
+    Balance,
+    /// The node at the other end was not connected.
+    Offline,
+    /// It arrived, and the receiver sent it back.
+    Refused,
+    NoRoute,
+    Timeout,
+    /// In the words of the node.
+    Other(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailedHop {
+    /// The short ID of the channel.
+    pub channel: String,
+    /// Public keys, here and below. `None` for the sender of the payment.
+    pub from: Option<String>,
+    pub to: String,
+}
+
+/// A payment that a node passed on, or tried to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Forward {
     pub incoming: Hop,
     pub outgoing: Hop,
+    pub outcome: Outcome,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    Settled,
+    /// Passed on, but it came back.
+    Returned,
+    /// Never passed on.
+    Failed(FailureReason),
 }
 
 /// Pages that a node serves for people.

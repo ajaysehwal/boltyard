@@ -131,19 +131,52 @@ export const stops = (path: RouteHop[]) => [
   ...path.map((h) => h.to),
 ];
 
+/** The nodes that a payment reached or was meant to reach. */
+export function touched({ from, to, paths, failure }: Route) {
+  const at = failure?.at;
+  return new Set([from, to, ...paths.flat().map((h) => h.to), ...(at ? [at.from, at.to] : [])]);
+}
+
+export interface Step {
+  name: string;
+  /** How the payment got here from the step before. */
+  by: "start" | "hop" | "failure" | "unknown";
+}
+
+/** The way of a payment that failed, up to where it failed and as far as nodes report it. */
+export function attempt({ from, to, paths, complete, failure }: Route): Step[] {
+  const names = paths[0]?.length ? stops(paths[0]) : [from];
+  const steps: Step[] = names.map((name, i) => ({ name, by: i ? "hop" : "start" }));
+  const last = names.at(-1);
+  const at = failure?.at;
+  if (at) {
+    if (last !== at.from) steps.push({ name: at.from, by: "unknown" });
+    steps.push({ name: at.to, by: "failure" });
+  } else if (last !== to) {
+    steps.push({ name: to, by: names.length > 1 && !complete ? "unknown" : "failure" });
+  }
+  return steps;
+}
+
 export interface Flow {
   /** Whether the payment went from the node that opened the channel to the other one. */
   forward: boolean;
   amount_msat: number;
+  /** A payment that failed was only tried on the way to the channel where it failed. */
+  outcome: "paid" | "tried" | "failed";
 }
 
 /** What a payment moved through one channel, or nothing if it went elsewhere. */
 export function flow(route: Route, { from, channel }: Link): Flow | undefined {
+  const at = route.failure?.at;
+  if (at && at.channel === channel.short_id)
+    return { forward: at.from === from, amount_msat: route.amount_msat, outcome: "failed" };
   const hops = route.paths.flat().filter((h) => h.channel === channel.short_id);
   if (!hops[0]) return undefined;
   return {
     forward: hops[0].from === from,
     amount_msat: hops.reduce((sum, h) => sum + h.amount_msat, 0),
+    outcome: route.failure ? "tried" : "paid",
   };
 }
 

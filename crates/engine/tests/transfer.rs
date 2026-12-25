@@ -250,6 +250,70 @@ async fn a_duplicate_has_the_same_wallets_and_a_life_of_its_own() {
     .await;
 }
 
+/// Core Lightning itself does not know why its payments failed, so what Boltyard saved has to come
+/// along.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker"]
+async fn copies_know_why_payments_failed() {
+    with_place("reasons", async |place| {
+        let (engine, network, copy) = (&place.engine, &place.name("a"), &place.name("b"));
+        let nodes = [(NodeKind::Lnd, 1), (NodeKind::Cln, 1)];
+        engine.create(&engine.draft(network, &nodes)?)?;
+        engine.up(network).await?;
+        engine.fund(network, "alice", 10_000_000).await?;
+        engine
+            .open_channel(network, "alice", "bob", 1_000_000)
+            .await?;
+        pay(engine, network, "alice", "bob", 100_000).await?;
+        settled(engine, network, 100_000).await?;
+
+        // Some never leave the sender, and one arrives but is turned away.
+        let too_much = 2_000_000_000;
+        let refused = engine
+            .create_hold_invoice(network, "alice", 1_000_000, "")
+            .await?;
+        engine
+            .cancel_invoice(network, "alice", &refused.payment_hash)
+            .await?;
+        for (from, invoice) in [
+            (
+                "alice",
+                engine.create_invoice(network, "bob", too_much, "").await?,
+            ),
+            (
+                "bob",
+                engine
+                    .create_invoice(network, "alice", too_much, "")
+                    .await?,
+            ),
+            ("bob", refused),
+        ] {
+            let paid = engine.pay_invoice(network, from, &invoice.bolt11).await;
+            assert!(paid.is_err(), "{paid:?}");
+        }
+        let mut before = engine.payments(network).await?;
+        before.sort_by(|a, b| a.payment_hash.cmp(&b.payment_hash));
+        let reasons: Vec<_> = before.iter().filter_map(|p| p.failure.as_ref()).collect();
+        assert_eq!(reasons.len(), 3, "{before:?}");
+        assert!(!reasons.iter().any(|f| f.reason.contains("not remember")));
+
+        let path = place.home.join("a.zip");
+        engine.export(network, &path, None).await?;
+        let imported = engine.import(&path, None).await?.name;
+        engine.duplicate(network, copy).await?;
+        engine.down(network).await?;
+        for copy in [&imported, copy] {
+            engine.up(copy).await?;
+            let mut after = engine.payments(copy).await?;
+            after.sort_by(|a, b| a.payment_hash.cmp(&b.payment_hash));
+            assert_eq!(after, before, "{copy}");
+            engine.down(copy).await?;
+        }
+        Ok(())
+    })
+    .await;
+}
+
 /// Sessions let apps in from anywhere, so they must not work with a copy that someone else has. One
 /// node is a Lightning Terminal, and the other has one next to it.
 #[tokio::test(flavor = "multi_thread")]

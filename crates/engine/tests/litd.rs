@@ -51,7 +51,7 @@ async fn run(engine: &Engine, network: &str) -> Result<()> {
             .payments(network)
             .await?
             .iter()
-            .filter(|p| p.complete)
+            .filter(|p| p.complete && p.failure.is_none())
             .count()
             == 2
         {
@@ -59,7 +59,9 @@ async fn run(engine: &Engine, network: &str) -> Result<()> {
         }
         sleep(Duration::from_millis(500)).await;
     }
-    let payments = engine.payments(network).await?;
+    let mut payments = engine.payments(network).await?;
+    // Those from before the sender had heard of every channel.
+    payments.retain(|p| p.failure.is_none());
     assert_eq!(payments.len(), 2);
     for payment in payments {
         assert!(payment.complete, "{payment:?}");

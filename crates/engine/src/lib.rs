@@ -49,7 +49,7 @@ pub use import::{ImportNote, ImportPlan, ImportSource, Imported, ImportedNode, N
 pub use lnc::{LncAccess, LncSession, LncStatus, MAILBOX as LNC_MAILBOX, NewLncSession};
 use memory::Memory;
 use routes::History;
-pub use routes::{Route, RouteHop};
+pub use routes::{FailedChannel, Route, RouteFailure, RouteHop};
 pub use settings::ImageSettings;
 use settings::SettingsFile;
 pub use snapshots::Snapshot;
