@@ -37,6 +37,7 @@ const node = (name: string, channels: Channel[]): NodeState => ({
   tunnel: false,
   tor: false,
   lnc: false,
+  web: null,
   version: "v0.22.0-beta",
   status: "running",
   error: null,

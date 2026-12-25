@@ -7,7 +7,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use async_trait::async_trait;
 use boltyard_core::{
     Capabilities, ContainerSpec, Credential, Driver, Error, LightningNode, NodeAccess, NodeContext,
-    Result,
+    Result, WebInterface,
 };
 use serde::Deserialize;
 
@@ -81,6 +81,14 @@ impl Driver for Litd {
         address: &str,
     ) -> Result<(String, Credential)> {
         Lnd.wallet_link(access, address).await
+    }
+
+    fn web(&self, access: &dyn NodeAccess) -> Option<WebInterface> {
+        let port = access.host_port(HTTP_PORT).ok()?;
+        Some(WebInterface {
+            url: format!("http://localhost:{port}"),
+            password: PASSWORD.into(),
+        })
     }
 }
 

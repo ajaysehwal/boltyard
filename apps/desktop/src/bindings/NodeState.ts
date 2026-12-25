@@ -5,6 +5,7 @@ import type { Channel } from "./Channel";
 import type { NodeInfo } from "./NodeInfo";
 import type { NodeKind } from "./NodeKind";
 import type { NodeStatus } from "./NodeStatus";
+import type { WebInterface } from "./WebInterface";
 
 export type NodeState = { name: string, kind: NodeKind, 
 /**
@@ -30,7 +31,11 @@ tor: boolean,
 /**
  * Whether apps can use the node through Lightning Node Connect right now.
  */
-lnc: boolean, capabilities: Capabilities | null, 
+lnc: boolean, 
+/**
+ * Its web interface, while it is running.
+ */
+web: WebInterface | null, capabilities: Capabilities | null, 
 /**
  * While the node is not running, this, the balance and the channels are the last known ones.
  */

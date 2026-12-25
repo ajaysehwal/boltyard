@@ -4,7 +4,7 @@ use async_trait::async_trait;
 
 use crate::{
     Balance, Capabilities, Channel, Credential, Error, Forward, HoldInvoice, Invoice, NodeInfo,
-    NodeSpec, Payment, Result, SentPayment,
+    NodeSpec, Payment, Result, SentPayment, WebInterface,
 };
 
 /// A container to run, described without reference to any container engine.
@@ -65,6 +65,10 @@ pub trait Driver: Send + Sync {
         _address: &str,
     ) -> Result<(String, Credential)> {
         Err(Error::invalid("this implementation has no wallet link"))
+    }
+    /// Where a browser can use this node, if it has pages for that.
+    fn web(&self, _access: &dyn NodeAccess) -> Option<WebInterface> {
+        None
     }
 }
 

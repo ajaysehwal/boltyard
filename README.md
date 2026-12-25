@@ -31,6 +31,7 @@ built with Rust and Tauri.
 - **Terminals and logs.** `lncli`, `litcli`, `lightning-cli` and `bitcoin-cli` work in every node without setup.
 - **Any version.** Run any published tag of the official images, or an image of your own, per node.
 - **Remote access.** Reach a node from a phone through a Cloudflare tunnel or a Tor onion service.
+- **Lightning Terminal.** Open its web interface from the app, next to the password it asks for.
 - **Lightning Node Connect.** Pair apps with a node by a phrase, and revoke each one on its own.
 - **Templates.** Start with a ready-made network that has money and open channels, such as a shop with customers.
 - **Snapshots.** Save a whole network, with its channels and balances, and go back to it for every test.
@@ -143,10 +144,12 @@ container. Everything that works with LND works with it too.
 ```bash
 boltyard new demo --lnd 1 --litd 1      # or: boltyard add-node demo litd
 boltyard up demo
+boltyard web demo bob                   # the address and the password of its web interface
 ```
 
-`litcli`, `lncli` and `tapcli` work in the node's terminal. Loop and Pool are off, because they need servers
-that do not exist on regtest.
+In the app, the **Connect** tab shows both, with a button that opens the page in your browser. `litcli`,
+`lncli` and `tapcli` work in the node's terminal. Loop and Pool are off, because they need servers that do
+not exist on regtest.
 
 ### Automatic mining
 

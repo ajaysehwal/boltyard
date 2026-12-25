@@ -1,16 +1,18 @@
 import {
+  ArrowUpRight,
+  ExternalLink,
   Globe,
   LoaderCircle,
   ScrollText,
   SquareTerminal,
-  X,
-  ArrowUpRight,
   Unplug,
+  X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { NodeState } from "../bindings/NodeState";
 import type { Route } from "../bindings/Route";
+import type { WebInterface } from "../bindings/WebInterface";
 import { flow, isOpen, type Link } from "../graph";
 import { portName } from "../ports";
 import { useAction, useCredentials, useTor, useTunnel } from "../store";
@@ -232,6 +234,24 @@ function RemoteAccess({ network, node }: NodeProps) {
   );
 }
 
+/** The pages that Lightning Terminal serves. */
+function WebAccess({ network, node, web }: NodeProps & { web: WebInterface }) {
+  const open = useAction(api.openWeb);
+  return (
+    <Section title="Web interface">
+      <CopyRow label="Address" value={web.url} />
+      <CopyRow label="Password" value={web.password} />
+      <Button
+        icon={ExternalLink}
+        busy={open.pending}
+        onClick={() => open.run([network, node.name])}
+      >
+        Open {kinds[node.kind].label}
+      </Button>
+    </Section>
+  );
+}
+
 /** An onion address for the node, for wallets and for other nodes. */
 function TorAccess({ network, node }: NodeProps) {
   const turnOn = useAction(
@@ -309,10 +329,15 @@ function Connect({ network, node }: NodeProps) {
   }, [node.tunnel]);
   const peer =
     node.info && node.ports[9735] ? `${node.info.pubkey}@127.0.0.1:${node.ports[9735]}` : undefined;
+  const ports = Object.entries(node.ports).filter(
+    // Already shown as the address of the web interface.
+    ([, outside]) => !node.web?.url.endsWith(`:${outside}`),
+  );
   return (
     <>
+      {node.web && <WebAccess network={network} node={node} web={node.web} />}
       <Section title="Addresses on this computer">
-        {Object.entries(node.ports).map(([inside, outside]) =>
+        {ports.map(([inside, outside]) =>
           Number(inside) === 9735 && peer ? (
             <CopyRow key={inside} label="Peer address" value={peer} />
           ) : (

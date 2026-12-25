@@ -155,6 +155,14 @@ pub struct Forward {
     pub outgoing: Hop,
 }
 
+/// Pages that a node serves for people.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct WebInterface {
+    pub url: String,
+    pub password: String,
+}
+
 /// Something a developer needs to connect their own software to a node.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
