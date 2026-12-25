@@ -34,6 +34,7 @@ built with Rust and Tauri.
 - **Lightning Node Connect.** Pair apps with an LND node by a phrase, and revoke each one on its own.
 - **Templates.** Start with a ready-made network that has money and open channels, such as a shop with customers.
 - **Snapshots.** Save a whole network, with its channels and balances, and go back to it for every test.
+- **Export and import.** Move a whole network to another computer as one file, bring one over from Polar, or duplicate it.
 - **Persistent.** Wallets, channels and host ports survive restarts, renames and version changes.
 - **Clean exit.** Quitting the app shuts down every network and keeps its data.
 - **Scriptable.** Networks are TOML files, and every command can print JSON.
@@ -192,6 +193,46 @@ nodes are on the canvas, and offers to save the current state before a restore.
 - Snapshots contain private keys. They stay on this computer and are deleted with their network. One of a
   small network takes about 20 MB.
 
+### Export, import and duplicate
+
+An export is one file with a whole network: its nodes, wallets, channels and balances. It can be imported
+under any name, on this computer or another one:
+
+```bash
+boltyard export demo                    # writes demo.boltyard.zip
+boltyard import demo.boltyard.zip --name demo-again
+boltyard duplicate demo experiment      # the same, without a file
+```
+
+In the app, right-click a network and choose **Export** or **Duplicate**. The import button is next to
+**New network**. Both the app and `boltyard import <file> --check` show what is in a file before importing it.
+
+- **An export contains the private keys of every node.** Share it only with people who may use them.
+- Exporting and duplicating stop running nodes for a moment and start them again.
+- A network and its copy have the same keys, so only one of the two can run at a time. Running both could
+  make their nodes close channels over the difference.
+- An import never replaces a network, and nothing is left of one that fails or is cancelled. Tor and Lightning
+  Node Connect are off afterwards, until you turn them on.
+- Files from others can choose Docker images and arguments for their nodes. The import points that out, so look
+  at it before you start such a network.
+- Snapshots are not part of an export.
+
+#### From Polar
+
+Stop the network in Polar, export it there, and import the `.polar.zip` file.
+
+| Comes across | Stays behind |
+| --- | --- |
+| Bitcoin Core, LND and Core Lightning nodes, with their wallets, keys and names | Eclair, Lightning Terminal, Taproot Assets and btcd nodes |
+| The blockchain, channels, balances and payment history | Other Bitcoin Core nodes than the first |
+| Where the nodes are on the canvas, and automatic mining | Custom images, start commands and payment simulations |
+
+- Nodes run the same version from the official images. Versions before Bitcoin Core 27.0, LND 0.18.0 and Core
+  Lightning 24.11.1 move up to those, and Core Lightning 25.12 to 25.12.1, because it cannot spend its coins.
+- Channels to a node that stays behind are still listed, but do not work.
+- Certificates are new, so copy them again into apps that use them. Macaroons and runes stay the same.
+- Do not run the network in Polar and in Boltyard at the same time.
+
 <details>
 <summary>LDK Server</summary>
 
@@ -320,7 +361,7 @@ Polar is mature and does more. Boltyard focuses on being small, quick and script
 | Command line | Yes | No |
 | Control by AI agents | Through the command line | MCP server |
 | Node ports open to | This computer only | All network interfaces |
-| Export and import | Network file, without node data | Yes |
+| Export and import | Yes, also from Polar | Yes |
 | Payment simulations | No | Yes |
 | Tested on | macOS | macOS, Linux, Windows |
 | Ready-made downloads | macOS on Apple silicon | macOS, Linux, Windows |

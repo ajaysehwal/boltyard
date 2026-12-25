@@ -5,6 +5,8 @@ import {
   Command as CommandIcon,
   Copy,
   CopyPlus,
+  FileInput,
+  FileOutput,
   Globe,
   GlobeOff,
   History,
@@ -25,6 +27,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import type { ImportPlan } from "./bindings/ImportPlan";
 import type { NetworkSummary } from "./bindings/NetworkSummary";
 import type { NodeKind } from "./bindings/NodeKind";
 import type { NodeState } from "./bindings/NodeState";
@@ -63,6 +66,7 @@ import { Settings } from "./components/Settings";
 import { SnapshotsDialog, type SnapshotsView } from "./components/Snapshots";
 import { Sidebar } from "./components/Sidebar";
 import { SetupBar } from "./components/Templates";
+import { DuplicateDialog, ExportDialog, ImportDialog } from "./components/Transfer";
 import { version } from "./changelog";
 import { type Ends, type Link, links, type Position, isOpen, withClosing } from "./graph";
 import { useRestoredLayouts } from "./layout";
@@ -95,6 +99,11 @@ export function App() {
   const [creating, setCreating] = useState<{ source?: string }>();
   const [deleting, setDeleting] = useState<string>();
   const [snapshots, setSnapshots] = useState<{ network: string; initial: SnapshotsView }>();
+  const [exporting, setExporting] = useState<string>();
+  const [importing, setImporting] = useState<ImportPlan>();
+  const [duplicating, setDuplicating] = useState<string>();
+  const { run: pickImport } = useAction(api.pickImport);
+  const startImport = () => pickImport([], (plan) => setImporting(plan ?? undefined));
   const [menu, setMenu] = useState<{ network: string; at: Position }>();
   const power = usePower();
   const refresh = useRefresh();
@@ -141,6 +150,7 @@ export function App() {
   };
   const globalActions: Action[] = [
     { group: "Networks", label: "New network", run: () => setCreating({}) },
+    { group: "Networks", label: "Import network", run: startImport },
     ...all.map((n) => ({ group: "Networks", label: `Go to ${n.name}`, run: () => goTo(n.name) })),
     { group: "Application", label: "Refresh", run: () => runRefresh() },
     { group: "Application", label: "Settings", run: () => setSettings(true) },
@@ -186,7 +196,12 @@ export function App() {
           run: () => setSnapshots({ network: name, initial: "list" }),
         },
       ],
-      [{ label: "Duplicate…", icon: CopyPlus, run: () => setCreating({ source: name }) }],
+      busy
+        ? []
+        : [
+            { label: "Duplicate…", icon: CopyPlus, run: () => setDuplicating(name) },
+            { label: "Export…", icon: FileOutput, run: () => setExporting(name) },
+          ],
       busy ? [] : [{ label: "Delete…", icon: Trash2, danger: true, run: () => setDeleting(name) }],
     ];
   };
@@ -205,6 +220,7 @@ export function App() {
           !all.find((n) => n.name === network)?.error && setMenu({ network, at })
         }
         onCreate={() => setCreating({})}
+        onImport={startImport}
         onSettings={() => setSettings(true)}
         onChangelog={() => setChangelog(true)}
       />
@@ -238,6 +254,8 @@ export function App() {
             onPalette={() => setPalette(true)}
             onDelete={setDeleting}
             onSnapshots={setSnapshots}
+            onExport={setExporting}
+            onDuplicate={setDuplicating}
           />
         ) : networks.isPending ? (
           <main className="flex-1">
@@ -248,9 +266,18 @@ export function App() {
             title="Create your first network"
             detail="Bitcoin Core and Lightning nodes, running locally and ready to pay each other in seconds."
           >
-            <Button variant="primary" icon={Plus} onClick={() => setCreating({})}>
-              New network
-            </Button>
+            <div className="flex gap-2">
+              <Button variant="primary" icon={Plus} onClick={() => setCreating({})}>
+                New network
+              </Button>
+              <Button
+                icon={FileInput}
+                title="From an export of Boltyard or Polar"
+                onClick={startImport}
+              >
+                Import network
+              </Button>
+            </div>
           </Message>
         )}
       </div>
@@ -269,6 +296,29 @@ export function App() {
             goTo(name);
             setCreating(undefined);
             if (channels) power.build.run([name, channels]);
+          }}
+        />
+      )}
+      {importing && (
+        <ImportDialog
+          plan={importing}
+          taken={all.map((n) => n.name)}
+          onClose={() => setImporting(undefined)}
+          onImported={(name) => {
+            goTo(name);
+            setImporting(undefined);
+          }}
+        />
+      )}
+      {exporting && <ExportDialog network={exporting} onClose={() => setExporting(undefined)} />}
+      {duplicating && (
+        <DuplicateDialog
+          network={duplicating}
+          taken={all.map((n) => n.name)}
+          onClose={() => setDuplicating(undefined)}
+          onNodesOnly={() => {
+            setCreating({ source: duplicating });
+            setDuplicating(undefined);
           }}
         />
       )}
@@ -324,6 +374,8 @@ interface WorkspaceProps {
   onPalette: () => void;
   onDelete: (network: string) => void;
   onSnapshots: (open: { network: string; initial: SnapshotsView }) => void;
+  onExport: (network: string) => void;
+  onDuplicate: (network: string) => void;
 }
 
 function Workspace({
@@ -334,6 +386,8 @@ function Workspace({
   onPalette,
   onDelete,
   onSnapshots,
+  onExport,
+  onDuplicate,
 }: WorkspaceProps) {
   const { data: network, error } = useNetwork(name);
   const problem = offline ?? (network || !error ? undefined : String(error));
@@ -622,6 +676,8 @@ function Workspace({
         label: "Snapshots",
         run: () => onSnapshots({ network: name, initial: "list" }),
       },
+      { group: name, label: "Duplicate network", run: () => onDuplicate(name) },
+      { group: name, label: "Export network", run: () => onExport(name) },
       { group: name, label: "Delete network", run: () => onDelete(name) },
     ]);
   }, [
@@ -632,6 +688,8 @@ function Workspace({
     onActions,
     onDelete,
     onSnapshots,
+    onExport,
+    onDuplicate,
     up,
     down,
     mine,
@@ -681,7 +739,7 @@ function Workspace({
             />
           </div>
         )}
-        {changing === "building" || changing === "saving" || changing === "restoring" ? (
+        {changing && !["starting", "stopping", "restarting"].includes(changing) ? (
           <Button busy className="capitalize">
             {changing}
           </Button>

@@ -4,6 +4,7 @@
 
 use std::{
     collections::HashMap,
+    path::PathBuf,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU8, Ordering},
@@ -14,14 +15,16 @@ use boltyard_core::{
     Channel, Credential, HoldInvoice, Invoice, NetworkSpec, NodeKind, NodeSpec, Payment,
 };
 use boltyard_engine::{
-    Engine, ImageSettings, LncSession, NetworkState, NetworkSummary, NewLncSession, PlannedChannel,
-    Route, SetupProgress, Snapshot, Template, Terminal, TerminalInput, Tor, Tunnel, default_home,
+    Engine, Exported, ImageSettings, ImportPlan, Imported, LncSession, NetworkState,
+    NetworkSummary, NewLncSession, PlannedChannel, Route, SetupProgress, Snapshot, Template,
+    Terminal, TerminalInput, Tor, Tunnel, default_home,
 };
 use futures_util::StreamExt;
 use tauri::{
     AppHandle, Emitter, Manager, RunEvent, State, WindowEvent, async_runtime::JoinHandle, ipc,
 };
-use tokio::sync::{Mutex as AsyncMutex, OnceCell, broadcast::error::RecvError};
+use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, FilePath};
+use tokio::sync::{Mutex as AsyncMutex, OnceCell, broadcast::error::RecvError, oneshot};
 
 /// Connected on first use, so the window opens even when Docker is not running and a later call
 /// succeeds once it is.
@@ -31,6 +34,10 @@ struct App {
     logs: Mutex<HashMap<u32, JoinHandle<()>>>,
     terminals: AsyncMutex<HashMap<u32, TerminalInput>>,
     quit: AtomicU8,
+    /// What the user picked last. The page never sees or sends a path, so it cannot reach files that
+    /// the user did not choose.
+    export_to: Mutex<Option<PathBuf>>,
+    import_from: Mutex<Option<PathBuf>>,
 }
 
 /// Steps of [`App::quit`].
@@ -433,6 +440,100 @@ async fn remove_snapshot(
     app.engine(&handle)
         .await?
         .remove_snapshot(&network, &name)
+        .await
+        .map_err(message)
+}
+
+/// Shows a system dialog for a file, and waits until the user picks one or cancels.
+async fn pick(
+    handle: &AppHandle,
+    show: impl FnOnce(FileDialogBuilder<tauri::Wry>, Box<dyn FnOnce(Option<FilePath>) + Send>),
+) -> CommandResult<Option<PathBuf>> {
+    let mut dialog = handle.dialog().file().add_filter("Network", &["zip"]);
+    if let Some(window) = handle.get_webview_window("main") {
+        dialog = dialog.set_parent(&window);
+    }
+    let (picked, answer) = oneshot::channel();
+    show(dialog, Box::new(move |path| drop(picked.send(path))));
+    let path = answer.await.ok().flatten();
+    path.map(|p| p.into_path().map_err(|e| e.to_string()))
+        .transpose()
+}
+
+/// Asks where to save an export. False if the user cancels.
+#[tauri::command]
+async fn pick_export(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+) -> CommandResult<bool> {
+    let path = pick(&handle, |dialog, done| {
+        dialog
+            .set_title(format!("Export {network}"))
+            .set_file_name(format!("{network}.boltyard.zip"))
+            .save_file(done)
+    })
+    .await?;
+    let picked = path.is_some();
+    *app.export_to.lock().expect("path poisoned") = path;
+    Ok(picked)
+}
+
+/// Writes to the file that was picked last, once.
+#[tauri::command]
+async fn export(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    layout: Option<String>,
+) -> CommandResult<Exported> {
+    let path = app.export_to.lock().expect("path poisoned").take();
+    let path = path.ok_or("choose a file first")?;
+    app.engine(&handle)
+        .await?
+        .export(&network, &path, layout)
+        .await
+        .map_err(message)
+}
+
+/// Asks for a file and says what importing it would do. Nothing if the user cancels.
+#[tauri::command]
+async fn pick_import(app: State<'_, App>, handle: AppHandle) -> CommandResult<Option<ImportPlan>> {
+    let engine = app.engine(&handle).await?;
+    let path = pick(&handle, |dialog, done| {
+        dialog
+            .set_title("Choose an export of Boltyard or Polar")
+            .pick_file(done)
+    })
+    .await?;
+    let Some(path) = path else { return Ok(None) };
+    let plan = engine.plan_import(&path).await.map_err(message)?;
+    *app.import_from.lock().expect("path poisoned") = Some(path);
+    Ok(Some(plan))
+}
+
+/// Imports the file that was picked last.
+#[tauri::command]
+async fn import(app: State<'_, App>, handle: AppHandle, name: String) -> CommandResult<Imported> {
+    let path = app.import_from.lock().expect("path poisoned").clone();
+    let path = path.ok_or("choose a file first")?;
+    app.engine(&handle)
+        .await?
+        .import(&path, Some(&name))
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn duplicate(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    name: String,
+) -> CommandResult<()> {
+    app.engine(&handle)
+        .await?
+        .duplicate(&network, &name)
         .await
         .map_err(message)
 }
@@ -897,6 +998,7 @@ fn main() {
         }
     });
     builder
+        .plugin(tauri_plugin_dialog::init())
         .manage(App::default())
         .invoke_handler(tauri::generate_handler![
             list,
@@ -948,6 +1050,11 @@ fn main() {
             restore_snapshot,
             rename_snapshot,
             remove_snapshot,
+            pick_export,
+            export,
+            pick_import,
+            import,
+            duplicate,
             pull,
             credentials,
             open_terminal,

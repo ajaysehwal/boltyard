@@ -1,5 +1,6 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { HoldInvoice } from "./bindings/HoldInvoice";
+import type { ImportPlan } from "./bindings/ImportPlan";
 import type { LncAccess } from "./bindings/LncAccess";
 import type { LncSession } from "./bindings/LncSession";
 import type { LncStatus } from "./bindings/LncStatus";
@@ -264,6 +265,58 @@ let networks = [
   { name: "staging", nodes: 4, running: 0, error: null },
 ];
 
+const imports: Record<ImportPlan["source"], ImportPlan> = {
+  polar: {
+    source: "polar",
+    name: "my-lab",
+    created_at: null,
+    size_bytes: 20_400_000,
+    nodes: [
+      { name: "bitcoind", was: "backend1", kind: "bitcoind", version: "30.0" },
+      { name: "alice", was: null, kind: "lnd", version: "v0.20.0-beta" },
+      { name: "bob", was: null, kind: "cln", version: "v25.12.1" },
+    ],
+    notes: [
+      {
+        kind: "changed",
+        text: "bob moves from Core Lightning 25.12 to 25.12.1, which fixes a bug that kept it from spending its coins.",
+      },
+      {
+        kind: "left-out",
+        text: "dave, an Eclair node. Others keep their channels to it, but cannot use them.",
+      },
+      {
+        kind: "changed",
+        text: "The nodes keep their keys. Do not run this network in Polar, or a second import of it, at the same time, or their channels can be closed.",
+      },
+    ],
+  },
+  boltyard: {
+    source: "boltyard",
+    name: "demo-2",
+    created_at: past(3),
+    size_bytes: 41_000_000,
+    nodes: [
+      { name: "bitcoind", was: null, kind: "bitcoind", version: "31.3" },
+      { name: "alice", was: null, kind: "lnd", version: "example.com/somebody/patched-lnd:latest" },
+      { name: "carol", was: null, kind: "cln", version: "v26.12.1" },
+    ],
+    notes: [
+      {
+        kind: "warning",
+        text: "alice runs its own Docker image, example.com/somebody/patched-lnd:latest.",
+      },
+    ],
+  },
+};
+
+/** Adds a stopped network with these nodes. */
+function add(name: string, planned: { name: string; kind: NodeKind }[]) {
+  networks.push({ name, nodes: planned.length, running: 0, error: null });
+  const nodes = planned.map((n) => ({ ...create(n.name, n.kind), status: "stopped" as const }));
+  built.set(name, { name, mine_every: null, next_block_at: null, nodes });
+}
+
 /** Seconds between automatic blocks, by network. */
 const mineEvery = new Map<string, number | null>();
 let nextBlock = 0;
@@ -301,10 +354,19 @@ mockIPC(
     if (cmd === "remove") networks = networks.filter((n) => n !== picked);
     if (cmd === "create") {
       const { name, node } = (args as { spec: NetworkSpec }).spec;
-      networks.push({ name, nodes: node.length, running: 0, error: null });
-      const planned = node.map((n) => ({ ...create(n.name, n.kind), status: "stopped" as const }));
-      built.set(name, { name, mine_every: null, next_block_at: null, nodes: planned });
+      add(name, node);
     }
+    const plan = imports[location.search.includes("import=boltyard") ? "boltyard" : "polar"];
+    if (cmd === "pick_import") return plan;
+    if (cmd === "import") {
+      const { name } = args as { name: string };
+      const positions = { alice: [50, 100], bob: [300, 200], bitcoind: [175, 400] };
+      return wait(1500).then(() => (add(name, plan.nodes), { name, layout: null, positions }));
+    }
+    if (cmd === "pick_export") return true;
+    if (cmd === "export") return wait(2500).then(() => ({ path: "", size_bytes: 25_100_000 }));
+    if (cmd === "duplicate")
+      return wait(2500).then(() => add((args as { name: string }).name, nodes));
     if (cmd === "snapshots") return picked === networks[0] ? snapshots : [];
     if (cmd === "save_snapshot") {
       const { name, layout } = args as { name: string; layout: string };

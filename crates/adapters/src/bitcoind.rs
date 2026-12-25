@@ -119,6 +119,12 @@ impl Bitcoind {
         self.call("", "getblockcount", json!([])).await
     }
 
+    /// Whether the network's own wallet has never received anything.
+    pub async fn is_new_wallet(&self) -> Result<bool> {
+        let info: Value = self.wallet("getwalletinfo", json!([])).await?;
+        Ok(info["txcount"] == 0)
+    }
+
     /// Mines blocks to the network's own wallet and returns the new height.
     pub async fn mine(&self, blocks: u32) -> Result<u32> {
         let address: String = self.wallet("getnewaddress", json!([])).await?;

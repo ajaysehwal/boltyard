@@ -317,7 +317,15 @@ export function useOpening(network: string): Opening[] {
   }, [all, network]);
 }
 
-export type Change = "building" | "starting" | "stopping" | "restarting" | "saving" | "restoring";
+export type Change =
+  | "building"
+  | "starting"
+  | "stopping"
+  | "restarting"
+  | "saving"
+  | "restoring"
+  | "exporting"
+  | "duplicating";
 
 const named = (call: (network: string) => Promise<void>) => (network: string) =>
   call(network).then(() => network);
@@ -335,13 +343,21 @@ const restore = async (network: string, name: string, saveFirst?: string) => {
   return `${network} is back to ${name}`;
 };
 
+const exportTo = (network: string) => api.export(network, packLayout(network)).then(() => network);
+const duplicate = async (network: string, name: string) => {
+  const layout = packLayout(network);
+  await api.duplicate(network, name);
+  unpackLayout(name, layout);
+  return `${name} is a copy of ${network}`;
+};
+
 const setupKey = (network: string) => ["setup", network];
 
 /** How far a network is that is being built. Only `usePower().build` writes it. */
 export const useSetup = (network: string) =>
   useQuery<SetupProgress>({ queryKey: setupKey(network), queryFn: skipToken }).data;
 
-/** Builds, starts, stops, saves and restores networks. Every part of the app sees what is in progress, wherever it began. */
+/** Builds, starts, stops, saves and copies networks. Every part of the app sees what is in progress, wherever it began. */
 export function usePower() {
   const client = useQueryClient();
   const build = async (network: string, channels: PlannedChannel[]) => {
@@ -367,6 +383,8 @@ export function usePower() {
     ]),
     save: useAction(save, ({ name }) => `${name} saved`, ["power", "saving" satisfies Change]),
     restore: useAction(restore, (text) => text, ["power", "restoring" satisfies Change]),
+    export: useAction(exportTo, (n) => `${n} exported`, ["power", "exporting" satisfies Change]),
+    duplicate: useAction(duplicate, (text) => text, ["power", "duplicating" satisfies Change]),
     /** What a network is in the middle of, if anything. */
     change: (network: string) => pending.find((p) => p.network === network)?.change,
   };
