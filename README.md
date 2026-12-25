@@ -54,17 +54,17 @@ program uses one by the time the node starts, only that port moves, and Boltyard
 
 **Follow a payment.** Pick a payment to see its route, and what each channel on the way carried.
 
-<img alt="A payment of 50,000 sat from alice through carol to bob, highlighted on the canvas, next to carol's latest payments" src="docs/payment-route.webp">
+<img alt="A payment of 80,000 sat from alice through carol to bob, highlighted on the canvas, next to carol's latest payments" src="docs/payment-route.webp">
 
 **Work in a node's terminal.** Several can stay open below the canvas, one tab each.
 
 <img alt="The output of lightning-cli getinfo in carol's terminal, below the network" src="docs/terminal.webp">
 
-**Do more from a node.** Right-click one for its actions, or open its panel for addresses, a tunnel and Tor.
+**Do more from a node.** Right-click one for its actions, or open its panel for addresses, credentials, a tunnel and Tor.
 
 <p>
   <img alt="The menu of a node, with actions such as Create invoice, Open terminal and Restart" src="docs/node-menu.webp" height="440">
-  <img alt="The Connect tab of a node, with buttons for a tunnel and Tor, and its addresses" src="docs/connect.webp" height="440">
+  <img alt="The Connect tab of a node, with its addresses and credentials" src="docs/connect.webp" height="440">
 </p>
 
 ## Performance
