@@ -328,8 +328,7 @@ impl Engine {
             let Some(outpoint) = opened.and_then(|c| c.funding_outpoint) else {
                 return Ok(None);
             };
-            let txid = outpoint.split(':').next().unwrap_or_default();
-            let broadcast = chain.mempool().await?.iter().any(|t| t == txid);
+            let broadcast = chain.is_unspent(&outpoint).await?;
             Ok(broadcast.then_some(outpoint))
         })
         .await
