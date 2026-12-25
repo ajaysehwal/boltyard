@@ -620,6 +620,8 @@ export function Canvas({
         ref={frameRef}
         className={connecting ? "connecting" : undefined}
         connectionLineComponent={NewChannel}
+        // Raised lines would cover the dots they end in.
+        elevateEdgesOnSelect={false}
         connectionRadius={0}
         connectOnClick={false}
         isValidConnection={({ source, target }) => source !== target}
