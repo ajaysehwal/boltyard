@@ -1,4 +1,4 @@
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use base64::{
@@ -153,6 +153,25 @@ impl Driver for Lnd {
         let link = format!("lndconnect://{address}?macaroon={encoded}");
         let secret = Credential::new("Admin macaroon (hex)", hex::encode(&macaroon));
         Ok((link, secret))
+    }
+}
+
+/// Opens a channel, again and again for a while if an LND node refuses it with this `reason`.
+///
+/// LND does that for a moment after every block, at the very beginning, so nothing has been opened.
+pub async fn unless_syncing<T, F: Future<Output = Result<T>>>(
+    reason: &str,
+    open: impl Fn() -> F,
+) -> Result<T> {
+    let mut tries = 0;
+    loop {
+        match open().await {
+            Err(Error::Node { message, .. }) if message.contains(reason) && tries < 50 => {
+                tries += 1;
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            other => return other,
+        }
     }
 }
 
@@ -402,19 +421,11 @@ impl LightningNode for LndNode {
             "local_funding_amount": capacity_sat.to_string(),
             "push_sat": push_sat.to_string(),
         });
-        let mut tries = 0;
-        loop {
-            match self.post("/v1/channels", body.clone()).await {
-                // For a moment after every block. Nothing has been opened yet.
-                Err(Error::Node { message, .. })
-                    if message.contains("before the wallet is fully synced") && tries < 50 =>
-                {
-                    tries += 1;
-                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-                }
-                other => return other.map(drop),
-            }
-        }
+        unless_syncing("before the wallet is fully synced", || {
+            self.post("/v1/channels", body.clone())
+        })
+        .await
+        .map(drop)
     }
 
     async fn channels(&self) -> Result<Vec<Channel>> {
@@ -565,6 +576,8 @@ impl LightningNode for LndNode {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
 
     #[test]
@@ -574,5 +587,23 @@ mod tests {
         assert_eq!(chan_id("108x1x1"), Some(id));
         assert_eq!(chan_id("108x1"), None);
         assert_eq!(chan_id("one"), None);
+    }
+
+    #[tokio::test]
+    async fn only_a_syncing_node_is_asked_again() {
+        let asked = AtomicUsize::new(0);
+        let answers = |answers: &'static [Option<&str>]| {
+            asked.store(0, Ordering::Relaxed);
+            unless_syncing("syncing", || async {
+                match answers[asked.fetch_add(1, Ordering::Relaxed)] {
+                    Some(message) => Err(Error::node("alice", message)),
+                    None => Ok(()),
+                }
+            })
+        };
+        assert!(answers(&[Some("still syncing"), None]).await.is_ok());
+        assert_eq!(asked.load(Ordering::Relaxed), 2);
+        assert!(answers(&[Some("no money"), None]).await.is_err());
+        assert_eq!(asked.load(Ordering::Relaxed), 1);
     }
 }
