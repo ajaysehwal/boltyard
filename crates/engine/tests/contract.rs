@@ -29,6 +29,7 @@ async fn contract(name: &str, first: NodeKind, second: NodeKind) {
     engine
         .create(&NetworkSpec {
             name: network.clone(),
+            mine_every: None,
             nodes,
         })
         .unwrap();

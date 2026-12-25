@@ -1,7 +1,7 @@
 use std::{
     io::{IsTerminal, Write},
     path::PathBuf,
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, bail};
@@ -188,6 +188,9 @@ enum Command {
         network: String,
         #[arg(default_value_t = 1)]
         blocks: u32,
+        /// Repeat after this time, such as 30s, 5m or 1h, until Ctrl+C or until the network stops.
+        #[arg(long, value_parser = parse_interval)]
+        every: Option<Duration>,
     },
     /// Give a node on-chain coins.
     Fund {
@@ -287,6 +290,19 @@ async fn main() -> anyhow::Result<()> {
 
 fn parse_kind(text: &str) -> Result<NodeKind, String> {
     serde_json::from_value(text.into()).map_err(|e| e.to_string())
+}
+
+/// Reads a number of seconds, minutes or hours, such as `30s`, `5m` or `1h`.
+fn parse_interval(text: &str) -> Result<Duration, String> {
+    let units = [("s", 1), ("m", 60), ("h", 3600), ("", 1)];
+    let seconds = units.iter().find_map(|(unit, seconds)| {
+        let number: u64 = text.strip_suffix(unit)?.parse().ok()?;
+        number.checked_mul(*seconds)
+    });
+    match seconds {
+        Some(seconds) if seconds > 0 => Ok(Duration::from_secs(seconds)),
+        _ => Err("use a number with s, m or h, such as 30s".into()),
+    }
 }
 
 async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()> {
@@ -627,12 +643,20 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
                 format!("{snapshot} deleted")
             })
         }
-        Command::Mine { network, blocks } => {
+        Command::Mine {
+            network,
+            blocks,
+            every,
+        } => loop {
             let height = engine.mine(&network, blocks).await?;
             done(json, &serde_json::json!({ "height": height }), || {
                 format!("height {height}")
-            })
-        }
+            })?;
+            match every {
+                Some(every) => tokio::time::sleep(every).await,
+                None => break Ok(()),
+            }
+        },
         Command::Fund {
             network,
             node,
@@ -904,5 +928,15 @@ mod tests {
     #[test]
     fn arguments_do_not_conflict() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn intervals_have_units() {
+        for (text, seconds) in [("30s", 30), ("5m", 300), ("1h", 3600), ("45", 45)] {
+            assert_eq!(parse_interval(text), Ok(Duration::from_secs(seconds)));
+        }
+        for bad in ["", "0s", "5 m", "-1s", "m", "1d", "99999999999999999999h"] {
+            assert!(parse_interval(bad).is_err(), "{bad:?}");
+        }
     }
 }

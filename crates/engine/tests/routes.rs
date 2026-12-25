@@ -24,7 +24,13 @@ async fn payments_are_traced_through_every_implementation() {
     let mut nodes = vec![NodeSpec::new("bitcoind", NodeKind::Bitcoind)];
     nodes.extend(NODES.map(|(name, kind)| NodeSpec::new(name, kind)));
     let name = network.clone();
-    engine.create(&NetworkSpec { name, nodes }).unwrap();
+    engine
+        .create(&NetworkSpec {
+            name,
+            mine_every: None,
+            nodes,
+        })
+        .unwrap();
 
     let result = run(&engine, &network).await;
     let removed = engine.remove(&network).await;

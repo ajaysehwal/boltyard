@@ -1,4 +1,7 @@
-use std::collections::{BTreeMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashSet},
+    ops::RangeInclusive,
+};
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -21,12 +24,19 @@ impl NodeKind {
     }
 }
 
+/// How many seconds can pass between blocks that are mined automatically.
+const MINE_EVERY: RangeInclusive<u32> = 1..=24 * 60 * 60;
+
 /// The desired state of a network. Its TOML form is meant to be committed and shared.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
 pub struct NetworkSpec {
     pub name: String,
+    /// Seconds between blocks that are mined automatically while the app is open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mine_every: Option<u32>,
     #[serde(rename = "node")]
     pub nodes: Vec<NodeSpec>,
 }
@@ -97,6 +107,7 @@ impl NetworkSpec {
         }
         Self {
             name: name.into(),
+            mine_every: None,
             nodes,
         }
     }
@@ -114,6 +125,11 @@ impl NetworkSpec {
 
     pub fn validate(&self) -> Result<()> {
         validate_name(&self.name)?;
+        if self.mine_every.is_some_and(|s| !MINE_EVERY.contains(&s)) {
+            return Err(Error::invalid(
+                "the time between blocks must be between 1 second and 24 hours",
+            ));
+        }
         let mut seen = HashSet::new();
         let mut volumes = HashSet::new();
         for node in &self.nodes {
@@ -271,6 +287,7 @@ mod tests {
     fn spec(nodes: Vec<NodeSpec>) -> NetworkSpec {
         NetworkSpec {
             name: "demo".into(),
+            mine_every: None,
             nodes,
         }
     }
@@ -282,11 +299,21 @@ mod tests {
         lnd.lnc = true;
         lnd.args.push("--debuglevel=debug".into());
         lnd.env.insert("A".into(), "b".into());
-        let spec = spec(vec![NodeSpec::new("bitcoind", NodeKind::Bitcoind), lnd]);
+        let mut spec = spec(vec![NodeSpec::new("bitcoind", NodeKind::Bitcoind), lnd]);
+        spec.mine_every = Some(30);
         assert_eq!(
             NetworkSpec::from_toml(&spec.to_toml().unwrap()).unwrap(),
             spec
         );
+    }
+
+    #[test]
+    fn blocks_need_a_sensible_interval() {
+        let mut spec = spec(vec![NodeSpec::new("bitcoind", NodeKind::Bitcoind)]);
+        for (every, valid) in [(0, false), (1, true), (86_400, true), (86_401, false)] {
+            spec.mine_every = Some(every);
+            assert_eq!(spec.validate().is_ok(), valid, "{every}");
+        }
     }
 
     #[test]

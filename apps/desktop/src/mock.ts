@@ -260,6 +260,12 @@ let networks = [
   { name: "staging", nodes: 4, running: 0, error: null },
 ];
 
+/** Seconds between automatic blocks, by network. */
+const mineEvery = new Map<string, number | null>();
+let nextBlock = 0;
+const mineOne = () => nodes.forEach((n) => (n.block_height = (n.block_height ?? 0) + 1));
+let miner: ReturnType<typeof setInterval> | undefined;
+
 /** When the onion address starts to work, a few seconds after turning Tor on. */
 let published = 0;
 
@@ -274,12 +280,26 @@ mockIPC(
       return new Promise((done) =>
         setTimeout(() => done((picked.running = cmd === "up" ? picked.nodes : 0)), 1500),
       );
+    if (cmd === "mine") {
+      for (let i = 0; i < (args as { blocks: number }).blocks; i++) mineOne();
+      return nodes[0]!.block_height;
+    }
+    if (cmd === "set_auto_mine") {
+      const { every } = args as { every: number | null };
+      mineEvery.set(picked!.name, every);
+      clearInterval(miner);
+      const plan = () => (nextBlock = Date.now() + every! * 1000);
+      if (every) {
+        plan();
+        miner = setInterval(() => (mineOne(), plan()), every * 1000);
+      }
+    }
     if (cmd === "remove") networks = networks.filter((n) => n !== picked);
     if (cmd === "create") {
       const { name, node } = (args as { spec: NetworkSpec }).spec;
       networks.push({ name, nodes: node.length, running: 0, error: null });
       const planned = node.map((n) => ({ ...create(n.name, n.kind), status: "stopped" as const }));
-      built.set(name, { name, nodes: planned });
+      built.set(name, { name, mine_every: null, next_block_at: null, nodes: planned });
     }
     if (cmd === "snapshots") return picked === networks[0] ? snapshots : [];
     if (cmd === "save_snapshot") {
@@ -317,7 +337,11 @@ mockIPC(
       return setUp(picked!, channels, (p) => progress.onmessage(p));
     }
     if (cmd === "network_state" && built.has(picked?.name ?? ""))
-      return structuredClone(built.get(picked!.name));
+      return {
+        ...structuredClone(built.get(picked!.name)),
+        mine_every: mineEvery.get(picked!.name) ?? null,
+        next_block_at: mineEvery.get(picked!.name) ? nextBlock : null,
+      };
     if (cmd === "network_state") {
       const away = new Set(nodes.filter((n) => n.status !== "running").map((n) => n.info?.pubkey));
       const state = (n: (typeof nodes)[number], c: (typeof n.channels)[number]) =>
@@ -326,6 +350,8 @@ mockIPC(
           : c.state;
       return {
         name: "demo",
+        mine_every: mineEvery.get("demo") ?? null,
+        next_block_at: mineEvery.get("demo") ? nextBlock : null,
         nodes: nodes.map((n) => ({
           ...structuredClone(n),
           channels: n.channels.map((c) => ({ ...c, state: state(n, c) })),

@@ -59,6 +59,11 @@ pub struct NetworkSummary {
 #[ts(export)]
 pub struct NetworkState {
     pub name: String,
+    /// Seconds between blocks that are mined automatically, if they are.
+    pub mine_every: Option<u32>,
+    /// When the next one comes, in milliseconds since 1970. Only known to the client that mines them.
+    #[ts(type = "number | null")]
+    pub next_block_at: Option<u64>,
     pub nodes: Vec<NodeState>,
 }
 

@@ -30,6 +30,7 @@ import {
   actionNames,
   actions as nodeActions,
 } from "./components/Actions";
+import { AutoMine, intervals, useAutoMine } from "./components/AutoMine";
 import { Canvas, type CanvasHandle, type Selection } from "./components/Canvas";
 import {
   AddNodeDialog,
@@ -55,6 +56,7 @@ import { SetupBar } from "./components/Templates";
 import { version } from "./changelog";
 import { links, type Position } from "./graph";
 import { useRestoredLayouts } from "./layout";
+import { interval } from "./time";
 import { themes, usePreferences } from "./preferences";
 import {
   useAction,
@@ -356,6 +358,8 @@ function Workspace({
   const closeTunnel = useAction(api.closeTunnel);
   const { up, down, change } = usePower();
   const mine = useAction(api.mine, (height) => `Mined to height ${height}`);
+  const autoMine = useAutoMine();
+  const mineEvery = network?.mine_every ?? null;
 
   const nodes = network?.nodes ?? [];
   const running = nodes.some((n) => n.status !== "stopped");
@@ -507,6 +511,24 @@ function Workspace({
             run: () => mine.run([name, n]),
           }))
         : []),
+      ...(running
+        ? intervals
+            .filter((seconds) => seconds !== mineEvery)
+            .map((seconds) => ({
+              group: name,
+              label: `Mine a block every ${interval(seconds)}`,
+              run: () => autoMine.run([name, seconds]),
+            }))
+        : []),
+      ...(running && mineEvery
+        ? [
+            {
+              group: name,
+              label: "Stop mining automatically",
+              run: () => autoMine.run([name, null]),
+            },
+          ]
+        : []),
       ...nodeNames
         .split(" ")
         .filter(Boolean)
@@ -530,7 +552,19 @@ function Workspace({
       },
       { group: name, label: "Delete network", run: () => onDelete(name) },
     ]);
-  }, [name, running, nodeNames, onActions, onDelete, onSnapshots, up, down, mine]);
+  }, [
+    name,
+    running,
+    nodeNames,
+    mineEvery,
+    onActions,
+    onDelete,
+    onSnapshots,
+    up,
+    down,
+    mine,
+    autoMine,
+  ]);
 
   return (
     <main className="flex min-w-0 flex-1 flex-col">
@@ -556,15 +590,24 @@ function Workspace({
           Add node
         </Button>
         {running && (
-          <Button
-            icon={Pickaxe}
-            tone="bitcoin"
-            busy={mine.pending}
-            disabled={busy}
-            onClick={() => mine.run([name, mineBlocks || 1])}
-          >
-            Mine {mineBlocks <= 1 ? "block" : `${sats(mineBlocks)} blocks`}
-          </Button>
+          <div className="flex">
+            <Button
+              icon={Pickaxe}
+              tone="bitcoin"
+              busy={mine.pending}
+              disabled={busy}
+              className="rounded-r-none"
+              onClick={() => mine.run([name, mineBlocks || 1])}
+            >
+              Mine {mineBlocks <= 1 ? "block" : `${sats(mineBlocks)} blocks`}
+            </Button>
+            <AutoMine
+              network={name}
+              every={mineEvery}
+              next={network?.next_block_at ?? null}
+              disabled={busy}
+            />
+          </div>
         )}
         {changing === "building" || changing === "saving" || changing === "restoring" ? (
           <Button busy className="capitalize">
