@@ -154,6 +154,8 @@ enum Command {
         #[arg(long)]
         off: bool,
     },
+    /// Print the address and the password of a node's web interface. Lightning Terminal only.
+    Web { network: String, node: String },
     /// Let an app use a node through Lightning Node Connect, and print its pairing phrase.
     ///
     /// Turns Lightning Node Connect on first if needed, which restarts the node.
@@ -525,6 +527,12 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
                     tor.peer.as_deref().unwrap_or("none"),
                     tor.socks
                 )
+            })
+        }
+        Command::Web { network, node } => {
+            let web = engine.web(&network, &node).await?;
+            done(json, &web, || {
+                format!("Web interface: {}\nPassword: {}", web.url, web.password)
             })
         }
         Command::LncAdd {

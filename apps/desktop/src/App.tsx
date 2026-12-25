@@ -5,6 +5,7 @@ import {
   Command as CommandIcon,
   Copy,
   CopyPlus,
+  ExternalLink,
   FileInput,
   FileOutput,
   Globe,
@@ -85,7 +86,7 @@ import {
   useRefresh,
   useStored,
 } from "./store";
-import { Button, IconButton, ResizeHandle, sats, Toolbar } from "./ui";
+import { Button, IconButton, kinds, ResizeHandle, sats, Toolbar } from "./ui";
 
 export function App() {
   useEngineEvents();
@@ -425,6 +426,7 @@ function Workspace({
     (n: string) => api.restartNode(name, n).then(() => n),
     (n) => `${n} restarted`,
   );
+  const openWeb = useAction(api.openWeb);
   const openTunnel = useAction(api.openTunnel);
   const closeTunnel = useAction(api.closeTunnel);
   const { up, down, change } = usePower();
@@ -546,6 +548,7 @@ function Workspace({
     status,
     tunnel,
     lnc,
+    web,
     capabilities,
   }: NodeState): MenuItem[][] => {
     const on = status !== "stopped";
@@ -571,6 +574,15 @@ function Workspace({
                 label: "Open terminal",
                 icon: SquareTerminal,
                 run: () => openDock("terminal", node),
+              },
+            ]
+          : []),
+        ...(web
+          ? [
+              {
+                label: `Open ${kinds[kind].label}`,
+                icon: ExternalLink,
+                run: () => openWeb.run([name, node]),
               },
             ]
           : []),

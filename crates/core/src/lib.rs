@@ -11,6 +11,6 @@ pub use driver::{ContainerSpec, Driver, LightningNode, NodeAccess, NodeContext, 
 pub use error::{Error, Result};
 pub use model::{
     Balance, Capabilities, Channel, ChannelState, Credential, Forward, HoldInvoice, HoldStatus,
-    Hop, Invoice, NodeInfo, Payment, SentPayment,
+    Hop, Invoice, NodeInfo, Payment, SentPayment, WebInterface,
 };
 pub use network::{NetworkSpec, NodeKind, NodeSpec, next_name, validate_name, validate_tag};

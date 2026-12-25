@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use boltyard_adapters::default_version;
-use boltyard_core::{Balance, Capabilities, Channel, NodeInfo, NodeKind, NodeSpec};
+use boltyard_core::{Balance, Capabilities, Channel, NodeInfo, NodeKind, NodeSpec, WebInterface};
 use serde::Serialize;
 use ts_rs::TS;
 
@@ -85,6 +85,8 @@ pub struct NodeState {
     pub tor: bool,
     /// Whether apps can use the node through Lightning Node Connect right now.
     pub lnc: bool,
+    /// Its web interface, while it is running.
+    pub web: Option<WebInterface>,
     pub capabilities: Option<Capabilities>,
     /// While the node is not running, this, the balance and the channels are the last known ones.
     pub info: Option<NodeInfo>,
@@ -109,6 +111,7 @@ impl NodeState {
             tunnel: false,
             tor: false,
             lnc: false,
+            web: None,
             capabilities,
             info: None,
             block_height: None,

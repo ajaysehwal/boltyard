@@ -244,6 +244,34 @@ async fn restart_node(
         .map_err(message)
 }
 
+/// Opens an address in the browser. Not a command, so that the page can never choose the address.
+fn browse(address: &str) -> CommandResult<()> {
+    let program = match std::env::consts::OS {
+        "macos" => "open",
+        "windows" => "explorer",
+        _ => "xdg-open",
+    };
+    let mut browser = std::process::Command::new(program)
+        .arg(address)
+        .spawn()
+        .map_err(|e| format!("cannot open the browser: {e}"))?;
+    // It ends right away, and has to be waited for to be gone.
+    std::thread::spawn(move || browser.wait());
+    Ok(())
+}
+
+/// Shows a node's web interface in the browser.
+#[tauri::command]
+async fn open_web(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+) -> CommandResult<()> {
+    let web = app.engine(&handle).await?.web(&network, &node).await;
+    browse(&web.map_err(message)?.url)
+}
+
 #[tauri::command]
 async fn tunnel(
     app: State<'_, App>,
@@ -577,22 +605,10 @@ async fn check_for_updates() -> CommandResult<Option<String>> {
     newer_version().await.map_err(message)
 }
 
-/// Shows the latest release in the browser. The address is fixed, so that the page can never open
-/// anything else.
+/// Shows the latest release in the browser.
 #[tauri::command]
 fn open_downloads() -> CommandResult<()> {
-    let program = match std::env::consts::OS {
-        "macos" => "open",
-        "windows" => "explorer",
-        _ => "xdg-open",
-    };
-    let mut browser = std::process::Command::new(program)
-        .arg(DOWNLOADS)
-        .spawn()
-        .map_err(|e| format!("cannot open the browser: {e}"))?;
-    // It ends right away, and has to be waited for to be gone.
-    std::thread::spawn(move || browser.wait());
-    Ok(())
+    browse(DOWNLOADS)
 }
 
 #[tauri::command]
@@ -1062,6 +1078,7 @@ fn main() {
             stop_node,
             restart_node,
             rename_node,
+            open_web,
             tunnel,
             open_tunnel,
             close_tunnel,

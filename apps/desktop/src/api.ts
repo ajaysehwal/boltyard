@@ -87,6 +87,8 @@ export const api = {
     invoke<Payment>("pay_invoice", { network, node, bolt11 }),
   /** The latest payments, and the way they went. */
   payments: (network: string) => invoke<Route[]>("payments", { network }),
+  /** Shows the web interface of a running node in the browser. */
+  openWeb: (network: string, node: string) => invoke<void>("open_web", { network, node }),
   /** Null without a tunnel, and until its address works. */
   tunnel: (network: string, node: string) => invoke<Tunnel | null>("tunnel", { network, node }),
   openTunnel: (network: string, node: string) => invoke<Tunnel>("open_tunnel", { network, node }),

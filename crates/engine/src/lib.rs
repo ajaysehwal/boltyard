@@ -30,8 +30,8 @@ use async_trait::async_trait;
 use boltyard_adapters::{Bitcoind, LIT_DIR, P2P_PORT, cli, driver, image, litcli};
 use boltyard_core::{
     Channel, ChannelState, ContainerSpec, Credential, Driver, Error, Invoice, LightningNode,
-    NetworkSpec, NodeAccess, NodeContext, NodeKind, NodeSpec, Payment, Result, next_name,
-    validate_tag,
+    NetworkSpec, NodeAccess, NodeContext, NodeKind, NodeSpec, Payment, Result, WebInterface,
+    next_name, validate_tag,
 };
 use boltyard_runtime::{Helper, HelperSpec, Ports, Runtime, Started};
 pub use boltyard_runtime::{Terminal, TerminalInput};
@@ -1074,6 +1074,24 @@ impl Engine {
         Ok(())
     }
 
+    /// Where a browser can use a running node.
+    pub async fn web(&self, network: &str, node: &str) -> Result<WebInterface> {
+        let spec = self.store.load(network)?;
+        let node = spec.node(node)?;
+        let ports = self.ports(network, &node.name).await?;
+        self.web_of(network, node, &ports)
+            .ok_or_else(|| Error::invalid(format!("`{}` has no web interface", node.name)))
+    }
+
+    fn web_of(&self, network: &str, node: &NodeSpec, ports: &Ports) -> Option<WebInterface> {
+        driver(node.kind)?.web(&Access {
+            runtime: &self.runtime,
+            network,
+            node: &node.name,
+            ports,
+        })
+    }
+
     /// Gives a running node a public address. It lasts until the node or the network is stopped.
     pub async fn open_tunnel(&self, network: &str, node: &str) -> Result<Tunnel> {
         let _guard = self.change(network).await;
@@ -1270,6 +1288,7 @@ impl Engine {
         let Some(ports) = self.runtime.running_ports(&spec.name, &node.name).await? else {
             return Ok(state);
         };
+        state.web = self.web_of(&spec.name, node, &ports);
         state.ports = ports;
         state.status = NodeStatus::Running;
         let filled = answer(&node.name, async {

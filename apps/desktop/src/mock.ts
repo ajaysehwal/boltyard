@@ -61,6 +61,7 @@ const node = (
   tunnel: false,
   tor: false,
   lnc: kind === "litd",
+  web: kind === "litd" ? { url: "http://localhost:50014", password: "boltyard" } : null,
   capabilities:
     kind === "bitcoind"
       ? null

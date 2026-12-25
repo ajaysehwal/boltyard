@@ -67,6 +67,7 @@ async fn run(engine: &Engine, network: &str) -> Result<()> {
         assert_eq!(payment.paths[0][0].to, "bob");
     }
 
+    check_web(engine, network).await?;
     let screen = shell(engine, network, "litcli status\ntapcli getinfo\n").await?;
     assert!(screen.contains("\"taproot-assets\""), "{screen}");
     assert!(screen.contains("\"lnd_identity_pubkey\""), "{screen}");
@@ -123,7 +124,8 @@ async fn run(engine: &Engine, network: &str) -> Result<()> {
     assert_eq!(engine.lnc_sessions(network, "hub").await?.len(), 1);
     engine.stop_node(network, "hub").await?;
     let stopped = engine.state(network).await?;
-    assert!(!stopped.nodes[2].lnc);
+    assert!(!stopped.nodes[2].lnc && stopped.nodes[2].web.is_none());
+    assert!(engine.web(network, "hub").await.is_err());
     Ok(())
 }
 
@@ -147,6 +149,43 @@ async fn pay(
         }
         sleep(Duration::from_secs(1)).await;
     }
+}
+
+/// The page opens, and its password gives access to the node.
+async fn check_web(engine: &Engine, network: &str) -> Result<()> {
+    assert!(engine.web(network, "alice").await.is_err());
+    let web = engine.web(network, "bob").await?;
+    assert_eq!(engine.state(network).await?.nodes[2].web, Some(web.clone()));
+    let page = curl(&[&web.url]);
+    assert!(page.contains("<title>Lightning Terminal</title>"), "{page}");
+    // How the page itself calls LND: an empty gRPC message, and the password twice as a login.
+    let login = |password: &str| {
+        let credentials = format!("{password}:{password}");
+        let answer = curl(&[
+            "-i",
+            "-u",
+            &credentials,
+            "-H",
+            "Content-Type: application/grpc-web-text",
+            "-d",
+            "AAAAAAA=",
+            &format!("{}/lnrpc.Lightning/GetInfo", web.url),
+        ]);
+        answer.to_lowercase()
+    };
+    let (right, wrong) = (login(&web.password), login("wrong-password"));
+    assert!(!right.contains("grpc-status: 2"), "{right}");
+    assert!(wrong.contains("grpc-status: 2"), "{wrong}");
+    Ok(())
+}
+
+fn curl(args: &[&str]) -> String {
+    let output = std::process::Command::new("curl")
+        .args(["-s", "-m", "10"])
+        .args(args)
+        .output()
+        .expect("curl must be installed");
+    String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
 /// Types into the terminal of the Lightning Terminal node and returns what it shows.

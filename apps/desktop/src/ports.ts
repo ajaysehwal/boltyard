@@ -3,7 +3,7 @@ const portNames: Partial<Record<number, string>> = {
   10009: "gRPC",
   8080: "REST",
   8443: "Lightning Terminal (HTTPS)",
-  8444: "Lightning Terminal (HTTP)",
+  8444: "Lightning Terminal",
   3010: "REST",
   9736: "gRPC",
   3536: "gRPC",
