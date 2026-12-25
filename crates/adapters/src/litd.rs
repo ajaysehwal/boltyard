@@ -169,6 +169,7 @@ mod tests {
         for option in [
             "--lnd.noseedbackup",
             "--lnd.alias=alice",
+            "--lnd.keep-failed-payment-attempts",
             "--lnd.externalip=alice:9735",
         ] {
             assert!(cmd.iter().any(|o| o == option), "{option}: {cmd:?}");

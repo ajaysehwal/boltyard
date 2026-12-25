@@ -28,6 +28,7 @@ built with Rust and Tauri.
 - **Automatic mining.** Get a new block every 30 seconds, every 5 minutes, or at any interval of your own.
 - **Hold invoices.** Keep a payment waiting on an LND or Lightning Terminal node, then settle it or send it back.
 - **Payment routes.** See the way a payment went on the canvas, hop by hop, with amounts and fees.
+- **Failed payments.** See why a payment failed in plain words, and the channel where it stopped.
 - **Terminals and logs.** `lncli`, `litcli`, `lightning-cli` and `bitcoin-cli` work in every node without setup.
 - **Any version.** Run any published tag of the official images, or an image of your own, per node.
 - **Remote access.** Reach a node from a phone through a Cloudflare tunnel or a Tor onion service.
@@ -55,7 +56,8 @@ program uses one by the time the node starts, only that port moves, and Boltyard
 
 ### A closer look
 
-**Follow a payment.** Pick a payment to see its route, and what each channel on the way carried.
+**Follow a payment.** Pick a payment to see its route, and what each channel on the way carried. One that
+failed is shown in red, up to the channel where it stopped.
 
 <img alt="A payment of 80,000 sat from alice through carol to bob, highlighted on the canvas, next to carol's latest payments" src="docs/payment-route.webp">
 
@@ -130,7 +132,7 @@ boltyard open demo alice bob
 boltyard invoice demo bob 5000
 boltyard pay demo alice <invoice>
 boltyard invoice demo bob 5000 --hold   # then hold-ls, settle or cancel
-boltyard payments demo                  # the latest payments and their routes
+boltyard payments demo                  # the latest payments, their routes, and why some failed
 boltyard status demo --json
 ```
 
@@ -400,6 +402,12 @@ Polar is mature and does more. Boltyard focuses on being small, quick and script
   be cancelled here.
 - **Payment routes.** LND reports payments it passed on up to 15 seconds later, so a route can appear in
   steps. Routes need every node on the way to be running, and LDK Server does not report its part yet.
+- **Failed payments.** Core Lightning does not keep the reason, so Boltyard saves it for payments made with
+  it. For those made by other software, and for BOLT 12 offers, only what the nodes on the way report is
+  shown. LND and Lightning Terminal nodes that have been running since before an update to this version
+  need a restart to keep the whole route.
+- **Payments that LND splits.** If some parts arrive and others fail, the ones that arrived are held for a
+  minute, so it takes that long until the payment fails.
 - **Core Lightning gRPC.** It needs client certificates, which the app does not show yet. REST works.
 - **Older Lightning Terminal.** Versions with an LND that does not know Bitcoin Core 31 yet, such as
   `v0.13.0-alpha`, stop at once. Pick an older Bitcoin Core for them, just as for that LND by itself.

@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -6,9 +7,10 @@ use std::{
 use async_trait::async_trait;
 use boltyard_core::{
     Balance, Capabilities, Channel, ChannelState, ContainerSpec, Credential, Driver, Error,
-    Forward, Hop, Invoice, LightningNode, NodeAccess, NodeContext, NodeInfo, Payment, Result,
-    SentPayment,
+    FailedHop, Failure, FailureReason, Forward, Hop, Invoice, LightningNode, NodeAccess,
+    NodeContext, NodeInfo, Outcome, Payment, Result, SentPayment,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{P2P_PORT, bitcoind, http, lnd::unless_syncing};
@@ -18,6 +20,9 @@ const GRPC_PORT: u16 = 9736;
 const DATA_DIR: &str = "/root/.lightning";
 const CERT_PATH: &str = "/root/.lightning/regtest/server.pem";
 const PAYMENT_TIMEOUT_SECS: u32 = 60;
+/// Where failed payments are kept in the node's own database, because CLN forgets why they failed,
+/// and forgets those that never left the node altogether.
+const FAILED: [&str; 2] = ["boltyard", "failed"];
 
 pub struct Cln;
 
@@ -160,41 +165,230 @@ fn msat(value: &Value) -> u64 {
 }
 
 /// CLN does not remember routes, only what it handed to its own channels.
-fn sent(parts: &[Value], htlcs: &[Value]) -> Vec<SentPayment> {
-    let mut htlcs: Vec<_> = htlcs.iter().filter(|h| h["direction"] == "out").collect();
-    let mut payments: Vec<SentPayment> = Vec::new();
-    // Failed attempts look the same but come before the successful one, so start with the latest.
-    for part in parts.iter().rev() {
-        let (hash, sent_msat) = (text(&part["payment_hash"]), msat(&part["amount_sent_msat"]));
-        let found = htlcs.iter().rposition(|h| {
-            h["payment_hash"] == part["payment_hash"] && msat(&h["amount_msat"]) == sent_msat
-        });
-        let path = found.map(|at| htlcs.remove(at)).map(|htlc| Hop {
-            channel: text(&htlc["short_channel_id"]),
-            htlc: htlc["id"].as_u64(),
-            amount_msat: sent_msat,
-            to: None,
-        });
-        let amount_msat = msat(&part["amount_msat"]);
-        let payment = match payments.iter().position(|p| p.payment_hash == hash) {
-            Some(at) => &mut payments[at],
-            None => {
-                payments.push(SentPayment {
-                    payment_hash: hash,
-                    destination: text(&part["destination"]),
-                    created_at: part["created_at"].as_u64().unwrap_or(0),
-                    amount_msat: 0,
-                    fee_msat: 0,
-                    paths: Vec::new(),
-                });
-                payments.last_mut().expect("just added")
-            }
-        };
-        payment.amount_msat += amount_msat;
-        payment.fee_msat += sent_msat.saturating_sub(amount_msat);
-        payment.paths.extend(path.map(|hop| vec![hop]));
+fn sent(parts: &[Value], htlcs: &[Value], notes: &[Note]) -> Vec<SentPayment> {
+    let mut attempts: HashMap<&str, Vec<&Value>> = HashMap::new();
+    for part in parts {
+        let hash = part["payment_hash"].as_str().unwrap_or_default();
+        attempts.entry(hash).or_default().push(part);
     }
+    let mut payments = Vec::new();
+    for (hash, parts) in &attempts {
+        let with = |status: &str| -> Vec<&Value> {
+            let parts = parts.iter().filter(|p| p["status"] == status);
+            parts.copied().collect()
+        };
+        let complete = with("complete");
+        if !complete.is_empty() {
+            payments.push(succeeded(hash, &complete, htlcs));
+        } else if with("pending").is_empty() {
+            let note = notes.iter().find(|n| n.payment_hash == *hash);
+            payments.extend(failed(hash, parts, htlcs, note));
+        }
+    }
+    let unsent = notes
+        .iter()
+        .filter(|n| !attempts.contains_key(&*n.payment_hash));
+    payments.extend(unsent.map(|note| SentPayment {
+        payment_hash: note.payment_hash.clone(),
+        destination: note.destination.clone(),
+        created_at: note.failed_at,
+        amount_msat: note.amount_msat,
+        fee_msat: 0,
+        paths: Vec::new(),
+        failure: Some(note.failure()),
+    }));
     payments
+}
+
+fn succeeded(hash: &str, parts: &[&Value], htlcs: &[Value]) -> SentPayment {
+    let mut htlcs: Vec<_> = htlcs.iter().collect();
+    let sum = |key: &str| parts.iter().map(|p| msat(&p[key])).sum::<u64>();
+    let amount_msat = sum("amount_msat");
+    // Failed attempts look the same but come before the successful one, so start with the latest.
+    let paths = parts.iter().rev().filter_map(|part| {
+        let at = first_hop(part, &htlcs)?;
+        Some(vec![hop(htlcs.remove(at))])
+    });
+    SentPayment {
+        payment_hash: hash.into(),
+        destination: text(&parts[0]["destination"]),
+        created_at: created_at(parts[parts.len() - 1]),
+        amount_msat,
+        fee_msat: sum("amount_sent_msat").saturating_sub(amount_msat),
+        paths: paths.collect(),
+        failure: None,
+    }
+}
+
+fn failed(
+    hash: &str,
+    parts: &[&Value],
+    htlcs: &[Value],
+    note: Option<&Note>,
+) -> Option<SentPayment> {
+    let latest = parts.last()?;
+    // Other software can have tried again since.
+    let note = note.filter(|n| n.failed_at >= created_at(latest));
+    let largest = parts.iter().max_by_key(|p| msat(&p["amount_msat"]))?;
+    let htlcs: Vec<_> = htlcs.iter().collect();
+    let path = first_hop(largest, &htlcs).map(|at| vec![hop(htlcs[at])]);
+    Some(SentPayment {
+        payment_hash: hash.into(),
+        destination: text(&latest["destination"]),
+        created_at: created_at(latest),
+        amount_msat: note.map_or_else(|| msat(&largest["amount_msat"]), |n| n.amount_msat),
+        fee_msat: 0,
+        paths: path.into_iter().collect(),
+        failure: Some(note.map(Note::failure).unwrap_or_default()),
+    })
+}
+
+fn created_at(part: &Value) -> u64 {
+    part["created_at"].as_u64().unwrap_or(0)
+}
+
+/// The place of the latest payment on a channel that belongs to this part.
+fn first_hop(part: &Value, htlcs: &[&Value]) -> Option<usize> {
+    htlcs.iter().rposition(|h| {
+        h["direction"] == "out"
+            && h["payment_hash"] == part["payment_hash"]
+            && h["amount_msat"] == part["amount_sent_msat"]
+    })
+}
+
+fn hop(htlc: &Value) -> Hop {
+    Hop {
+        channel: text(&htlc["short_channel_id"]),
+        htlc: htlc["id"].as_u64(),
+        amount_msat: msat(&htlc["amount_msat"]),
+        to: None,
+    }
+}
+
+/// What Boltyard saves about a payment that failed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Note {
+    payment_hash: String,
+    destination: String,
+    amount_msat: u64,
+    /// In seconds since 1970.
+    failed_at: u64,
+    /// In CLN's own words.
+    message: String,
+    /// The public keys of both ends of the channel that failed.
+    ends: Option<(String, String)>,
+}
+
+impl Note {
+    /// `None` for what has no payment hash of its own, such as a BOLT 12 offer. CLN crashes when a
+    /// key that ends in an empty text is written twice.
+    fn new(invoice: &Value, message: &str) -> Option<Self> {
+        let payment_hash = invoice["payment_hash"].as_str().filter(|h| !h.is_empty())?;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
+        Some(Self {
+            payment_hash: payment_hash.into(),
+            destination: text(&invoice["payee"]),
+            amount_msat: msat(&invoice["amount_msat"]),
+            failed_at: now.as_secs(),
+            message: message.into(),
+            ends: None,
+        })
+    }
+
+    fn failure(&self) -> Failure {
+        let blamed = blamed_channel(&self.message);
+        if blamed.is_some() && self.ends.is_none() {
+            // Without its ends, nobody can be named.
+            return Failure {
+                reason: Some(FailureReason::NoRoute),
+                at: None,
+            };
+        }
+        let at = blamed.zip(self.ends.clone());
+        Failure {
+            reason: Some(reason(&self.message)),
+            at: at.map(|((channel, _), (from, to))| FailedHop {
+                channel: channel.into(),
+                from: Some(from),
+                to,
+            }),
+        }
+    }
+}
+
+/// The channel that a message of `xpay` blames, and its direction. It reads like
+/// `We got temporary_channel_failure for 138x1x0/0` or `but 138x1x0/0 layer xpay says max is`.
+fn blamed_channel(message: &str) -> Option<(&str, u64)> {
+    let (_, rest) = message
+        .rsplit_once("We got ")
+        .or_else(|| message.rsplit_once(", but "))?;
+    rest.split([' ', '(', ')', ',', '.']).find_map(|word| {
+        let (channel, direction) = word.split_once('/')?;
+        let is_id = channel.split('x').count() == 3
+            && channel.split('x').all(|part| part.parse::<u32>().is_ok());
+        is_id.then_some((channel, direction.parse().ok()?))
+    })
+}
+
+/// CLN only explains itself in words, so what they do not say clearly stays in its words.
+fn reason(message: &str) -> FailureReason {
+    let has = |words| message.contains(words);
+    if let Some((_, rest)) = message.rsplit_once("We got ") {
+        let code = rest.split(' ').next().unwrap_or_default();
+        return match code {
+            // Sent for both, but a channel whose peer is gone is also disabled.
+            "temporary_channel_failure" if has("disabled") => FailureReason::Offline,
+            "temporary_channel_failure" => FailureReason::Balance,
+            "unknown_next_peer" | "channel_disabled" => FailureReason::Offline,
+            _ => FailureReason::Other(code.replace('_', " ")),
+        };
+    }
+    if has("incorrect_or_unknown_payment_details") {
+        FailureReason::Refused
+    } else if has("Total source capacity") || has("source has maximum") || has("says max is") {
+        FailureReason::Balance
+    } else if has("channels to the source are disabled") {
+        FailureReason::Offline
+    } else if has("Timed out") {
+        FailureReason::Timeout
+    } else if has("could not find a usable set of paths") {
+        FailureReason::NoRoute
+    } else {
+        FailureReason::Other(message.into())
+    }
+}
+
+/// `None` for a payment that is still on its way.
+fn forwarded(raw: &Value) -> Option<Forward> {
+    let hop = |channel: &str, htlc: &str, amount: &str| Hop {
+        channel: text(&raw[channel]),
+        htlc: raw[htlc].as_u64(),
+        amount_msat: msat(&raw[amount]),
+        to: None,
+    };
+    let outcome = match raw["status"].as_str()? {
+        "settled" => Outcome::Settled,
+        "failed" => Outcome::Returned,
+        "local_failed" => Outcome::Failed(match raw["failure_reason"].as_str() {
+            Some("outgoing_peer_offline") => FailureReason::Offline,
+            _ => match raw["failreason"].as_str().unwrap_or_default() {
+                "WIRE_TEMPORARY_CHANNEL_FAILURE" => FailureReason::Balance,
+                "WIRE_UNKNOWN_NEXT_PEER" => FailureReason::Offline,
+                code => {
+                    let words = code.trim_start_matches("WIRE_").to_lowercase();
+                    FailureReason::Other(words.replace('_', " "))
+                }
+            },
+        }),
+        _ => return None,
+    };
+    Some(Forward {
+        incoming: hop("in_channel", "in_htlc_id", "in_msat"),
+        outgoing: hop("out_channel", "out_htlc_id", "out_msat"),
+        outcome,
+    })
 }
 
 impl ClnNode {
@@ -220,6 +414,27 @@ impl ClnNode {
             .as_str()
             .map_or_else(|| body.to_string(), String::from);
         Err(Error::node(&self.name, message))
+    }
+
+    async fn note_failure(&self, invoice: &Value, message: &str) -> Result<()> {
+        let Some(mut note) = Note::new(invoice, message) else {
+            return Ok(());
+        };
+        if let Some((channel, direction)) = blamed_channel(message) {
+            let known = self
+                .call("listchannels", json!({ "short_channel_id": channel }))
+                .await?;
+            let side = array(&known["channels"])
+                .iter()
+                .find(|c| c["direction"] == direction);
+            note.ends = side.map(|c| (text(&c["source"]), text(&c["destination"])));
+        }
+        let params = json!({
+            "key": [FAILED[0], FAILED[1], note.payment_hash],
+            "string": json!(note).to_string(),
+            "mode": "create-or-replace",
+        });
+        self.call("datastore", params).await.map(drop)
     }
 }
 
@@ -377,7 +592,14 @@ impl LightningNode for ClnNode {
     async fn pay_invoice(&self, bolt11: &str) -> Result<Payment> {
         let invoice = self.call("decode", json!({ "string": bolt11 })).await?;
         let params = json!({ "invstring": bolt11, "retry_for": PAYMENT_TIMEOUT_SECS });
-        let paid = self.call("xpay", params).await?;
+        let paid = match self.call("xpay", params).await {
+            Err(Error::Node { node, message }) => {
+                // Failing to save it must not hide why the payment failed.
+                let _ = self.note_failure(&invoice, &message).await;
+                return Err(Error::Node { node, message });
+            }
+            result => result?,
+        };
         let amount_msat = msat(&paid["amount_msat"]);
         let sent = msat(&paid["amount_sent_msat"]);
         Ok(Payment {
@@ -389,28 +611,155 @@ impl LightningNode for ClnNode {
     }
 
     async fn sent_payments(&self) -> Result<Vec<SentPayment>> {
-        let (parts, htlcs) = tokio::try_join!(
-            self.call("listsendpays", json!({ "status": "complete" })),
+        let (parts, htlcs, notes) = tokio::try_join!(
+            self.call("listsendpays", json!({})),
             self.call("listhtlcs", json!({})),
+            self.call("listdatastore", json!({ "key": FAILED })),
         )?;
-        Ok(sent(array(&parts["payments"]), array(&htlcs["htlcs"])))
+        let notes: Vec<Note> = array(&notes["datastore"])
+            .iter()
+            .filter_map(|entry| serde_json::from_str(entry["string"].as_str()?).ok())
+            .collect();
+        Ok(sent(
+            array(&parts["payments"]),
+            array(&htlcs["htlcs"]),
+            &notes,
+        ))
     }
 
     async fn forwards(&self) -> Result<Vec<Forward>> {
-        let params = json!({ "status": "settled" });
-        let reply = self.call("listforwards", params).await?;
-        let hop = |forward: &Value, channel: &str, htlc: &str, amount: &str| Hop {
-            channel: text(&forward[channel]),
-            htlc: forward[htlc].as_u64(),
-            amount_msat: msat(&forward[amount]),
-            to: None,
-        };
+        let reply = self.call("listforwards", json!({})).await?;
         Ok(array(&reply["forwards"])
             .iter()
-            .map(|f| Forward {
-                incoming: hop(f, "in_channel", "in_htlc_id", "in_msat"),
-                outgoing: hop(f, "out_channel", "out_htlc_id", "out_msat"),
-            })
+            .filter_map(forwarded)
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NO_BALANCE: &str = "Failed after 1 attempts. We got temporary_channel_failure for the \
+        invoice's route hint (138x1x0/0), assuming it can't carry 500000000msat. Then routing \
+        failed: We could not find a usable set of paths.";
+
+    fn note(hash: &str, failed_at: u64, message: &str) -> Note {
+        Note {
+            payment_hash: hash.into(),
+            destination: "dave".into(),
+            amount_msat: 500,
+            failed_at,
+            message: message.into(),
+            ends: Some(("carol".into(), "dave".into())),
+        }
+    }
+
+    fn part(hash: &str, status: &str) -> Value {
+        json!({
+            "payment_hash": hash, "status": status, "destination": "dave", "created_at": 10,
+            "amount_msat": 500, "amount_sent_msat": 501,
+        })
+    }
+
+    #[test]
+    fn messages_of_xpay_are_understood() {
+        use FailureReason::*;
+        for (message, reason_, channel) in [
+            (NO_BALANCE, Balance, Some(("138x1x0", 0))),
+            (
+                "Failed after 1 attempts. We got temporary_channel_failure for 138x1x0/1, \
+                 containing a channel_update: updating our map. Then routing failed: We could not \
+                 find a usable set of paths. All 1 channels to the destination are disabled.",
+                Offline,
+                Some(("138x1x0", 1)),
+            ),
+            (
+                "Failed: We could not find a usable set of paths. The shortest path is \
+                 144x1x0->132x1x0, but 132x1x0/1 layer xpay says max is 499999999msat",
+                Balance,
+                Some(("132x1x0", 1)),
+            ),
+            (
+                "Failed: We could not find a usable set of paths. Total source capacity is only \
+                 1000msat (in 1 channels).",
+                Balance,
+                None,
+            ),
+            (
+                "Failed: We could not find a usable set of paths. We know from auto.localchans \
+                 that source has maximum capacity 970183000msat (in 2 channels).",
+                Balance,
+                None,
+            ),
+            (
+                "Failed: We could not find a usable set of paths. All 1 channels to the source \
+                 are disabled.",
+                Offline,
+                None,
+            ),
+            (
+                "Destination said it doesn't know invoice: incorrect_or_unknown_payment_details",
+                Refused,
+                None,
+            ),
+            ("Invoice expired", Other("Invoice expired".into()), None),
+        ] {
+            assert_eq!(reason(message), reason_, "{message}");
+            assert_eq!(blamed_channel(message), channel, "{message}");
+        }
+    }
+
+    #[test]
+    fn failed_payments_are_told_from_others() {
+        let parts = [
+            part("retried", "failed"),
+            part("retried", "complete"),
+            part("underway", "failed"),
+            part("underway", "pending"),
+            part("failed", "failed"),
+        ];
+        let htlc = json!({
+            "payment_hash": "failed", "direction": "out", "amount_msat": 501,
+            "short_channel_id": "1x1x0", "id": 3,
+        });
+        let notes = [
+            note("retried", 9, NO_BALANCE),
+            note("failed", 11, NO_BALANCE),
+            note("unsent", 12, "Failed: Total source capacity is only 1msat"),
+        ];
+        let mut payments = sent(&parts, &[htlc], &notes);
+        payments.sort_by(|a, b| a.payment_hash.cmp(&b.payment_hash));
+        let [failed, retried, unsent] = &payments[..] else {
+            panic!("{payments:?}");
+        };
+        assert_eq!(retried.failure, None);
+        assert_eq!((retried.amount_msat, retried.fee_msat), (500, 1));
+        assert_eq!(failed.paths[0][0].channel, "1x1x0");
+        let at = failed.failure.as_ref().unwrap().at.as_ref().unwrap();
+        assert_eq!(
+            (&*at.channel, at.from.as_deref()),
+            ("138x1x0", Some("carol"))
+        );
+        assert!(unsent.paths.is_empty());
+        let reason = &unsent.failure.as_ref().unwrap().reason;
+        assert_eq!(*reason, Some(FailureReason::Balance));
+    }
+
+    #[test]
+    fn only_what_has_a_payment_hash_is_noted() {
+        let invoice = json!({ "payment_hash": "ab", "payee": "dave", "amount_msat": 5 });
+        let note = Note::new(&invoice, "words").unwrap();
+        assert_eq!((&*note.payment_hash, note.amount_msat), ("ab", 5));
+        let offer = json!({ "type": "bolt12 offer", "offer_amount_msat": 5 });
+        assert_eq!(Note::new(&offer, "words"), None);
+        assert_eq!(Note::new(&json!({ "payment_hash": "" }), "words"), None);
+    }
+
+    #[test]
+    fn an_old_note_does_not_explain_a_later_attempt() {
+        let notes = [note("failed", 9, NO_BALANCE)];
+        let payments = sent(&[part("failed", "failed")], &[], &notes);
+        assert_eq!(payments[0].failure, Some(Failure::default()));
     }
 }

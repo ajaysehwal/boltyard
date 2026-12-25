@@ -79,8 +79,13 @@ async fn run(engine: &Engine, network: &str) -> Result<()> {
 
         // The payer knows how it ended, although nobody waited for it.
         let sent = engine.payments(network).await?;
-        assert!(sent.iter().any(|p| p.payment_hash == kept), "{sent:?}");
-        assert!(!sent.iter().any(|p| p.payment_hash == returned));
+        let failure = |hash: &str| {
+            let payment = sent.iter().find(|p| p.payment_hash == hash);
+            payment.expect("it is listed").failure.as_ref()
+        };
+        assert_eq!(failure(&kept), None);
+        let reason = &failure(&returned).expect("it was sent back").reason;
+        assert!(reason.starts_with("shop did not accept it"), "{reason}");
     }
     assert_eq!(engine.hold_invoices(network, "shop").await?.len(), 4);
 

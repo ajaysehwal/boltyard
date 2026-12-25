@@ -2,9 +2,11 @@ import { expect, test } from "vitest";
 import type { Channel } from "./bindings/Channel";
 import type { NetworkState } from "./bindings/NetworkState";
 import type { NodeState } from "./bindings/NodeState";
+import type { Route } from "./bindings/Route";
 import type { Template } from "./bindings/Template";
 import {
   arrange,
+  attempt,
   CARD,
   curve,
   defaultPosition,
@@ -107,13 +109,51 @@ test("a payment flows through its own channels only, in its own direction", () =
     fee_msat: 1,
     paths: [path],
     complete: true,
+    failure: null,
   };
   expect(stops(path)).toEqual(["a", "b", "c"]);
   expect(all.map((l) => flow(route, l))).toEqual([
-    { forward: true, amount_msat: 101 },
-    { forward: false, amount_msat: 100 },
+    { forward: true, amount_msat: 101, outcome: "paid" },
+    { forward: false, amount_msat: 100, outcome: "paid" },
     undefined,
   ]);
+
+  const at = { from: "b", to: "c", channel: "2x1x0" };
+  const failed = { ...route, paths: [path.slice(0, 1)], failure: { reason: "", at } };
+  expect(all.map((l) => flow(failed, l)?.outcome)).toEqual(["tried", "failed", undefined]);
+});
+
+test("a failed payment is told as far as it is known", () => {
+  const hop = { from: "a", to: "b", channel: "1x1x0", amount_msat: 1 };
+  const at = { from: "c", to: "d", channel: "3x1x0" };
+  const steps = (route: Partial<Route>) =>
+    attempt({
+      payment_hash: "",
+      from: "a",
+      to: "d",
+      created_at: 0,
+      amount_msat: 1,
+      fee_msat: 0,
+      paths: [[hop]],
+      complete: false,
+      failure: { reason: "", at: null },
+      ...route,
+    }).map((s) => `${s.by} ${s.name}`);
+  const reason = "";
+  expect(steps({ failure: { reason, at: { ...at, from: "b" } }, complete: true })).toEqual([
+    "start a",
+    "hop b",
+    "failure d",
+  ]);
+  expect(steps({ failure: { reason, at } })).toEqual([
+    "start a",
+    "hop b",
+    "unknown c",
+    "failure d",
+  ]);
+  expect(steps({})).toEqual(["start a", "hop b", "unknown d"]);
+  expect(steps({ paths: [] })).toEqual(["start a", "failure d"]);
+  expect(steps({ to: "b", complete: true })).toEqual(["start a", "hop b"]);
 });
 
 test("channels start on the sides that face each other", () => {

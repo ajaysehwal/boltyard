@@ -148,17 +148,38 @@ const payment = (
   fee_msat,
   paths: [path],
   complete: true,
+  failure: null,
 });
-const payments = [
+const payments: Route[] = [
+  {
+    ...payment(1, 200_000_000, 0, [hop("a", "alice", "bob", 200_000_200)]),
+    to: "carol",
+    failure: {
+      reason: "bob did not have enough balance to pass this on",
+      at: { from: "bob", to: "carol", channel: "cx1x0" },
+    },
+  },
   payment(2, 80_000_000, 1080, [
     hop("b", "alice", "carol", 80_001_080),
     hop("c", "carol", "bob", 80_000_000),
   ]),
+  {
+    ...payment(5, 3_000_000_000, 0, [hop("c", "carol", "bob", 0)]),
+    paths: [],
+    complete: false,
+    failure: { reason: "carol did not have enough balance in active channels", at: null },
+  },
   payment(9, 250_000_000, 0, [hop("a", "alice", "bob", 250_000_000)]),
   payment(14, 25_000_000, 1025, [
     hop("c", "bob", "carol", 25_001_025),
     hop("b", "carol", "alice", 25_000_000),
   ]),
+  {
+    ...payment(22, 40_000_000, 0, [hop("c", "carol", "bob", 40_000_000)]),
+    to: "alice",
+    complete: false,
+    failure: { reason: "carol does not remember why", at: null },
+  },
   payment(31, 500_000_000, 0, [hop("c", "carol", "bob", 500_000_000)]),
 ];
 
@@ -401,7 +422,7 @@ mockIPC(
     if (cmd === "remove_snapshot")
       snapshots = snapshots.filter((s) => s.name !== (args as { name: string }).name);
     if (cmd === "payments") return payments;
-    if (cmd === "pay_invoice") return { ...payments[0], held: false };
+    if (cmd === "pay_invoice") return { ...payments.find((p) => !p.failure), held: false };
     if (cmd === "hold_invoices")
       return holds.filter((h) => h.node === (args as { node: string }).node);
     if (cmd === "settle_invoice" || cmd === "cancel_invoice") {

@@ -13,7 +13,7 @@ import { api } from "../api";
 import type { NodeState } from "../bindings/NodeState";
 import type { Route } from "../bindings/Route";
 import type { WebInterface } from "../bindings/WebInterface";
-import { flow, isOpen, type Link } from "../graph";
+import { flow, isOpen, type Link, touched } from "../graph";
 import { portName } from "../ports";
 import { useAction, useCredentials, useTor, useTunnel } from "../store";
 import {
@@ -85,9 +85,7 @@ export function NodeInspector({
   const available: readonly InspectorTab[] =
     node.kind === "bitcoind" ? tabs.filter((t) => t !== "payments") : tabs;
   const tab = available.includes(picked) ? picked : "info";
-  const own = payments?.filter((p) =>
-    p.paths.flat().some((h) => h.from === node.name || h.to === node.name),
-  );
+  const own = payments?.filter((p) => touched(p).has(node.name));
   return (
     <>
       <header className="flex items-center gap-2.5 pt-3.5 pr-2.5 pb-1.5 pl-4">

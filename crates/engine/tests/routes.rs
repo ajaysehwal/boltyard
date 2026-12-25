@@ -1,4 +1,5 @@
-//! Payments must be traced through nodes of every implementation, whoever sends them.
+//! Payments must be traced through nodes of every implementation, whoever sends them, and those that
+//! fail must say where and why.
 //!
 //! Needs Docker: `cargo test -p boltyard-engine --test routes -- --ignored`
 
@@ -18,25 +19,177 @@ const NODES: [(&str, NodeKind); 4] = [
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs Docker"]
 async fn payments_are_traced_through_every_implementation() {
-    let network = format!("test-routes-{}", std::process::id());
+    in_network("routes", &NODES, run).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker"]
+async fn failures_at_an_lnd_node_are_explained() {
+    let nodes = [
+        ("alice", NodeKind::Lnd),
+        ("bob", NodeKind::Lnd),
+        ("carol", NodeKind::Cln),
+    ];
+    in_network("failures-lnd", &nodes, async |engine, network| {
+        fail(engine, network).await?;
+        refuse(engine, network).await
+    })
+    .await;
+}
+
+/// It runs LND inside, as the sender and on the way.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker"]
+async fn failures_at_lightning_terminal_are_explained() {
+    let nodes = [
+        ("alice", NodeKind::Litd),
+        ("bob", NodeKind::Litd),
+        ("carol", NodeKind::Cln),
+    ];
+    in_network("failures-litd", &nodes, async |engine, network| {
+        fail(engine, network).await?;
+        refuse(engine, network).await
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker"]
+async fn failures_at_a_core_lightning_node_are_explained() {
+    let nodes = [
+        ("alice", NodeKind::Lnd),
+        ("bob", NodeKind::Cln),
+        ("carol", NodeKind::Cln),
+    ];
+    in_network("failures-cln", &nodes, fail).await;
+}
+
+/// Runs a test in a network of its own, and removes it whatever happens.
+async fn in_network(
+    name: &str,
+    nodes: &[(&str, NodeKind)],
+    test: impl AsyncFnOnce(&Engine, &str) -> Result<()>,
+) {
+    let network = format!("test-{name}-{}", std::process::id());
     let home = std::env::temp_dir().join(&network);
     let engine = Engine::new(&home).await.expect("Docker must be running");
-    let mut nodes = vec![NodeSpec::new("bitcoind", NodeKind::Bitcoind)];
-    nodes.extend(NODES.map(|(name, kind)| NodeSpec::new(name, kind)));
-    let name = network.clone();
+    let mut specs = vec![NodeSpec::new("bitcoind", NodeKind::Bitcoind)];
+    specs.extend(nodes.iter().map(|(name, kind)| NodeSpec::new(*name, *kind)));
     engine
         .create(&NetworkSpec {
-            name,
+            name: network.clone(),
             mine_every: None,
-            nodes,
+            nodes: specs,
         })
         .unwrap();
 
-    let result = run(&engine, &network).await;
+    let result = test(&engine, &network).await;
     let removed = engine.remove(&network).await;
     let _ = std::fs::remove_dir_all(&home);
     result.unwrap();
     removed.unwrap();
+}
+
+/// `alice` and `carol` have a channel to `bob`, who has nothing to pass on.
+async fn fail(engine: &Engine, network: &str) -> Result<()> {
+    engine.up(network).await?;
+    for from in ["alice", "carol"] {
+        engine.fund(network, from, 10_000_000).await?;
+        engine.open_channel(network, from, "bob", 1_000_000).await?;
+    }
+    for (from, to) in [("alice", "carol"), ("carol", "alice")] {
+        let payment = fail_to_pay(engine, network, from, to, 100_000_000, |p| {
+            p.failure.as_ref().is_some_and(|f| f.at.is_some())
+        })
+        .await?;
+        let failure = payment.failure.as_ref().unwrap();
+        assert_eq!(
+            failure.reason,
+            "bob did not have enough balance to pass this on"
+        );
+        let at = failure.at.as_ref().unwrap();
+        assert_eq!((&*at.from, &*at.to), ("bob", to));
+        let hops: Vec<_> = payment.paths.iter().flatten().collect();
+        assert_eq!((&*hops[0].from, &*hops[0].to), (from, "bob"));
+        assert!(payment.complete, "{payment:?}");
+
+        let payment = fail_to_pay(engine, network, from, "bob", 2_000_000_000, |_| true).await?;
+        assert!(payment.paths.is_empty(), "{payment:?}");
+        assert_eq!(
+            payment.failure.unwrap().reason,
+            format!("{from} did not have enough balance in active channels")
+        );
+    }
+
+    // Everything is still known after a restart.
+    let before = engine.payments(network).await?;
+    engine.down(network).await?;
+    engine.up(network).await?;
+    assert_eq!(engine.payments(network).await?, before);
+    Ok(())
+}
+
+/// `bob` turns payments away that reached him.
+async fn refuse(engine: &Engine, network: &str) -> Result<()> {
+    // Only LND can close an invoice that a payer already has.
+    let invoice = engine
+        .create_hold_invoice(network, "bob", 1_000_000, "closed")
+        .await?;
+    engine
+        .cancel_invoice(network, "bob", &invoice.payment_hash)
+        .await?;
+    for from in ["alice", "carol"] {
+        let paid = engine.pay_invoice(network, from, &invoice.bolt11).await;
+        assert!(matches!(paid, Err(Error::Node { .. })), "{paid:?}");
+    }
+    let payments = engine.payments(network).await?;
+    let refused = payments
+        .iter()
+        .filter(|p| p.payment_hash == invoice.payment_hash);
+    let refused: Vec<_> = refused.collect();
+    assert_eq!(refused.len(), 2);
+    for payment in refused {
+        let failure = payment.failure.as_ref().unwrap();
+        assert!(
+            failure.reason.starts_with("bob did not accept it"),
+            "{payment:?}"
+        );
+        assert!(payment.complete && failure.at.is_none(), "{payment:?}");
+    }
+    Ok(())
+}
+
+/// Repeats a payment until it fails in the expected way, because the sender first has to hear of
+/// every channel.
+async fn fail_to_pay(
+    engine: &Engine,
+    network: &str,
+    from: &str,
+    to: &str,
+    amount_msat: u64,
+    expected: impl Fn(&Route) -> bool,
+) -> Result<Route> {
+    let mut last = None;
+    for _ in 0..30 {
+        let invoice = engine
+            .create_invoice(network, to, amount_msat, "fails")
+            .await?;
+        let paid = engine.pay_invoice(network, from, &invoice.bolt11).await;
+        assert!(matches!(paid, Err(Error::Node { .. })), "{paid:?}");
+        let payments = engine.payments(network).await?;
+        let found = payments
+            .into_iter()
+            .find(|p| p.payment_hash == invoice.payment_hash)
+            .expect("the payment is listed");
+        assert_eq!((&*found.from, &*found.to), (from, to));
+        assert_eq!(found.amount_msat, amount_msat);
+        if expected(&found) {
+            return Ok(found);
+        }
+        last = Some(found);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    panic!("failed in another way: {last:?}");
 }
 
 async fn run(engine: &Engine, network: &str) -> Result<()> {
@@ -60,7 +213,9 @@ async fn run(engine: &Engine, network: &str) -> Result<()> {
     engine.down(network).await?;
     assert_eq!(engine.payments(network).await?, []);
     engine.up(network).await?;
-    let payments = engine.payments(network).await?;
+    let mut payments = engine.payments(network).await?;
+    // Those from before the sender had heard of every channel.
+    payments.retain(|p| p.failure.is_none());
     assert_eq!(payments.len(), 3);
     assert!(payments.iter().all(|p| p.complete), "{payments:?}");
     Ok(())

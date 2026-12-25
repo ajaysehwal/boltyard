@@ -1,4 +1,8 @@
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use async_trait::async_trait;
 use base64::{
@@ -7,8 +11,9 @@ use base64::{
 };
 use boltyard_core::{
     Balance, Capabilities, Channel, ChannelState, ContainerSpec, Credential, Driver, Error,
-    Forward, HoldInvoice, HoldStatus, Hop, Invoice, LightningNode, NodeAccess, NodeContext,
-    NodeInfo, NodeSpec, Payment, Result, SentPayment,
+    FailedHop, Failure, FailureReason, Forward, HoldInvoice, HoldStatus, Hop, Invoice,
+    LightningNode, NodeAccess, NodeContext, NodeInfo, NodeSpec, Outcome, Payment, Result,
+    SentPayment,
 };
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -61,6 +66,7 @@ impl Driver for Lnd {
             macaroon: hex::encode(macaroon),
             http: http::pinned_client(name, &cert).map_err(starting)?,
             routable: Mutex::default(),
+            receivers: Mutex::default(),
         };
         node.info().await.map_err(starting)?;
         Ok(Arc::new(node))
@@ -136,6 +142,8 @@ pub fn options(ctx: &NodeContext<'_>) -> Vec<String> {
         "--debuglevel=info",
         // Announce channels right away instead of batching for 90 seconds.
         "--trickledelay=500",
+        // Without them, nothing tells how far a failed payment got.
+        "--keep-failed-payment-attempts",
         // Looking for more peers connects again to ones it already has, which takes their channels
         // offline for a moment.
         "--nobootstrap",
@@ -193,6 +201,8 @@ struct LndNode {
     http: reqwest::Client,
     /// Channels already seen in the graph. They never leave it while open, so ask only once.
     routable: Mutex<HashSet<String>>,
+    /// Receivers of invoices whose payment never left this node, which LND does not repeat.
+    receivers: Mutex<HashMap<String, String>>,
 }
 
 /// LND encodes 64-bit integers as JSON strings and 32-bit ones as numbers.
@@ -224,36 +234,92 @@ fn chan_id(short_id: &str) -> Option<u64> {
     Some(next()? << 40 | next()? << 16 | next()?)
 }
 
-fn sent(payment: &Value) -> SentPayment {
-    let paths: Vec<Vec<Hop>> = array(&payment["htlcs"])
+/// The whole way of one part of a payment, however far it got.
+fn path(htlc: &Value) -> Vec<Hop> {
+    // Each hop says what it passes on, which is what enters the channel after it.
+    let mut amount_msat = uint(&htlc["route"]["total_amt_msat"]);
+    array(&htlc["route"]["hops"])
         .iter()
-        .filter(|h| h["status"] == "SUCCEEDED")
-        .map(|h| {
-            // Each hop says what it passes on, which is what enters the channel after it.
-            let mut amount_msat = uint(&h["route"]["total_amt_msat"]);
-            array(&h["route"]["hops"])
-                .iter()
-                .map(|hop| Hop {
-                    channel: short_id(hop["chan_id"].as_str().unwrap_or_default()),
-                    htlc: None,
-                    amount_msat: std::mem::replace(
-                        &mut amount_msat,
-                        uint(&hop["amt_to_forward_msat"]),
-                    ),
-                    to: Some(text(&hop["pub_key"])),
-                })
-                .collect()
+        .map(|hop| Hop {
+            channel: short_id(hop["chan_id"].as_str().unwrap_or_default()),
+            htlc: None,
+            amount_msat: std::mem::replace(&mut amount_msat, uint(&hop["amt_to_forward_msat"])),
+            to: Some(text(&hop["pub_key"])),
         })
-        .collect();
-    let last = paths.first().and_then(|p| p.last());
-    SentPayment {
+        .collect()
+}
+
+/// `None` for a payment that is still on its way. The destination is empty if LND does not say it.
+fn sent(payment: &Value) -> Option<SentPayment> {
+    let htlcs = array(&payment["htlcs"]);
+    let (paths, destination, failure) = match payment["status"].as_str()? {
+        "SUCCEEDED" => {
+            let succeeded = htlcs.iter().filter(|h| h["status"] == "SUCCEEDED");
+            let paths: Vec<_> = succeeded.map(path).collect();
+            let destination = paths.first().and_then(|p| p.last()?.to.clone());
+            (paths, destination, None)
+        }
+        "FAILED" => {
+            let (path, destination, failure) = failure(payment);
+            (path.into_iter().collect(), destination, Some(failure))
+        }
+        _ => return None,
+    };
+    Some(SentPayment {
         payment_hash: text(&payment["payment_hash"]),
-        destination: last.and_then(|h| h.to.clone()).unwrap_or_default(),
+        destination: destination.unwrap_or_default(),
         created_at: uint(&payment["creation_date"]),
         amount_msat: uint(&payment["value_msat"]),
         fee_msat: uint(&payment["fee_msat"]),
         paths,
-    }
+        failure,
+    })
+}
+
+/// How far a failed payment got, where it was going, and why it failed.
+fn failure(payment: &Value) -> (Option<Vec<Hop>>, Option<String>, Failure) {
+    // LND splits a payment into ever smaller parts, so the largest one tells most. Parts that
+    // arrive while others fail run into a timeout, which says nothing about the cause.
+    let attempt = array(&payment["htlcs"])
+        .iter()
+        .filter(|h| h["status"] == "FAILED" && h["failure"].is_object())
+        .max_by_key(|h| {
+            let code = &h["failure"]["code"];
+            (
+                code == "INCORRECT_OR_UNKNOWN_PAYMENT_DETAILS",
+                code != "MPP_TIMEOUT",
+                uint(&h["route"]["total_amt_msat"]),
+            )
+        });
+    let Some(attempt) = attempt else {
+        let reason = match payment["failure_reason"].as_str().unwrap_or_default() {
+            "FAILURE_REASON_INSUFFICIENT_BALANCE" => Some(FailureReason::Balance),
+            "FAILURE_REASON_NO_ROUTE" => Some(FailureReason::NoRoute),
+            "FAILURE_REASON_TIMEOUT" => Some(FailureReason::Timeout),
+            "FAILURE_REASON_INCORRECT_PAYMENT_DETAILS" => Some(FailureReason::Refused),
+            _ => None,
+        };
+        return (None, None, Failure { reason, at: None });
+    };
+    let reason = match attempt["failure"]["code"].as_str().unwrap_or_default() {
+        "TEMPORARY_CHANNEL_FAILURE" => FailureReason::Balance,
+        "UNKNOWN_NEXT_PEER" | "CHANNEL_DISABLED" => FailureReason::Offline,
+        "INCORRECT_OR_UNKNOWN_PAYMENT_DETAILS" => FailureReason::Refused,
+        "MPP_TIMEOUT" => FailureReason::Timeout,
+        code => FailureReason::Other(code.to_lowercase().replace('_', " ")),
+    };
+    let mut path = path(attempt);
+    let destination = path.last().and_then(|h| h.to.clone());
+    // Counts the nodes, starting with the sender, so it is also the place of the next channel.
+    let source = uint(&attempt["failure"]["failure_source_index"]) as usize;
+    let failed = path.drain(source.min(path.len())..).next();
+    let at = failed.map(|hop| FailedHop {
+        channel: hop.channel,
+        from: path.last().and_then(|h| h.to.clone()),
+        to: hop.to.unwrap_or_default(),
+    });
+    let reason = Some(reason);
+    (Some(path), destination, Failure { reason, at })
 }
 
 /// `None` for an ordinary invoice.
@@ -357,6 +423,25 @@ impl LndNode {
             self.routable.lock().await.insert(chan_id.into());
         }
         Ok(known)
+    }
+
+    /// Who gets the money of an invoice. Empty if there is no invoice.
+    async fn receiver(&self, bolt11: &str) -> Result<String> {
+        if bolt11.is_empty() {
+            return Ok(String::new());
+        }
+        if let Some(known) = self.receivers.lock().await.get(bolt11) {
+            return Ok(known.clone());
+        }
+        let receiver = match self.get(&format!("/v1/payreq/{bolt11}")).await {
+            Ok(invoice) => text(&invoice["destination"]),
+            // One odd payment must not hide all others.
+            Err(Error::Node { .. }) => String::new(),
+            Err(e) => return Err(e),
+        };
+        let mut receivers = self.receivers.lock().await;
+        receivers.insert(bolt11.into(), receiver.clone());
+        Ok(receiver)
     }
 
     fn channel(&self, raw: &Value, state: ChannelState, peer_key: &str) -> Channel {
@@ -548,7 +633,13 @@ impl LightningNode for LndNode {
         }));
         let result = self.first(request).await?;
         if result["status"] != "SUCCEEDED" {
-            let reason = text(&result["failure_reason"]);
+            let reason = match result["failure_reason"].as_str().unwrap_or_default() {
+                "FAILURE_REASON_INSUFFICIENT_BALANCE" => "not enough balance in active channels",
+                "FAILURE_REASON_NO_ROUTE" => "no route could carry it",
+                "FAILURE_REASON_TIMEOUT" => "it took too long",
+                "FAILURE_REASON_INCORRECT_PAYMENT_DETAILS" => "the receiver did not accept it",
+                other => other,
+            };
             return Err(Error::node(&self.name, format!("payment failed: {reason}")));
         }
         Ok(Payment {
@@ -560,9 +651,20 @@ impl LightningNode for LndNode {
     }
 
     async fn sent_payments(&self) -> Result<Vec<SentPayment>> {
-        let path = format!("/v1/payments?reversed=true&max_payments={HISTORY}");
+        let path =
+            format!("/v1/payments?include_incomplete=true&reversed=true&max_payments={HISTORY}");
         let reply = self.get(&path).await?;
-        Ok(array(&reply["payments"]).iter().map(sent).collect())
+        let mut payments = Vec::new();
+        for raw in array(&reply["payments"]) {
+            let Some(mut payment) = sent(raw) else {
+                continue;
+            };
+            if payment.destination.is_empty() {
+                payment.destination = self.receiver(&text(&raw["payment_request"])).await?;
+            }
+            payments.push(payment);
+        }
+        Ok(payments)
     }
 
     async fn forwards(&self) -> Result<Vec<Forward>> {
@@ -580,6 +682,7 @@ impl LightningNode for LndNode {
             .map(|e| Forward {
                 incoming: hop(e, "chan_id_in", "incoming_htlc_id", "amt_in_msat"),
                 outgoing: hop(e, "chan_id_out", "outgoing_htlc_id", "amt_out_msat"),
+                outcome: Outcome::Settled,
             })
             .collect())
     }
@@ -590,6 +693,65 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
+
+    fn attempt(sat: u64, code: &str, source: u64) -> Value {
+        let hop = |id: u64, to: &str| json!({ "chan_id": (id << 40).to_string(), "pub_key": to });
+        json!({
+            "status": "FAILED",
+            "route": {
+                "total_amt_msat": (sat * 1000).to_string(),
+                "hops": [hop(1, "bob"), hop(2, "carol"), hop(3, "dave")],
+            },
+            "failure": { "code": code, "failure_source_index": source },
+        })
+    }
+
+    fn failed(reason: &str, htlcs: &[Value]) -> SentPayment {
+        let raw = json!({ "status": "FAILED", "failure_reason": reason, "htlcs": htlcs });
+        sent(&raw).unwrap()
+    }
+
+    #[test]
+    fn a_failed_payment_ends_before_the_channel_that_failed() {
+        // The last part arrived, and waited for the others until it ran into a timeout.
+        let htlcs = [
+            attempt(500, "TEMPORARY_CHANNEL_FAILURE", 2),
+            attempt(250, "TEMPORARY_CHANNEL_FAILURE", 1),
+            attempt(900, "MPP_TIMEOUT", 3),
+        ];
+        let payment = failed("FAILURE_REASON_TIMEOUT", &htlcs);
+        assert_eq!(payment.destination, "dave");
+        let channels: Vec<_> = payment.paths[0].iter().map(|h| &*h.channel).collect();
+        assert_eq!(channels, ["1x0x0", "2x0x0"]);
+        let failure = payment.failure.unwrap();
+        assert_eq!(failure.reason, Some(FailureReason::Balance));
+        let at = failure.at.unwrap();
+        assert_eq!((&*at.channel, &*at.to), ("3x0x0", "dave"));
+        assert_eq!(at.from.as_deref(), Some("carol"));
+    }
+
+    #[test]
+    fn a_refused_payment_went_all_the_way() {
+        let htlcs = [attempt(500, "INCORRECT_OR_UNKNOWN_PAYMENT_DETAILS", 3)];
+        let payment = failed("FAILURE_REASON_INCORRECT_PAYMENT_DETAILS", &htlcs);
+        assert_eq!(payment.paths[0].len(), 3);
+        let failure = payment.failure.unwrap();
+        assert_eq!(
+            (failure.reason, failure.at),
+            (Some(FailureReason::Refused), None)
+        );
+    }
+
+    #[test]
+    fn a_payment_can_fail_before_it_leaves() {
+        let payment = failed("FAILURE_REASON_INSUFFICIENT_BALANCE", &[]);
+        assert!(payment.paths.is_empty());
+        assert_eq!(
+            payment.failure.unwrap().reason,
+            Some(FailureReason::Balance)
+        );
+        assert_eq!(sent(&json!({ "status": "IN_FLIGHT" })), None);
+    }
 
     #[test]
     fn short_channel_ids_convert_both_ways() {
