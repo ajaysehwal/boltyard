@@ -224,7 +224,7 @@ test("arranged channels lead to the right, from the node that opened them", () =
   expect(spots.hub!.x).toBeLessThan(spots.shop!.x);
 });
 
-test("every channel has its own place on a card, in the order of where it leads", () => {
+test("every channel has a port of its own, in the order of where it leads", () => {
   const all = links(
     network([
       ["a", "low"],
@@ -233,13 +233,30 @@ test("every channel has its own place on a card, in the order of where it leads"
     ]),
   );
   const spots = { a: { x: 0, y: 200 }, low: { x: 400, y: 400 }, high: { x: 400, y: 0 } };
-  const drawn = draw(all, spots, (l) => nearestEnds(spots.a, spots[l.to as "low"]));
-  const [low, high, second] = all.map((l) => drawn.get(l.id)!);
-  expect(high!.offsets.from).toBeLessThan(second!.offsets.from);
-  expect(second!.offsets.from).toBeLessThan(low!.offsets.from);
+  const { cards, labels } = draw(all, spots, (l) => nearestEnds(spots.a, spots[l.to as "low"]));
+  const [low, high, second] = all.map((l) => l.id);
+  expect(cards.a!.ports.map((p) => p.id)).toEqual([high, second, low]);
   // The same order on the other card, so the two never cross.
-  expect(high!.offsets.to).toBeLessThan(second!.offsets.to);
-  expect(high!.label).not.toBe(second!.label);
+  expect(cards.high!.ports.map((p) => p.id)).toEqual([high, second]);
+  expect(cards.a!.ports.every((p) => p.opener && p.side === "right")).toBe(true);
+  expect(cards.high!.ports.every((p) => !p.opener && p.side === "left")).toBe(true);
+  expect(labels.get(high!)).not.toBe(labels.get(second!));
+});
+
+test("a card grows with its channels, and always has room for one more", () => {
+  for (const count of [0, 1, 3, 4, 6, 20]) {
+    const all = links(network(Array.from({ length: count }, () => ["a", "b"])));
+    const spots = { a: { x: 0, y: 0 }, b: { x: 400, y: 0 } };
+    const { a } = draw(all, spots, () => ({ from: "right", to: "left" })).cards;
+    const places = [...a!.ports.map((p) => p.y), a!.free.right];
+    expect(places).toHaveLength(count + 1);
+    expect(places).toEqual([...new Set(places)].sort((x, y) => x - y));
+    expect(places[0]).toBeGreaterThan(5);
+    expect(places.at(-1)).toBeLessThan(a!.height - 5);
+    expect(a!.height).toBeGreaterThanOrEqual(CARD.height);
+    // Rows are 184 apart, so a card never reaches the next one.
+    expect(a!.height).toBeLessThanOrEqual(172);
+  }
 });
 
 test("a channel being opened is drawn until its node reports it", () => {

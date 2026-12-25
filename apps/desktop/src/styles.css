@@ -100,29 +100,35 @@
   --xy-background-color: var(--canvas);
   --xy-background-pattern-color: var(--dots);
 }
-/* A dot on nodes without channels, and a plus on every node that the pointer is over. */
+/* Ports sit on the edge of a card: one for each channel, and a free one on each side. */
 .react-flow__handle {
   display: grid;
   place-items: center;
+  box-sizing: border-box;
   width: 10px;
   height: 10px;
+  min-width: 0;
+  min-height: 0;
   border-radius: 999px;
   background: var(--surface);
-  border: 2px solid var(--muted);
+  border: 2px solid var(--line-strong);
 }
-.react-flow__handle.in-use {
-  background: transparent;
-  border-color: transparent;
+/* Filled on the node that opened the channel. */
+.react-flow__handle.port {
+  border-color: currentColor;
 }
-.react-flow__handle::before {
+.react-flow__handle.port.opener {
+  background: currentColor;
+}
+.react-flow__handle.free::before {
   content: "";
   position: absolute;
-  inset: -9px;
+  inset: -7px;
   border-radius: 999px;
 }
-.react-flow__handle svg {
+.react-flow__handle.free svg {
   position: absolute;
-  padding: 4px;
+  padding: 3px;
   box-sizing: content-box;
   border-radius: 999px;
   background: var(--accent);
@@ -134,7 +140,7 @@
     transform 120ms;
   pointer-events: none;
 }
-.react-flow__node:hover .react-flow__handle svg,
+.react-flow__node:hover .react-flow__handle.free svg,
 .react-flow__handle.connectingfrom svg {
   opacity: 1;
   transform: none;
@@ -178,6 +184,9 @@
   background: var(--surface);
   color: var(--muted);
   border: 0;
+}
+.react-flow__controls-button[aria-pressed="true"] {
+  color: var(--accent);
 }
 .react-flow__controls-button:hover {
   background: var(--hover);
