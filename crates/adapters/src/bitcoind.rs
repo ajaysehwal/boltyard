@@ -128,8 +128,17 @@ impl Bitcoind {
         self.height().await
     }
 
-    pub async fn mempool(&self) -> Result<Vec<String>> {
-        self.call("", "getrawmempool", json!([])).await
+    /// Whether an output, given as `txid:index`, exists and nothing spends it. Transactions that are
+    /// not in a block yet count too.
+    pub async fn is_unspent(&self, outpoint: &str) -> Result<bool> {
+        let (txid, index) = outpoint
+            .split_once(':')
+            .and_then(|(txid, index)| Some((txid, index.parse::<u32>().ok()?)))
+            .ok_or_else(|| Error::invalid(format!("`{outpoint}` is not an outpoint")))?;
+        let output: Option<Value> = self
+            .call("", "gettxout", json!([txid, index, true]))
+            .await?;
+        Ok(output.is_some())
     }
 
     pub async fn balance_sat(&self) -> Result<u64> {

@@ -1231,15 +1231,9 @@ impl Engine {
                 what: "channel",
                 name: outpoint.into(),
             })?;
-        let before = chain.mempool().await?;
         node.close_channel(&channel, force).await?;
         wait_for("the closing transaction", SETTLE_TIMEOUT, || async {
-            Ok(chain
-                .mempool()
-                .await?
-                .iter()
-                .any(|t| !before.contains(t))
-                .then_some(()))
+            Ok((!chain.is_unspent(outpoint).await?).then_some(()))
         })
         .await?;
         chain.mine(CONFIRMATIONS).await?;
