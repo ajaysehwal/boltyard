@@ -91,7 +91,11 @@ const count = Number(new URLSearchParams(location.search).get("nodes") ?? 0);
 const nodes = count
   ? Array.from({ length: count }, (_, i) => {
       const n = node(`lnd-${i + 1}`, "lnd", 500_000);
-      if (i + 1 < count) n.channels.push(open(`${i}x`, `lnd-${i + 2}`, 1_000_000, 500_000));
+      const to = (step: number, capacity: number, local: number) =>
+        i + step < count &&
+        n.channels.push(open(`${i}x${step}`, `lnd-${i + step + 1}`, capacity, local));
+      to(1, 1_000_000, 500_000);
+      if (i % 2) to(3, 5_000_000, 1_250_000);
       return n;
     })
   : [
@@ -270,7 +274,7 @@ let miner: ReturnType<typeof setInterval> | undefined;
 let published = 0;
 
 mockIPC(
-  (cmd, args) => {
+  async (cmd, args) => {
     if (cmd === "list")
       return networks.map((n) =>
         n.name === "demo" ? { ...n, nodes: nodes.length, running: n.running && nodes.length } : n,
@@ -354,7 +358,22 @@ mockIPC(
         next_block_at: mineEvery.get("demo") ? nextBlock : null,
         nodes: nodes.map((n) => ({
           ...structuredClone(n),
-          channels: n.channels.map((c) => ({ ...c, state: state(n, c) })),
+          channels: [
+            ...n.channels.map((c) => ({ ...c, state: state(n, c) })),
+            // Both ends report a channel.
+            ...nodes.flatMap((peer) =>
+              peer.channels
+                .filter((c) => c.peer_pubkey === n.info?.pubkey)
+                .map((c) => ({
+                  ...c,
+                  peer_pubkey: peer.info!.pubkey,
+                  local_msat: c.remote_msat,
+                  remote_msat: c.local_msat,
+                  state: state(peer, c),
+                  opened_by_us: false,
+                })),
+            ),
+          ],
         })),
       };
     }
@@ -488,7 +507,15 @@ mockIPC(
           value: "docker exec -it boltyard-demo--alice lncli --network=regtest",
         },
       ];
+    if (cmd === "close_channel") {
+      const { node, outpoint } = args as { node: string; outpoint: string };
+      const closer = nodes.find((n) => n.name === node)!;
+      closer.channels = closer.channels.filter((c) => c.funding_outpoint !== outpoint);
+      return null;
+    }
     if (cmd === "open_channel") {
+      // Long enough to see that it is on its way.
+      await new Promise((done) => setTimeout(done, 3000));
       const { from, to, sats } = args as { from: string; to: string; sats: number };
       const channel = open(
         `new-${from}-${to}-${nodes.flatMap((n) => n.channels).length}`,

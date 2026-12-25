@@ -1,10 +1,14 @@
 import {
+  ArrowUpRight,
+  Cable,
   Camera,
   Command as CommandIcon,
+  Copy,
   CopyPlus,
   Globe,
   GlobeOff,
   History,
+  Info,
   Pencil,
   Pickaxe,
   Play,
@@ -17,8 +21,9 @@ import {
   Square,
   SquareTerminal,
   Trash2,
+  Unplug,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import type { NetworkSummary } from "./bindings/NetworkSummary";
 import type { NodeKind } from "./bindings/NodeKind";
@@ -32,9 +37,9 @@ import {
 } from "./components/Actions";
 import { AutoMine, intervals, useAutoMine } from "./components/AutoMine";
 import { Canvas, type CanvasHandle, type Selection } from "./components/Canvas";
+import { CloseChannelDialog, OpenChannelDialog, PayPeerDialog } from "./components/Channels";
 import {
   AddNodeDialog,
-  ChannelDialog,
   CreateDialog,
   DeleteDialog,
   RemoveNodeDialog,
@@ -42,7 +47,12 @@ import {
 } from "./components/Dialogs";
 import { ChangelogDialog } from "./components/Changelog";
 import { Dock, type DockTab, sameTab } from "./components/Dock";
-import { ChannelInspector, type InspectorTab, NodeInspector } from "./components/Inspector";
+import {
+  type ChannelAction,
+  ChannelInspector,
+  type InspectorTab,
+  NodeInspector,
+} from "./components/Inspector";
 import { LncDialog } from "./components/Lnc";
 import { Menu, type MenuItem } from "./components/Menu";
 import { NodeTray } from "./components/NodeTray";
@@ -54,15 +64,17 @@ import { SnapshotsDialog, type SnapshotsView } from "./components/Snapshots";
 import { Sidebar } from "./components/Sidebar";
 import { SetupBar } from "./components/Templates";
 import { version } from "./changelog";
-import { links, type Position } from "./graph";
+import { type Link, links, type Position } from "./graph";
 import { useRestoredLayouts } from "./layout";
 import { interval } from "./time";
 import { themes, usePreferences } from "./preferences";
 import {
   useAction,
+  useCopy,
   useEngineEvents,
   useNetwork,
   useNetworks,
+  useOpening,
   usePayments,
   usePower,
   useRefresh,
@@ -326,6 +338,8 @@ function Workspace({
   const problem = offline ?? (network || !error ? undefined : String(error));
   const [selection, setSelection] = useState<Selection>();
   const [connecting, setConnecting] = useState<{ from: string; to: string }>();
+  const [channelDialog, setChannelDialog] = useState<{ type: ChannelAction; link: Link }>();
+  const opening = useOpening(name);
   const [{ mineBlocks, panelWidth }, update] = usePreferences();
   const [tray, setTray] = useState(false);
   const [hovered, setHovered] = useState(false);
@@ -337,7 +351,8 @@ function Workspace({
   const [tab, setTab] = useStored<InspectorTab>("inspector", "info");
   /** The payment whose route the canvas shows. */
   const [shown, setShown] = useState<string>();
-  const [menu, setMenu] = useState<{ node: string; at: Position }>();
+  const [menu, setMenu] = useState<{ target: Selection; at: Position }>();
+  const openMenu = useCallback((target: Selection, at: Position) => setMenu({ target, at }), []);
   const [dialog, setDialog] = useState<{
     type: ActionName | "rename" | "remove" | "lnc";
     node: string;
@@ -357,6 +372,7 @@ function Workspace({
   const openTunnel = useAction(api.openTunnel);
   const closeTunnel = useAction(api.closeTunnel);
   const { up, down, change } = usePower();
+  const copy = useCopy();
   const mine = useAction(api.mine, (height) => `Mined to height ${height}`);
   const autoMine = useAutoMine();
   const mineEvery = network?.mine_every ?? null;
@@ -413,7 +429,55 @@ function Workspace({
   const peersOf = (node: string) =>
     nodes.filter((n) => n.kind !== "bitcoind" && n.name !== node).map((n) => n.name);
 
-  const menuNode = nodes.find((n) => n.name === menu?.node);
+  const isRunning = (node: string) => nodes.some((n) => n.name === node && n.status === "running");
+  const canPay = ({ from, to, channel }: Link) =>
+    channel.state === "active" && isRunning(from) && isRunning(to);
+  const canClose = ({ from, channel }: Link) =>
+    channel.state !== "pending" && !!channel.funding_outpoint && isRunning(from);
+  const channelMenu = (link: Link): MenuItem[][] => [
+    canPay(link)
+      ? [
+          {
+            label: "Send payment…",
+            icon: ArrowUpRight,
+            run: () => setChannelDialog({ type: "pay", link }),
+          },
+        ]
+      : [],
+    [
+      {
+        label: "Show details",
+        icon: Info,
+        run: () => setSelection({ type: "channel", id: link.id }),
+      },
+      ...(link.channel.funding_outpoint
+        ? [
+            {
+              label: "Copy funding output",
+              icon: Copy,
+              run: () => copy("Funding output", link.channel.funding_outpoint!),
+            },
+          ]
+        : []),
+      ...(isRunning(link.from) && isRunning(link.to)
+        ? [{ label: "Open another channel…", icon: Cable, run: () => setConnecting(link) }]
+        : []),
+    ],
+    canClose(link)
+      ? [
+          {
+            label: "Close channel…",
+            icon: Unplug,
+            danger: true,
+            run: () => setChannelDialog({ type: "close", link }),
+          },
+        ]
+      : [],
+  ];
+  const menuNode =
+    menu?.target.type === "node" ? nodes.find((n) => n.name === menu.target.id) : undefined;
+  const menuLink =
+    menu?.target.type === "channel" ? allLinks.find((l) => l.id === menu.target.id) : undefined;
   const menuGroups = ({
     name: node,
     kind,
@@ -667,8 +731,9 @@ function Workspace({
               selection={selection}
               route={route}
               onSelect={setSelection}
+              opening={opening}
               onConnect={(from, to) => setConnecting({ from, to })}
-              onMenu={(node, at) => setMenu({ node, at })}
+              onMenu={openMenu}
             />
           )}
         </div>
@@ -704,9 +769,10 @@ function Workspace({
             )}
             {link && (
               <ChannelInspector
-                network={name}
                 link={link}
-                running={nodes.some((n) => n.name === link.from && n.status === "running")}
+                payable={canPay(link)}
+                closable={canClose(link)}
+                onAct={(type) => setChannelDialog({ type, link })}
                 {...routes}
                 onClose={() => setSelection(undefined)}
               />
@@ -724,7 +790,28 @@ function Workspace({
         />
       )}
       {connecting && (
-        <ChannelDialog network={name} {...connecting} onClose={() => setConnecting(undefined)} />
+        <OpenChannelDialog
+          network={name}
+          nodes={nodes}
+          from={connecting.from}
+          to={connecting.to}
+          onClose={() => setConnecting(undefined)}
+        />
+      )}
+      {channelDialog?.type === "pay" && (
+        <PayPeerDialog
+          network={name}
+          link={channelDialog.link}
+          onPaid={setShown}
+          onClose={() => setChannelDialog(undefined)}
+        />
+      )}
+      {channelDialog?.type === "close" && (
+        <CloseChannelDialog
+          network={name}
+          link={channelDialog.link}
+          onClose={() => setChannelDialog(undefined)}
+        />
       )}
       {adding && (
         <AddNodeDialog
@@ -738,11 +825,11 @@ function Workspace({
           }}
         />
       )}
-      {menu && menuNode && (
+      {menu && (menuNode || menuLink) && (
         <Menu
-          label={menu.node}
+          label={menuNode?.name ?? `Channel ${menuLink!.from} → ${menuLink!.to}`}
           at={menu.at}
-          groups={menuGroups(menuNode)}
+          groups={menuNode ? menuGroups(menuNode) : channelMenu(menuLink!)}
           onClose={() => setMenu(undefined)}
         />
       )}

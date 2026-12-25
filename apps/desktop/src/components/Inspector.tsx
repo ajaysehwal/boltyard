@@ -1,4 +1,12 @@
-import { Globe, LoaderCircle, ScrollText, SquareTerminal, X } from "lucide-react";
+import {
+  Globe,
+  LoaderCircle,
+  ScrollText,
+  SquareTerminal,
+  X,
+  ArrowUpRight,
+  Unplug,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { NodeState } from "../bindings/NodeState";
@@ -348,28 +356,29 @@ function Miner({ network }: { network: string }) {
   );
 }
 
+export type ChannelAction = "pay" | "close";
+
 interface ChannelProps extends RouteProps {
-  network: string;
   link: Link;
-  /** Whether the node that opened the channel, and closes it, is running. */
-  running: boolean;
+  /** Whether a payment can go through it now. */
+  payable: boolean;
+  /** Whether it can be closed now, by the node that opened it. */
+  closable: boolean;
+  onAct: (action: ChannelAction) => void;
   onClose: () => void;
 }
 
 export function ChannelInspector({
-  network,
   link,
-  running,
+  payable,
+  closable,
+  onAct,
   payments,
   route,
   onRoute,
   onClose,
 }: ChannelProps) {
   const { channel, from, to } = link;
-  const close = useAction(api.closeChannel, "Channel closed");
-  const closeWith = (force: boolean) =>
-    channel.funding_outpoint &&
-    close.run([network, from, channel.funding_outpoint, force], onClose);
   const share = channel.capacity_sat ? channel.local_msat / 10 / channel.capacity_sat : 0;
   return (
     <div className="overflow-y-auto">
@@ -381,42 +390,41 @@ export function ChannelInspector({
         <IconButton icon={X} label="Close panel" onClick={onClose} />
       </header>
       <Section title="Balance">
+        <div className="flex justify-between gap-4 tabular-nums">
+          {[
+            { name: from, msat: channel.local_msat },
+            { name: to, msat: channel.remote_msat },
+          ].map(({ name, msat }, i) => (
+            <p key={i} className={`min-w-0 select-text ${i ? "text-right" : ""}`}>
+              <span className="block truncate text-muted">{name}</span>
+              <span className="text-[15px] font-semibold">{sats(msat / 1000)}</span> sat
+            </p>
+          ))}
+        </div>
         <div aria-hidden className="h-1.5 overflow-hidden rounded-full bg-muted/30">
           <div className="h-full bg-accent" style={{ width: `${share}%` }} />
         </div>
-        <Row label={from}>{sats(channel.local_msat / 1000)} sat</Row>
-        <Row label={to}>{sats(channel.remote_msat / 1000)} sat</Row>
-        <Row label="Capacity">{sats(channel.capacity_sat)} sat</Row>
+        <div className="grid grid-cols-2 gap-2 pt-1">
+          <Button icon={ArrowUpRight} disabled={!payable} onClick={() => onAct("pay")}>
+            Send payment
+          </Button>
+          <Button icon={Unplug} disabled={!closable} onClick={() => onAct("close")}>
+            Close channel
+          </Button>
+        </div>
+        {channel.state !== "pending" && !closable && (
+          <p className="text-muted">Start {from} to close this channel.</p>
+        )}
       </Section>
       <Section title="Details">
+        <Row label="Capacity">{sats(channel.capacity_sat)} sat</Row>
+        <Row label="Opened by">{from}</Row>
+        {channel.short_id && <Row label="Channel ID">{channel.short_id}</Row>}
         {channel.funding_outpoint ? (
           <CopyRow label="Funding output" value={channel.funding_outpoint} />
         ) : (
           <p className="text-muted">Not broadcast yet.</p>
         )}
-      </Section>
-      <Section title="Close channel">
-        <p className="text-muted">
-          {running
-            ? `Force closing publishes the latest state without asking ${to}.`
-            : `Start ${from} to close this channel.`}
-        </p>
-        <div className="grid grid-cols-2 gap-2">
-          <Button
-            busy={close.pending}
-            disabled={!running || channel.state !== "active"}
-            onClick={() => closeWith(false)}
-          >
-            Close
-          </Button>
-          <Button
-            variant="danger"
-            disabled={!running || close.pending || channel.state === "pending"}
-            onClick={() => closeWith(true)}
-          >
-            Force close
-          </Button>
-        </div>
       </Section>
       <Section title="Payments through this channel">
         <PaymentList

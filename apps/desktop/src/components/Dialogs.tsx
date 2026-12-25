@@ -8,10 +8,8 @@ import type { PlannedChannel } from "../bindings/PlannedChannel";
 import type { Template } from "../bindings/Template";
 import { templatePositions } from "../graph";
 import { forgetLayout, placeNodes } from "../layout";
-import { usePreferences } from "../preferences";
 import { useAction, useSnapshots, useSpec, useToast } from "../store";
 import {
-  Amount,
   Button,
   Dialog,
   firstFree,
@@ -259,34 +257,6 @@ export function AddNodeDialog({
         Uses version {draft.data?.version ?? "…"}.{" "}
         {running ? "It starts right away." : "It starts with the network."}
       </p>
-    </FormDialog>
-  );
-}
-
-export function ChannelDialog({
-  network,
-  from,
-  to,
-  onClose,
-}: {
-  network: string;
-  from: string;
-  to: string;
-  onClose: () => void;
-}) {
-  const [{ channelSat }] = usePreferences();
-  const [capacity, setCapacity] = useState(channelSat);
-  const open = useAction(api.openChannel, `Channel ${from} → ${to} is ready`);
-  return (
-    <FormDialog
-      title={`Open channel ${from} → ${to}`}
-      submit="Open channel"
-      busy={open.pending}
-      onClose={onClose}
-      onSubmit={() => open.run([network, from, to, capacity], onClose)}
-    >
-      <Amount label="Capacity" min={20_000} value={capacity} onChange={setCapacity} />
-      <p className="text-muted">{from} pays for the channel from its on-chain balance.</p>
     </FormDialog>
   );
 }
