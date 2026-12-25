@@ -143,7 +143,39 @@ async fn run(
     let outpoint = opened.funding_outpoint.unwrap();
     engine
         .close_channel(network, "alice", &outpoint, false)
-        .await
+        .await?;
+    if engine.state(network).await?.nodes[1].kind != NodeKind::Lnd {
+        return Ok(());
+    }
+    wait_for_state(engine, network, None).await?;
+
+    // LND keeps a channel that it closed by force until its own money is free.
+    let opened = engine
+        .open_channel(network, "alice", "bob", CHANNEL_SAT)
+        .await?;
+    let outpoint = opened.funding_outpoint.unwrap();
+    engine
+        .close_channel(network, "alice", &outpoint, true)
+        .await?;
+    wait_for_state(engine, network, Some(ChannelState::Closing)).await
+}
+
+/// Waits until the only channel of the first Lightning node is in a state, or gone.
+async fn wait_for_state(
+    engine: &Engine,
+    network: &str,
+    wanted: Option<ChannelState>,
+) -> boltyard_core::Result<()> {
+    let mut seen = Vec::new();
+    for _ in 0..60 {
+        let state = engine.state(network).await?;
+        seen = state.nodes[1].channels.iter().map(|c| c.state).collect();
+        if seen == Vec::from_iter(wanted) {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    }
+    panic!("wanted {wanted:?}, but the channels are {seen:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

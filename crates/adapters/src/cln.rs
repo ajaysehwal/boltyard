@@ -317,6 +317,16 @@ impl LightningNode for ClnNode {
                     state: match (c["state"].as_str(), c["peer_connected"] == true) {
                         (Some("CHANNELD_NORMAL"), true) => ChannelState::Active,
                         (Some("CHANNELD_NORMAL"), false) => ChannelState::Inactive,
+                        (
+                            Some(
+                                "CHANNELD_SHUTTING_DOWN"
+                                | "CLOSINGD_SIGEXCHANGE"
+                                | "CLOSINGD_COMPLETE"
+                                | "AWAITING_UNILATERAL"
+                                | "FUNDING_SPEND_SEEN",
+                            ),
+                            _,
+                        ) => ChannelState::Closing,
                         _ => ChannelState::Pending,
                     },
                     opened_by_us: c["opener"] == "local",

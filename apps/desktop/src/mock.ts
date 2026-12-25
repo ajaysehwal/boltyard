@@ -510,7 +510,18 @@ mockIPC(
     if (cmd === "close_channel") {
       const { node, outpoint } = args as { node: string; outpoint: string };
       const closer = nodes.find((n) => n.name === node)!;
-      closer.channels = closer.channels.filter((c) => c.funding_outpoint !== outpoint);
+      await new Promise((done) => setTimeout(done, 1500));
+      const gone = () => {
+        for (const n of nodes)
+          n.channels = n.channels.filter((c) => c.funding_outpoint !== outpoint);
+      };
+      const { force } = args as { force: boolean };
+      if (!force) return (gone(), null);
+      // The money of the node that closes by force stays locked for a while.
+      closer.channels = closer.channels.map((c) =>
+        c.funding_outpoint === outpoint ? { ...c, state: "closing" } : c,
+      );
+      setTimeout(gone, 8000);
       return null;
     }
     if (cmd === "open_channel") {

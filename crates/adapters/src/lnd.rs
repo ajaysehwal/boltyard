@@ -417,15 +417,15 @@ impl LightningNode for LndNode {
             };
             channels.push(self.channel(raw, state, "remote_pubkey"));
         }
-        for group in [
-            "pending_open_channels",
-            "waiting_close_channels",
-            "pending_force_closing_channels",
+        for (group, state) in [
+            ("pending_open_channels", ChannelState::Pending),
+            ("waiting_close_channels", ChannelState::Closing),
+            ("pending_force_closing_channels", ChannelState::Closing),
         ] {
             channels.extend(
                 array(&pending[group])
                     .iter()
-                    .map(|c| self.channel(&c["channel"], ChannelState::Pending, "remote_node_pub")),
+                    .map(|c| self.channel(&c["channel"], state, "remote_node_pub")),
             );
         }
         Ok(channels)
