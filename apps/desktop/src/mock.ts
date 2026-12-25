@@ -557,6 +557,7 @@ mockIPC(
       ];
     if (cmd === "available_versions")
       return ["daily-testing-only", "v0.22.0-beta", "v0.21.8-beta", "v0.20.8-beta", "v0.21.7-beta"];
+    if (cmd === "check_for_updates") return "9.9.9";
     if (cmd === "credentials")
       return [
         macaroon,

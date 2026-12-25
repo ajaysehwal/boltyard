@@ -100,7 +100,9 @@ Done, then open System Settings > Privacy & Security and choose **Open Anyway**.
 command line. To check a download first, compare the output of `shasum -a 256 <file>` with `SHA256SUMS` in
 the release.
 
-Boltyard never collects data and does not look for updates by itself.
+Boltyard never collects data and does not look for updates by itself. To look for one, open Settings and
+choose **Check for updates**, which asks GitHub for the latest version. Installing it over the old one keeps
+your networks.
 
 ### Build from source
 
