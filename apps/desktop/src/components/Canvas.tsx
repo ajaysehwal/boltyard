@@ -113,9 +113,16 @@ const colors = {
 const NodeCard = memo(({ data: { state, card, faded }, selected }: NodeProps<NodeCardType>) => {
   const { name, kind, status } = state;
   const lightning = kind !== "bitcoind";
+  /** The half of the card the pointer is on, where a new channel is offered. */
+  const [side, setSide] = useState<Side>();
   return (
     <div
       style={{ width: CARD.width, height: card.height }}
+      onPointerMove={(e) => {
+        const { left, width } = e.currentTarget.getBoundingClientRect();
+        setSide(e.clientX < left + width / 2 ? "left" : "right");
+      }}
+      onPointerLeave={() => setSide(undefined)}
       className={`rounded-xl border bg-surface transition-[border-color,box-shadow,opacity] ${faded ? "opacity-40" : ""} ${selected ? "border-accent ring-3 ring-accent/20" : "border-line-strong shadow-sm hover:shadow-md"} ${status === "stopped" ? "text-muted" : ""}`}
     >
       <div className="flex h-11 items-center gap-2.5 px-4">
@@ -155,17 +162,19 @@ const NodeCard = memo(({ data: { state, card, faded }, selected }: NodeProps<Nod
       ))}
       {lightning && (
         <>
-          {sides.map((side) => (
+          {sides.map((here) => (
             <Handle
-              key={side}
-              id={side}
+              key={here}
+              id={here}
               type="source"
-              position={side as HandlePosition}
+              position={here as HandlePosition}
               isConnectable={status === "running"}
               title="Drag to another node to open a channel"
               aria-label="Drag to open a channel"
-              className={status === "running" ? "free" : "invisible"}
-              style={{ top: card.free[side] }}
+              className={
+                status === "running" ? `free ${here === side ? "offered" : ""}` : "invisible"
+              }
+              style={{ top: card.free[here] }}
             >
               <Plus size={12} strokeWidth={3} aria-hidden />
             </Handle>

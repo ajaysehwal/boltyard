@@ -140,7 +140,7 @@
     transform 120ms;
   pointer-events: none;
 }
-.react-flow__node:hover .react-flow__handle.free svg,
+.react-flow__handle.free.offered svg,
 .react-flow__handle.connectingfrom svg {
   opacity: 1;
   transform: none;
