@@ -62,6 +62,8 @@ const START_TIMEOUT: Duration = Duration::from_secs(120);
 const TUNNEL_TIMEOUT: Duration = Duration::from_secs(120);
 const TOR_TIMEOUT: Duration = Duration::from_secs(180);
 const SETTLE_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a start waits for channels that are connected but not usable yet.
+const PENDING_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long a view of a network waits for a node that accepts connections but never answers.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
 const RETRY_INTERVAL: Duration = Duration::from_millis(150);
@@ -578,18 +580,43 @@ impl Engine {
             nodes.insert(pubkey, (*node, connection));
         }
         let nodes = &nodes;
-        try_join_all(nodes.values().map(|(spec, node)| async move {
-            let what = format!("{} to reconnect its channels", spec.name);
-            wait_for(&what, SETTLE_TIMEOUT, || async {
-                let mut settled = true;
-                for channel in node.channels().await? {
-                    // Peers that are stopped or outside this network cannot be helped.
-                    let Some((peer, _)) = nodes.get(&channel.peer_pubkey) else {
-                        continue;
-                    };
-                    if channel.state != ChannelState::Inactive {
-                        continue;
-                    }
+        // New channels may still need blocks, which must not hold up the start for long.
+        let patience = Instant::now() + PENDING_TIMEOUT;
+        // A connection can break while others are still being made, so this goes on until all work
+        // at the same time. One that never stops breaking must not hold up the start forever.
+        for _ in 0..5 {
+            let all = nodes.iter().map(|(pubkey, (spec, _))| async move {
+                let check = || self.reconnect_node(network, pubkey, nodes, patience);
+                if let Ok(Ok(Some(()))) = timeout(ANSWER_TIMEOUT, check()).await {
+                    return Ok(true);
+                }
+                let what = format!("{} to reconnect its channels", spec.name);
+                wait_for(&what, SETTLE_TIMEOUT, check).await.map(|()| false)
+            });
+            if try_join_all(all).await?.into_iter().all(|worked| worked) {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Finishes when the channels of a node work, and connects it to the peers of those that don't.
+    async fn reconnect_node(
+        &self,
+        network: &str,
+        pubkey: &str,
+        nodes: &HashMap<String, (&NodeSpec, Arc<dyn LightningNode>)>,
+        patience: Instant,
+    ) -> Result<Option<()>> {
+        let (spec, node) = &nodes[pubkey];
+        let mut settled = true;
+        for channel in node.channels().await? {
+            // Peers that are stopped or outside this network cannot be helped.
+            let Some((peer, _)) = nodes.get(&channel.peer_pubkey) else {
+                continue;
+            };
+            match channel.state {
+                ChannelState::Inactive => {
                     settled = false;
                     if channel.opened_by_us {
                         // The peer may be mid-handshake from its own attempt; the next round tells.
@@ -597,12 +624,14 @@ impl Engine {
                         let _ = node.connect_peer(&channel.peer_pubkey, &address).await;
                     }
                 }
-                Ok(settled.then_some(()))
-            })
-            .await
-        }))
-        .await?;
-        Ok(())
+                // Connected, but LND cannot route through it before it hears the peer's fees.
+                ChannelState::Pending if channel.short_id.is_some() => {
+                    settled &= Instant::now() >= patience;
+                }
+                ChannelState::Pending | ChannelState::Active | ChannelState::Closing => {}
+            }
+        }
+        Ok(settled.then_some(()))
     }
 
     /// Where one node finds another inside their network.
