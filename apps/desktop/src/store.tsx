@@ -20,6 +20,7 @@ import type { NodeKind } from "./bindings/NodeKind";
 import type { PlannedChannel } from "./bindings/PlannedChannel";
 import type { SetupProgress } from "./bindings/SetupProgress";
 import { packLayout, unpackLayout } from "./layout";
+import type { Opening } from "./graph";
 import { portName } from "./ports";
 
 interface Toast {
@@ -233,6 +234,29 @@ export function useRefresh() {
     onError: (error) => toast(String(error), true),
   });
   return { pending: isPending, run: mutate };
+}
+
+const OPEN_CHANNEL = ["open-channel"];
+
+export const useOpenChannel = () =>
+  useAction(
+    (network: string, from: string, to: string, sats: number) =>
+      api.openChannel(network, from, to, sats).then(() => `${from} → ${to}`),
+    (channel) => `Channel ${channel} is ready`,
+    OPEN_CHANNEL,
+  );
+
+/** The channels being opened in a network, wherever that began. */
+export function useOpening(network: string): Opening[] {
+  const pending = useMutationState({
+    filters: { mutationKey: OPEN_CHANNEL, status: "pending" },
+    select: ({ state }) => state.variables as [string, string, string, number],
+  });
+  return useMemo(
+    () =>
+      pending.flatMap(([n, from, to, capacity]) => (n === network ? { from, to, capacity } : [])),
+    [pending, network],
+  );
 }
 
 export type Change = "building" | "starting" | "stopping" | "restarting" | "saving" | "restoring";

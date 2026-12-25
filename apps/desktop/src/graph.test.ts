@@ -4,14 +4,18 @@ import type { NetworkState } from "./bindings/NetworkState";
 import type { NodeState } from "./bindings/NodeState";
 import type { Template } from "./bindings/Template";
 import {
+  arrange,
+  CARD,
   curve,
   defaultPosition,
+  draw,
   flow,
   freePosition,
   links,
   nearestEnds,
   stops,
   templatePositions,
+  withOpening,
 } from "./graph";
 
 const channel = (id: string, peer: string, opened_by_us: boolean): Channel => ({
@@ -120,7 +124,7 @@ test("a line leaves each card on its own side, wherever the other card is", () =
   for (const x of [-500, -50, 0, 50, 500]) {
     for (const from of ["left", "right"] as const) {
       for (const to of ["left", "right"] as const) {
-        const { path } = curve({ x: 0, y: 0 }, { x, y: 10 }, { from, to }, 0);
+        const { path } = curve({ x: 0, y: 0 }, { x, y: 10 }, { from, to });
         const [startX, , endX] = path.split("C")[1]!.split(/[ ,]/).map(Number);
         expect([Math.sign(startX!), Math.sign(endX! - x)]).toEqual(
           [from, to].map((side) => (side === "right" ? 1 : -1)),
@@ -171,5 +175,83 @@ test("a node without a place never covers another one", () => {
     { x: 0, y: 190 },
   ];
   expect(freePosition({ x: 400, y: 0 }, taken)).toEqual({ x: 400, y: 0 });
-  expect(freePosition({ x: 0, y: 40 }, taken)).toEqual({ x: 0, y: 325 });
+  expect(freePosition({ x: 0, y: 40 }, taken)).toEqual({ x: 0, y: 420 });
+});
+
+const network = (pairs: [string, string][], alone: string[] = []): NetworkState => {
+  const names = [...new Set([...pairs.flat(), ...alone])];
+  const nodes = names.map((name) =>
+    node(
+      name,
+      pairs.flatMap(([a, b], i) => (a === name ? [channel(`${i}`, `pk-${b}`, true)] : [])),
+    ),
+  );
+  return { name: "n", nodes: [...nodes, { ...node("btc", []), kind: "bitcoind" }] };
+};
+
+test("arranged nodes never overlap, and channels never skip a column", () => {
+  const ring: [string, string][] = [
+    ["a", "b"],
+    ["b", "c"],
+    ["c", "d"],
+    ["d", "a"],
+    ["x", "y"],
+  ];
+  const chain = Array.from({ length: 9 }, (_, i): [string, string] => [`n${i}`, `n${i + 1}`]);
+  for (const pairs of [ring, chain, []]) {
+    const all = network(pairs, ["alone", "too"]);
+    const spots = arrange(all);
+    expect(Object.keys(spots).sort()).toEqual(all.nodes.map((n) => n.name).sort());
+    const cards = Object.values(spots);
+    for (const [i, a] of cards.entries())
+      for (const b of cards.slice(i + 1))
+        expect(Math.abs(a.x - b.x) >= CARD.width || Math.abs(a.y - b.y) >= CARD.height).toBe(true);
+    for (const [a, b] of pairs)
+      expect(Math.abs(spots[a]!.x - spots[b]!.x)).toBeLessThanOrEqual(400);
+  }
+});
+
+test("arranged channels lead to the right, from the node that opened them", () => {
+  const spots = arrange(
+    network([
+      ["customer-1", "hub"],
+      ["customer-2", "hub"],
+      ["hub", "shop"],
+    ]),
+  );
+  expect(spots["customer-1"]!.x).toBe(spots["customer-2"]!.x);
+  expect(spots["customer-1"]!.x).toBeLessThan(spots.hub!.x);
+  expect(spots.hub!.x).toBeLessThan(spots.shop!.x);
+});
+
+test("every channel has its own place on a card, in the order of where it leads", () => {
+  const all = links(
+    network([
+      ["a", "low"],
+      ["a", "high"],
+      ["a", "high"],
+    ]),
+  );
+  const spots = { a: { x: 0, y: 200 }, low: { x: 400, y: 400 }, high: { x: 400, y: 0 } };
+  const drawn = draw(all, spots, (l) => nearestEnds(spots.a, spots[l.to as "low"]));
+  const [low, high, second] = all.map((l) => drawn.get(l.id)!);
+  expect(high!.offsets.from).toBeLessThan(second!.offsets.from);
+  expect(second!.offsets.from).toBeLessThan(low!.offsets.from);
+  // The same order on the other card, so the two never cross.
+  expect(high!.offsets.to).toBeLessThan(second!.offsets.to);
+  expect(high!.label).not.toBe(second!.label);
+});
+
+test("a channel being opened is drawn until its node reports it", () => {
+  const known = links(network([["a", "b"]]));
+  const opening = [{ from: "a", to: "b", capacity: 5 }];
+  expect(withOpening(known, opening).map((l) => [l.index, !!l.opening])).toEqual([
+    [0, false],
+    [1, true],
+  ]);
+  const reported = known.map((l) => ({
+    ...l,
+    channel: { ...l.channel, state: "pending" as const },
+  }));
+  expect(withOpening(reported, opening)).toHaveLength(1);
 });

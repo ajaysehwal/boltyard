@@ -10,6 +10,7 @@
   --raised: light-dark(#ffffff, #1b1d22);
   --hover: light-dark(#efeff1, #24262d);
   --line: light-dark(#e2e3e7, #272a31);
+  --dots: light-dark(#d5d7dd, #262930);
   --line-strong: light-dark(#cdcfd6, #3a3e48);
   --text: light-dark(#17181c, #eeeff2);
   --muted: light-dark(#5f636e, #979ba7);
@@ -97,18 +98,67 @@
 
 .react-flow {
   --xy-background-color: var(--canvas);
-  --xy-background-pattern-color: var(--line);
+  --xy-background-pattern-color: var(--dots);
 }
+/* A dot on nodes without channels, and a plus on every node that the pointer is over. */
 .react-flow__handle {
+  display: grid;
+  place-items: center;
   width: 10px;
   height: 10px;
   border-radius: 999px;
   background: var(--surface);
   border: 2px solid var(--muted);
-  transition: border-color 120ms;
 }
-.react-flow__handle:hover {
+.react-flow__handle.in-use {
+  background: transparent;
+  border-color: transparent;
+}
+.react-flow__handle::before {
+  content: "";
+  position: absolute;
+  inset: -9px;
+  border-radius: 999px;
+}
+.react-flow__handle svg {
+  position: absolute;
+  padding: 4px;
+  box-sizing: content-box;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  opacity: 0;
+  transform: scale(0.6);
+  transition:
+    opacity 120ms,
+    transform 120ms;
+  pointer-events: none;
+}
+.react-flow__node:hover .react-flow__handle svg,
+.react-flow__handle.connectingfrom svg {
+  opacity: 1;
+  transform: none;
+}
+.connecting .react-flow__handle:not(.connectingfrom) svg {
+  opacity: 0;
+}
+/* Covers the card, but only while a channel is being dragged. */
+.react-flow__handle.anywhere {
+  inset: -1px;
+  width: auto;
+  height: auto;
+  transform: none;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
   border-color: var(--accent);
+  opacity: 0;
+  pointer-events: none;
+}
+.connecting .react-flow__handle.anywhere {
+  pointer-events: all;
+}
+.react-flow__handle.anywhere.connectingto.valid {
+  opacity: 1;
 }
 .react-flow__attribution {
   background: transparent;
@@ -132,6 +182,19 @@
 .react-flow__controls-button:hover {
   background: var(--hover);
   color: var(--text);
+}
+
+/* A channel on its way to being ready. The offset is one period of the dashes. */
+.opening {
+  animation: opening 1200ms linear infinite;
+}
+@keyframes opening {
+  from {
+    stroke-dashoffset: 12;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
 }
 
 /* Runs along a channel in the direction of a payment. The offset is one period of the dashes. */

@@ -25,6 +25,10 @@ import { useCopy } from "./store";
 const number = new Intl.NumberFormat("en-US");
 export const sats = (value: number) => number.format(Math.floor(value));
 
+const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 });
+/** For places where an exact amount would only be in the way, such as 1.25M. */
+export const short = (value: number) => compact.format(value);
+
 export const kinds: Record<NodeKind, { label: string; short: string; color: string }> = {
   bitcoind: { label: "Bitcoin Core", short: "BTC", color: "text-bitcoin" },
   lnd: { label: "LND", short: "LND", color: "text-lnd" },

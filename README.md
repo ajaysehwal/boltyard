@@ -23,6 +23,7 @@ built with Rust and Tauri.
 ## Features
 
 - **Visual editor.** Drop nodes onto a canvas and drag between them to open channels.
+- **Channels at a glance.** See balances on the canvas, and right-click a channel to pay through it or close it.
 - **Node operations.** Mine, fund, invoice, pay, and open or close channels, on any implementation.
 - **Automatic mining.** Get a new block every 30 seconds, every 5 minutes, or at any interval of your own.
 - **Hold invoices.** Keep a payment waiting on an LND node, then settle it or send it back.

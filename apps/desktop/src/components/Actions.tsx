@@ -10,7 +10,7 @@ import {
 import { type ReactNode, useEffect, useState } from "react";
 import { api } from "../api";
 import { usePreferences } from "../preferences";
-import { useAction, useStored, useToast } from "../store";
+import { useAction, useOpenChannel, useStored, useToast } from "../store";
 import { Amount, Button, Dialog, Field, Fold, Segmented, Select, sats } from "../ui";
 import { QrToggle } from "./Qr";
 
@@ -222,13 +222,17 @@ function OpenChannel({ network, node, peers, onDone }: ActionProps) {
   const [capacity, setCapacity] = useState(channelSat);
   // The picked node can be removed while this form is open.
   const peer = peers.includes(picked) ? picked : peers[0];
-  const open = useAction(api.openChannel, `Channel ${node} → ${peer} is ready`);
+  const open = useOpenChannel();
   if (!peer) return <p className="text-muted">Add another Lightning node to open a channel.</p>;
   return (
     <ActionForm
       submit="Open channel"
       busy={open.pending}
-      onSubmit={() => open.run([network, node, peer, capacity], onDone)}
+      onSubmit={() => {
+        open.run([network, node, peer, capacity]);
+        // The canvas shows the channel while it is being opened.
+        onDone?.();
+      }}
     >
       <Select label="To" value={peer} onChange={(e) => setPicked(e.target.value)}>
         {peers.map((p) => (
