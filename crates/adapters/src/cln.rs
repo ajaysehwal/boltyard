@@ -11,7 +11,7 @@ use boltyard_core::{
 };
 use serde_json::{Value, json};
 
-use crate::{P2P_PORT, bitcoind, http};
+use crate::{P2P_PORT, bitcoind, http, lnd::unless_syncing};
 
 const REST_PORT: u16 = 3010;
 const GRPC_PORT: u16 = 9736;
@@ -291,9 +291,14 @@ impl LightningNode for ClnNode {
         capacity_sat: u64,
         push_sat: u64,
     ) -> Result<()> {
-        self.connect_peer(pubkey, address).await?;
         let params = json!({ "id": pubkey, "amount": capacity_sat, "push_msat": push_sat * 1000 });
-        self.call("fundchannel", params).await.map(drop)
+        // What LND tells its peers while it is syncing. Only its own log has the reason.
+        unless_syncing("funding failed due to internal error", || async {
+            self.connect_peer(pubkey, address).await?;
+            self.call("fundchannel", params.clone()).await
+        })
+        .await
+        .map(drop)
     }
 
     async fn channels(&self) -> Result<Vec<Channel>> {
