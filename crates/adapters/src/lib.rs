@@ -8,7 +8,7 @@ mod litd;
 mod lnd;
 mod preimage;
 
-use boltyard_core::{Driver, NodeKind, NodeSpec};
+use boltyard_core::{Driver, NodeKind, NodeSpec, Result, Startup};
 
 pub use bitcoind::Bitcoind;
 pub use litd::{LIT_DIR, holds_sessions, litcli, sub_servers};
@@ -22,6 +22,26 @@ pub fn driver(kind: NodeKind) -> Option<&'static dyn Driver> {
         NodeKind::LdkServer => Some(&ldk_server::LdkServer),
         NodeKind::Litd => Some(&litd::Litd),
     }
+}
+
+/// The command an implementation starts with.
+pub fn startup(kind: NodeKind) -> Startup {
+    driver(kind).map_or_else(bitcoind::startup, Driver::startup)
+}
+
+/// The options a node starts with, from its own command or Boltyard's. The names of the variables
+/// are the ones Polar uses.
+fn options(spec: &NodeSpec, bitcoind_host: &str) -> Result<Vec<String>> {
+    let startup = startup(spec.kind);
+    let command = spec.command.clone().unwrap_or_else(|| startup.text());
+    let variables = [
+        ("name", spec.name.as_str()),
+        ("containerName", &spec.name),
+        ("backendName", bitcoind_host),
+        ("rpcUser", bitcoind::RPC_USER),
+        ("rpcPass", bitcoind::RPC_PASSWORD),
+    ];
+    startup.parse(&spec.name, &command, &variables)
 }
 
 /// The port every Lightning node listens on for peers, inside the network.
@@ -93,7 +113,7 @@ pub fn cli(kind: NodeKind) -> &'static [(&'static str, &'static str)] {
 #[cfg(test)]
 mod tests {
     use async_trait::async_trait;
-    use boltyard_core::{Error, NodeAccess, NodeKind, Result};
+    use boltyard_core::{Error, NodeAccess, NodeContext, NodeKind, NodeSpec, Result, TorAccess};
 
     /// A node that has created its files, but not written them yet.
     struct HalfStarted;
@@ -127,6 +147,64 @@ mod tests {
                 matches!(error, Error::Unreachable { .. }),
                 "{kind:?}: {error:?}"
             );
+        }
+    }
+
+    /// The options of a node with Boltyard's own command.
+    fn default_options(kind: NodeKind, tor: bool) -> Vec<String> {
+        let spec = NodeSpec::new("alice", kind);
+        let tor = tor.then_some(TorAccess {
+            host: "tor",
+            socks_port: 9050,
+            control_port: 9051,
+            password: "secret",
+        });
+        let ctx = NodeContext {
+            spec: &spec,
+            bitcoind_host: "btc",
+            tor,
+        };
+        match super::driver(kind) {
+            Some(driver) => driver.container(&ctx).unwrap().cmd,
+            None => super::Bitcoind::container(&spec).unwrap().cmd,
+        }
+    }
+
+    #[test]
+    fn every_default_command_works_and_has_no_variables_left() {
+        for kind in [
+            NodeKind::Bitcoind,
+            NodeKind::Lnd,
+            NodeKind::Cln,
+            NodeKind::LdkServer,
+            NodeKind::Litd,
+        ] {
+            let options = default_options(kind, false);
+            assert!(options.iter().all(|o| !o.contains("{{")), "{options:?}");
+            assert!(options.iter().all(|o| o.starts_with('-')), "{options:?}");
+        }
+        let lnd = default_options(NodeKind::Lnd, false);
+        assert!(lnd.contains(&"--bitcoind.rpchost=btc:18443".into()));
+        assert!(lnd.contains(&"--bitcoind.zmqpubrawblock=tcp://btc:28334".into()));
+        assert_eq!(lnd.last().unwrap(), "--externalip=alice:9735");
+    }
+
+    #[test]
+    fn an_onion_address_replaces_the_usual_one() {
+        for (kind, usual, onion) in [
+            (NodeKind::Lnd, "--externalip=", "--tor.control=tor:9051"),
+            (NodeKind::Litd, "--lnd.externalip=", "--lnd.tor.active"),
+            (
+                NodeKind::Cln,
+                "--addr=0.0.0.0",
+                "--addr=statictor:tor:9051/torport=9735",
+            ),
+        ] {
+            let options = default_options(kind, true);
+            assert!(options.iter().all(|o| !o.starts_with(usual)), "{options:?}");
+            assert!(options.contains(&onion.into()), "{options:?}");
+            let options = default_options(kind, false);
+            assert!(options.iter().any(|o| o.starts_with(usual)), "{options:?}");
         }
     }
 }

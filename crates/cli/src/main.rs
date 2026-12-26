@@ -1,5 +1,5 @@
 use std::{
-    io::{IsTerminal, Write},
+    io::{self, IsTerminal, Write},
     path::PathBuf,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -209,6 +209,18 @@ enum Command {
     Versions {
         #[arg(value_parser = parse_kind)]
         kind: NodeKind,
+    },
+    /// Print the startup command of a node, or change it from the next `up`.
+    #[command(name = "command")]
+    Startup {
+        network: String,
+        node: String,
+        /// Use the text of this file instead. `-` reads standard input.
+        #[arg(long, value_name = "FILE", conflicts_with = "reset")]
+        from: Option<PathBuf>,
+        /// Go back to the command that Boltyard made.
+        #[arg(long)]
+        reset: bool,
     },
     /// Change the version a node runs, from the next `up`.
     SetVersion {
@@ -593,6 +605,33 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
         Command::Versions { kind } => {
             let versions = engine.available_versions(kind).await?;
             done(json, &versions, || versions.join("\n"))
+        }
+        Command::Startup {
+            network,
+            node,
+            from,
+            reset,
+        } => {
+            let mut spec = engine.spec(&network)?.node(&node)?.clone();
+            let is_change = reset || from.is_some();
+            let command = match from {
+                Some(path) if path.as_os_str() == "-" => Some(io::read_to_string(io::stdin())?),
+                Some(path) => Some(std::fs::read_to_string(path)?),
+                None if reset => None,
+                None => spec.command.take(),
+            };
+            let text = command
+                .clone()
+                .unwrap_or_else(|| engine.default_command(spec.kind));
+            let result = serde_json::json!({ "node": node, "command": text });
+            if !is_change {
+                return done(json, &result, || text.trim_end().into());
+            }
+            spec.command = command;
+            engine.configure_node(&network, spec)?;
+            done(json, &result, || {
+                format!("{node} will use it after `boltyard up {network}`")
+            })
         }
         Command::SetVersion { network, node, tag } => {
             engine.set_node_version(&network, &node, &tag)?;

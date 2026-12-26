@@ -23,6 +23,10 @@ tor?: boolean,
  */
 lnc?: boolean, 
 /**
- * Extra command-line arguments, appended after the generated ones.
+ * The node's whole startup command, if it is not Boltyard's own. See [`crate::Startup`].
+ */
+command?: string, 
+/**
+ * Extra command-line arguments, appended after those of the command.
  */
 args?: Array<string>, env?: { [key in string]: string }, };

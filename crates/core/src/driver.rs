@@ -4,7 +4,7 @@ use async_trait::async_trait;
 
 use crate::{
     Balance, Capabilities, Channel, Credential, Error, Forward, HoldInvoice, Invoice, NodeInfo,
-    NodeSpec, Payment, Result, SentPayment, WebInterface,
+    NodeSpec, Payment, Result, SentPayment, Startup, WebInterface,
 };
 
 /// A container to run, described without reference to any container engine.
@@ -52,7 +52,9 @@ pub trait NodeAccess: Send + Sync {
 #[async_trait]
 pub trait Driver: Send + Sync {
     fn capabilities(&self) -> Capabilities;
-    fn container(&self, ctx: &NodeContext<'_>) -> ContainerSpec;
+    fn startup(&self) -> Startup;
+    /// Fails if the node has a startup command that cannot work.
+    fn container(&self, ctx: &NodeContext<'_>) -> Result<ContainerSpec>;
     /// Fails with [`crate::Error::Unreachable`] while the node is still starting.
     async fn connect(&self, name: &str, access: &dyn NodeAccess) -> Result<Arc<dyn LightningNode>>;
     /// What a developer needs to use this node from their own code.

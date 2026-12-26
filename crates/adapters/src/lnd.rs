@@ -13,7 +13,7 @@ use boltyard_core::{
     Balance, Capabilities, Channel, ChannelState, ContainerSpec, Credential, Driver, Error,
     FailedHop, Failure, FailureReason, Forward, HoldInvoice, HoldStatus, Hop, Invoice,
     LightningNode, NodeAccess, NodeContext, NodeInfo, NodeSpec, Outcome, Payment, Result,
-    SentPayment,
+    SentPayment, Startup, TorAccess,
 };
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -45,14 +45,22 @@ impl Driver for Lnd {
         }
     }
 
-    fn container(&self, ctx: &NodeContext<'_>) -> ContainerSpec {
-        let mut cmd = options(ctx);
+    fn startup(&self) -> Startup {
+        Startup {
+            program: "lnd",
+            options: options(),
+            required: required().map(|(o, end)| (o.into(), end)).into(),
+        }
+    }
+
+    fn container(&self, ctx: &NodeContext<'_>) -> Result<ContainerSpec> {
+        let mut cmd = with_tor(crate::options(ctx.spec, ctx.bitcoind_host)?, ctx.tor, "--");
         if ctx.spec.lnc {
             // Lightning Terminal needs this to limit what each app can do.
             cmd.push("--rpcmiddleware.enable".into());
         }
         cmd.extend(ctx.spec.args.iter().cloned());
-        container(ctx.spec, cmd)
+        Ok(container(ctx.spec, cmd))
     }
 
     async fn connect(&self, name: &str, access: &dyn NodeAccess) -> Result<Arc<dyn LightningNode>> {
@@ -126,13 +134,8 @@ pub async fn unless_syncing<T, F: Future<Output = Result<T>>>(
     }
 }
 
-/// How LND has to be set up, whether it runs on its own or inside Lightning Terminal.
-pub fn options(ctx: &NodeContext<'_>) -> Vec<String> {
-    let NodeContext {
-        spec,
-        bitcoind_host,
-        tor,
-    } = ctx;
+/// How LND is set up, whether it runs on its own or inside Lightning Terminal.
+pub fn options() -> Vec<String> {
     let mut options: Vec<String> = [
         "--bitcoin.regtest",
         "--bitcoin.node=bitcoind",
@@ -147,40 +150,66 @@ pub fn options(ctx: &NodeContext<'_>) -> Vec<String> {
         // Looking for more peers connects again to ones it already has, which takes their channels
         // offline for a moment.
         "--nobootstrap",
+        "--alias={{name}}",
+        "--tlsextradomain={{name}}",
     ]
     .map(String::from)
     .into();
     options.extend([
-        format!("--alias={}", spec.name),
-        format!("--tlsextradomain={}", spec.name),
         format!("--listen=0.0.0.0:{P2P_PORT}"),
         format!("--rpclisten=0.0.0.0:{GRPC_PORT}"),
         format!("--restlisten=0.0.0.0:{REST_PORT}"),
-        format!("--bitcoind.rpchost={bitcoind_host}:{}", bitcoind::RPC_PORT),
-        format!("--bitcoind.rpcuser={}", bitcoind::RPC_USER),
-        format!("--bitcoind.rpcpass={}", bitcoind::RPC_PASSWORD),
         format!(
-            "--bitcoind.zmqpubrawblock=tcp://{bitcoind_host}:{}",
+            "--bitcoind.rpchost={{{{backendName}}}}:{}",
+            bitcoind::RPC_PORT
+        ),
+        "--bitcoind.rpcuser={{rpcUser}}".into(),
+        "--bitcoind.rpcpass={{rpcPass}}".into(),
+        format!(
+            "--bitcoind.zmqpubrawblock=tcp://{{{{backendName}}}}:{}",
             bitcoind::ZMQ_BLOCK_PORT
         ),
         format!(
-            "--bitcoind.zmqpubrawtx=tcp://{bitcoind_host}:{}",
+            "--bitcoind.zmqpubrawtx=tcp://{{{{backendName}}}}:{}",
             bitcoind::ZMQ_TX_PORT
         ),
+        format!("--externalip={{{{name}}}}:{P2P_PORT}"),
     ]);
-    match tor {
-        // LND looks every host name up through Tor, which does not know this network's names.
-        // It announces its onion address instead.
-        Some(tor) => options.extend([
-            "--tor.active".into(),
-            "--tor.v3".into(),
-            "--tor.skip-proxy-for-clearnet-targets".into(),
-            format!("--tor.socks={}:{}", tor.host, tor.socks_port),
-            format!("--tor.control={}:{}", tor.host, tor.control_port),
-            format!("--tor.password={}", tor.password),
-        ]),
-        None => options.push(format!("--externalip={}:{P2P_PORT}", spec.name)),
-    }
+    options
+}
+
+/// What Boltyard cannot use LND without, and what the values have to end with.
+pub fn required() -> [(&'static str, &'static str); 11] {
+    [
+        ("--bitcoin.regtest", ""),
+        ("--bitcoin.node", "bitcoind"),
+        ("--noseedbackup", ""),
+        ("--listen", ":9735"),
+        ("--rpclisten", ":10009"),
+        ("--restlisten", ":8080"),
+        ("--bitcoind.rpchost", ""),
+        ("--bitcoind.rpcuser", bitcoind::RPC_USER),
+        ("--bitcoind.rpcpass", bitcoind::RPC_PASSWORD),
+        ("--bitcoind.zmqpubrawblock", ":28334"),
+        ("--bitcoind.zmqpubrawtx", ":28335"),
+    ]
+}
+
+/// Lets LND use Tor. `prefix` comes before the name of every option.
+pub fn with_tor(mut options: Vec<String>, tor: Option<TorAccess<'_>>, prefix: &str) -> Vec<String> {
+    let Some(tor) = tor else { return options };
+    // LND looks every host name up through Tor, which does not know this network's names.
+    // It announces its onion address instead.
+    options.retain(|option| !option.starts_with(&format!("{prefix}externalip=")));
+    let added = [
+        "tor.active".into(),
+        "tor.v3".into(),
+        "tor.skip-proxy-for-clearnet-targets".into(),
+        format!("tor.socks={}:{}", tor.host, tor.socks_port),
+        format!("tor.control={}:{}", tor.host, tor.control_port),
+        format!("tor.password={}", tor.password),
+    ];
+    options.extend(added.map(|option| format!("{prefix}{option}")));
     options
 }
 

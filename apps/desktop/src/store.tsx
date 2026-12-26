@@ -106,6 +106,13 @@ export const useStatistics = (network: string, enabled: boolean) =>
 
 export const useImages = () => useQuery({ queryKey: ["images"], queryFn: api.images });
 
+export const useDefaultCommand = (kind: NodeKind) =>
+  useQuery({
+    queryKey: ["default-command", kind],
+    queryFn: () => api.defaultCommand(kind),
+    staleTime: Infinity,
+  });
+
 export const useSpec = (network: string) =>
   useQuery({ queryKey: ["spec", network], queryFn: () => api.spec(network) });
 

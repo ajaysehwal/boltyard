@@ -53,6 +53,8 @@ export const api = {
   addNode: (network: string, node: NodeSpec) => invoke<void>("add_node", { network, node }),
   configureNode: (network: string, node: NodeSpec) =>
     invoke<void>("configure_node", { network, node }),
+  /** What nodes of a kind start with, unless they have a command of their own. */
+  defaultCommand: (kind: NodeKind) => invoke<string>("default_command", { kind }),
   removeNode: (network: string, node: string) => invoke<void>("remove_node", { network, node }),
   startNode: (network: string, node: string) => invoke<void>("start_node", { network, node }),
   stopNode: (network: string, node: string) => invoke<void>("stop_node", { network, node }),

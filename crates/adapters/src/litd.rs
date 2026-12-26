@@ -7,7 +7,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use async_trait::async_trait;
 use boltyard_core::{
     Capabilities, ContainerSpec, Credential, Driver, Error, LightningNode, NodeAccess, NodeContext,
-    Result, WebInterface,
+    Result, Startup, WebInterface,
 };
 use serde::Deserialize;
 
@@ -32,8 +32,8 @@ impl Driver for Litd {
         }
     }
 
-    fn container(&self, ctx: &NodeContext<'_>) -> ContainerSpec {
-        let mut cmd: Vec<String> = [
+    fn startup(&self) -> Startup {
+        let mut options: Vec<String> = [
             "--network=regtest",
             "--lnd-mode=integrated",
             "--taproot-assets-mode=integrated",
@@ -47,18 +47,40 @@ impl Driver for Litd {
         ]
         .map(String::from)
         .into();
-        cmd.extend([
+        options.extend([
             format!("--lit-dir={LIT_DIR}"),
             format!("--httpslisten=0.0.0.0:{HTTPS_PORT}"),
             format!("--insecure-httplisten=0.0.0.0:{HTTP_PORT}"),
             format!("--uipassword={PASSWORD}"),
         ]);
-        let lnd = lnd::options(ctx).into_iter();
-        cmd.extend(lnd.map(|option| option.replacen("--", "--lnd.", 1)));
+        let of_lnd = |option: &str| option.replacen("--", "--lnd.", 1);
+        options.extend(lnd::options().iter().map(|option| of_lnd(option)));
+        let own = [
+            ("--network", "regtest"),
+            ("--lnd-mode", "integrated"),
+            ("--faraday.faradaydir", "/root/.lnd/faraday"),
+            ("--taproot-assets.tapddir", "/root/.lnd/tapd"),
+            ("--lit-dir", LIT_DIR),
+            ("--httpslisten", ":8443"),
+            ("--insecure-httplisten", ":8444"),
+            ("--uipassword", PASSWORD),
+        ];
+        let mut required = own.map(|(option, end)| (option.into(), end)).to_vec();
+        required.extend(lnd::required().map(|(option, end)| (of_lnd(option), end)));
+        Startup {
+            program: "litd",
+            options,
+            required,
+        }
+    }
+
+    fn container(&self, ctx: &NodeContext<'_>) -> Result<ContainerSpec> {
+        let options = crate::options(ctx.spec, ctx.bitcoind_host)?;
+        let mut cmd = lnd::with_tor(options, ctx.tor, "--lnd.");
         cmd.extend(ctx.spec.args.iter().cloned());
         let mut container = lnd::container(ctx.spec, cmd);
         container.ports.extend([HTTPS_PORT, HTTP_PORT]);
-        container
+        Ok(container)
     }
 
     async fn connect(&self, name: &str, access: &dyn NodeAccess) -> Result<Arc<dyn LightningNode>> {
@@ -165,7 +187,7 @@ mod tests {
             bitcoind_host: "bitcoind",
             tor: None,
         };
-        let cmd = Litd.container(&ctx).cmd;
+        let cmd = Litd.container(&ctx).unwrap().cmd;
         for option in [
             "--lnd.noseedbackup",
             "--lnd.alias=alice",

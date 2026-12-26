@@ -193,6 +193,15 @@ async fn configure_node(
 }
 
 #[tauri::command]
+async fn default_command(
+    app: State<'_, App>,
+    handle: AppHandle,
+    kind: NodeKind,
+) -> CommandResult<String> {
+    Ok(app.engine(&handle).await?.default_command(kind))
+}
+
+#[tauri::command]
 async fn remove_node(
     app: State<'_, App>,
     handle: AppHandle,
@@ -1116,6 +1125,7 @@ fn main() {
             draft_node,
             add_node,
             configure_node,
+            default_command,
             remove_node,
             start_node,
             stop_node,

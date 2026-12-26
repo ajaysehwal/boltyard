@@ -93,7 +93,11 @@ pub struct NodeSpec {
     /// Lets apps connect with a pairing phrase, through Lightning Node Connect.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lnc: bool,
-    /// Extra command-line arguments, appended after the generated ones.
+    /// The node's whole startup command, if it is not Boltyard's own. See [`crate::Startup`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub command: Option<String>,
+    /// Extra command-line arguments, appended after those of the command.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub args: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -110,6 +114,7 @@ impl NodeSpec {
             volume: None,
             tor: false,
             lnc: false,
+            command: None,
             args: Vec::new(),
             env: BTreeMap::new(),
         }
@@ -481,6 +486,7 @@ mod tests {
         let mut lnd = NodeSpec::new("alice", NodeKind::Lnd);
         lnd.tor = true;
         lnd.lnc = true;
+        lnd.command = Some("\nlnd --x='''a''' \\\n\t--b=\"c\"\n\n".into());
         lnd.args.push("--debuglevel=debug".into());
         lnd.env.insert("A".into(), "b".into());
         let mut spec = spec(vec![NodeSpec::new("bitcoind", NodeKind::Bitcoind), lnd]);

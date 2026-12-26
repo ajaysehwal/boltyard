@@ -3,7 +3,7 @@ use std::{sync::Arc, time::Duration};
 use async_trait::async_trait;
 use boltyard_core::{
     Balance, Capabilities, Channel, ChannelState, ContainerSpec, Credential, Driver, Error,
-    Invoice, LightningNode, NodeAccess, NodeContext, NodeInfo, Payment, Result,
+    Invoice, LightningNode, NodeAccess, NodeContext, NodeInfo, Payment, Result, Startup,
 };
 use ldk_server_client::{
     client::LdkServerClient,
@@ -43,44 +43,56 @@ impl Driver for LdkServer {
         }
     }
 
-    fn container(&self, ctx: &NodeContext<'_>) -> ContainerSpec {
-        let NodeContext {
-            spec,
-            bitcoind_host,
-            ..
-        } = ctx;
-        let mut env = [
-            ("NODE_NETWORK", "regtest".into()),
-            ("NODE_ALIAS", spec.name.clone()),
-            ("NODE_LISTENING_ADDRESSES", format!("0.0.0.0:{P2P_PORT}")),
-            (
-                "NODE_ANNOUNCEMENT_ADDRESSES",
-                format!("{}:{P2P_PORT}", spec.name),
-            ),
-            ("NODE_GRPC_SERVICE_ADDRESS", format!("0.0.0.0:{GRPC_PORT}")),
-            (
-                "BITCOIND_RPC_ADDRESS",
-                format!("{bitcoind_host}:{}", bitcoind::RPC_PORT),
-            ),
-            ("BITCOIND_RPC_USER", bitcoind::RPC_USER.into()),
-            ("BITCOIND_RPC_PASSWORD", bitcoind::RPC_PASSWORD.into()),
-            ("STORAGE_DIR_PATH", DATA_DIR.into()),
-            ("LOG_TO_FILE", "false".into()),
-            // Otherwise an unfunded node rejects every inbound anchor channel. Override it in the
-            // network file to test realistic force-close fee bumping.
-            ("NODE_ANCHOR_PER_CHANNEL_RESERVE_SATS", "0".into()),
+    fn startup(&self) -> Startup {
+        let mut options: Vec<String> = [
+            "--node-network=regtest",
+            "--node-alias={{name}}",
+            // Otherwise an unfunded node rejects every inbound anchor channel. Raise it to test
+            // realistic force-close fee bumping.
+            "--node-anchor-per-channel-reserve-sats=0",
+            "--log-to-file=false",
         ]
-        .into_iter()
-        .map(|(key, value)| (format!("LDK_SERVER_{key}"), value))
-        .collect::<std::collections::BTreeMap<_, _>>();
-        env.extend(spec.env.clone());
-        ContainerSpec {
+        .map(String::from)
+        .into();
+        options.extend([
+            format!("--node-listening-addresses=0.0.0.0:{P2P_PORT}"),
+            format!("--node-announcement-addresses={{{{name}}}}:{P2P_PORT}"),
+            format!("--node-grpc-service-address=0.0.0.0:{GRPC_PORT}"),
+            format!(
+                "--bitcoind-rpc-address={{{{backendName}}}}:{}",
+                bitcoind::RPC_PORT
+            ),
+            "--bitcoind-rpc-user={{rpcUser}}".into(),
+            "--bitcoind-rpc-password={{rpcPass}}".into(),
+            format!("--storage-dir-path={DATA_DIR}"),
+        ]);
+        let required = [
+            ("--node-network", "regtest"),
+            ("--node-listening-addresses", ":9735"),
+            ("--node-grpc-service-address", ":3536"),
+            ("--bitcoind-rpc-address", ""),
+            ("--bitcoind-rpc-user", bitcoind::RPC_USER),
+            ("--bitcoind-rpc-password", bitcoind::RPC_PASSWORD),
+            ("--storage-dir-path", DATA_DIR),
+        ];
+        Startup {
+            program: "ldk-server",
+            options,
+            required: required.map(|(o, end)| (o.into(), end)).into(),
+        }
+    }
+
+    fn container(&self, ctx: &NodeContext<'_>) -> Result<ContainerSpec> {
+        let spec = ctx.spec;
+        let mut cmd = crate::options(spec, ctx.bitcoind_host)?;
+        cmd.extend(spec.args.iter().cloned());
+        Ok(ContainerSpec {
             image: crate::image(spec),
-            cmd: spec.args.clone(),
-            env,
+            cmd,
+            env: spec.env.clone(),
             ports: vec![P2P_PORT, GRPC_PORT],
             data_dir: DATA_DIR.into(),
-        }
+        })
     }
 
     async fn connect(&self, name: &str, access: &dyn NodeAccess) -> Result<Arc<dyn LightningNode>> {

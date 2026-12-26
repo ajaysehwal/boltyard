@@ -297,6 +297,13 @@ fn from_boltyard(text: &str) -> Result<Plan> {
                 format!("{} runs its own Docker image, {image}.", node.name),
             ));
         }
+        if let Some(command) = &node.command {
+            let command = command.split_whitespace().collect::<Vec<_>>().join(" ");
+            notes.push(note(
+                NoteKind::Warning,
+                format!("{} has its own startup command: {command}", node.name),
+            ));
+        }
         if !node.args.is_empty() {
             let args = node.args.join(" ");
             notes.push(note(
@@ -742,6 +749,7 @@ mod tests {
         let alice = &mut network.nodes[1];
         alice.image = Some("evil/lnd:1".into());
         alice.args = vec!["--x".into()];
+        alice.command = Some("lnd --y".into());
         alice.env = [("A".into(), "1".into())].into();
         alice.tor = true;
         let text = manifest(FORMAT);
@@ -749,7 +757,7 @@ mod tests {
         manifest.network = network;
         let plan = from_boltyard(&toml::to_string(&manifest).unwrap()).unwrap();
         let of = |kind| plan.notes.iter().filter(|n| n.kind == kind).count();
-        assert_eq!((of(NoteKind::Warning), of(NoteKind::Changed)), (3, 1));
+        assert_eq!((of(NoteKind::Warning), of(NoteKind::Changed)), (4, 1));
         assert!(!plan.network.nodes[1].tor);
     }
 }
