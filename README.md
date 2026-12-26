@@ -295,6 +295,13 @@ boltyard seed public alice              # 24 words
 In the app, choose **Mutinynet** under **New network**. A node's **Info** tab shows its seed phrase, and
 **Deposit on-chain** an address and a button to the faucet.
 
+<img alt="Two LDK nodes on Mutinynet with a channel that is still opening, next to the seed phrase of alice" src="docs/mutinynet.webp">
+
+<p>
+  <img alt="The dialog for a new Mutinynet network, which says who sees your IP address" src="docs/mutinynet-new.webp" height="400">
+  <img alt="A deposit address of alice with its QR code" src="docs/mutinynet-deposit.webp" height="400">
+</p>
+
 - Only LDK Server runs on it so far. It asks `mutinynet.com` for blocks, so there is no chain to download, and
   a node uses about 6 MB of memory.
 - **`mutinynet.com` sees your IP address and the on-chain addresses of your nodes.** Nodes elsewhere that you
