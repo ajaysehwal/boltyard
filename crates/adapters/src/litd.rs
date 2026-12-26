@@ -6,8 +6,8 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use async_trait::async_trait;
 use boltyard_core::{
-    Capabilities, ContainerSpec, Credential, Driver, Error, LightningNode, NodeAccess, NodeContext,
-    Result, Startup, WebInterface,
+    Capabilities, Chain, ContainerSpec, Credential, Driver, Error, LightningNode, NodeAccess,
+    NodeContext, Result, Startup, WebInterface,
 };
 use serde::Deserialize;
 
@@ -32,7 +32,7 @@ impl Driver for Litd {
         }
     }
 
-    fn startup(&self) -> Startup {
+    fn startup(&self, _chain: Chain) -> Startup {
         let mut options: Vec<String> = [
             "--network=regtest",
             "--lnd-mode=integrated",
@@ -75,7 +75,7 @@ impl Driver for Litd {
     }
 
     fn container(&self, ctx: &NodeContext<'_>) -> Result<ContainerSpec> {
-        let options = crate::options(ctx.spec, ctx.bitcoind_host)?;
+        let options = crate::options(ctx.spec, ctx.chain, ctx.bitcoind_host)?;
         let mut cmd = lnd::with_tor(options, ctx.tor, "--lnd.");
         cmd.extend(ctx.spec.args.iter().cloned());
         let mut container = lnd::container(ctx.spec, cmd);
@@ -184,6 +184,7 @@ mod tests {
         spec.args.push("--lnd.debuglevel=debug".into());
         let ctx = NodeContext {
             spec: &spec,
+            chain: Chain::Regtest,
             bitcoind_host: "bitcoind",
             tor: None,
         };

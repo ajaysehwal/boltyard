@@ -2,7 +2,7 @@
 
 use std::process::Command;
 
-use boltyard_core::{NodeKind, Result};
+use boltyard_core::{Chain, NodeKind, Result};
 use boltyard_engine::{Engine, NodeStatus};
 
 /// What Polar starts LND with, and a watchtower that a user added.
@@ -75,16 +75,16 @@ async fn run(name: &str, kinds: &[(NodeKind, usize)]) {
 }
 
 async fn configure(engine: &Engine, network: &str, kinds: &[(NodeKind, usize)]) -> Result<()> {
-    engine.create(&engine.draft(network, kinds)?)?;
+    engine.create(&engine.draft(network, Chain::Regtest, kinds)?)?;
     engine.up(network).await?;
     let spec = engine.spec(network)?;
     for node in spec.lightning_nodes() {
         assert_eq!(alias(engine, network, &node.name).await?, node.name);
-        let command = engine.default_command(node.kind);
+        let command = engine.default_command(node.kind, Chain::Regtest);
         let command = command.replace("alias={{name}}", "alias='my {{name}}'");
         set(engine, network, &node.name, Some(command))?;
     }
-    let command = engine.default_command(NodeKind::Bitcoind);
+    let command = engine.default_command(NodeKind::Bitcoind, Chain::Regtest);
     let command = command.replace("rpcthreads=16", "rpcthreads=9");
     set(engine, network, "bitcoind", Some(command))?;
     engine.up(network).await?;
@@ -98,7 +98,7 @@ async fn configure(engine: &Engine, network: &str, kinds: &[(NodeKind, usize)]) 
     for node in spec.lightning_nodes() {
         let name = node.name.as_str();
         // The node itself says what is wrong, and works again with another command.
-        let command = engine.default_command(node.kind) + "  --nonsense=1\n";
+        let command = engine.default_command(node.kind, Chain::Regtest) + "  --nonsense=1\n";
         set(engine, network, name, Some(command))?;
         let error = engine.start_node(network, name).await.unwrap_err();
         assert!(error.to_string().contains("nonsense"), "{error}");
@@ -106,7 +106,7 @@ async fn configure(engine: &Engine, network: &str, kinds: &[(NodeKind, usize)]) 
             engine,
             network,
             name,
-            Some(engine.default_command(node.kind)),
+            Some(engine.default_command(node.kind, Chain::Regtest)),
         )?;
         assert_eq!(engine.spec(network)?.node(name)?.command, None);
         engine.start_node(network, name).await?;
@@ -116,7 +116,11 @@ async fn configure(engine: &Engine, network: &str, kinds: &[(NodeKind, usize)]) 
     let lnd = spec.lightning_nodes().find(|n| n.kind == NodeKind::Lnd);
     if let Some(node) = lnd {
         let name = node.name.as_str();
-        let without = |option: &str| engine.default_command(node.kind).replace(option, "");
+        let without = |option: &str| {
+            engine
+                .default_command(node.kind, Chain::Regtest)
+                .replace(option, "")
+        };
         let error = set(engine, network, name, Some(without("--noseedbackup"))).unwrap_err();
         assert!(error.to_string().contains("needs `--noseedbackup`"));
 

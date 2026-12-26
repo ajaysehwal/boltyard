@@ -4,7 +4,7 @@
 
 use std::{path::Path, time::Duration};
 
-use boltyard_core::{ChannelState, NodeKind, Result};
+use boltyard_core::{Chain, ChannelState, NodeKind, Result};
 use boltyard_engine::{Engine, NetworkState, NodeStatus};
 
 #[tokio::test(flavor = "multi_thread")]
@@ -15,7 +15,7 @@ async fn channels_stay_visible_while_nodes_are_away() {
     let engine = Engine::new(&home).await.expect("Docker must be running");
     let nodes = [(NodeKind::Lnd, 1), (NodeKind::Cln, 1)];
     engine
-        .create(&engine.draft(&network, &nodes).unwrap())
+        .create(&engine.draft(&network, Chain::Regtest, &nodes).unwrap())
         .unwrap();
 
     let result = run(&engine, &network, &home).await;

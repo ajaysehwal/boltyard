@@ -17,6 +17,7 @@ import {
   useId,
   useRef,
 } from "react";
+import type { Chain } from "./bindings/Chain";
 import type { NodeKind } from "./bindings/NodeKind";
 import type { NodeStatus } from "./bindings/NodeStatus";
 import { usePreferences } from "./preferences";
@@ -37,8 +38,11 @@ export const kinds: Record<NodeKind, { label: string; short: string; color: stri
   "ldk-server": { label: "LDK Server", short: "LDK", color: "text-ldk" },
 };
 
-/** What the app offers for new nodes. LDK Server is on hold here; the engine still supports it. */
-export const offered = ["lnd", "cln", "litd"] as const satisfies NodeKind[];
+/** What the app offers for new nodes. The engine also runs LDK Server on regtest. */
+export const offered: Record<Chain, NodeKind[]> = {
+  regtest: ["lnd", "cln", "litd"],
+  mutinynet: ["ldk-server"],
+};
 
 /** Names an implementation in its own colour, so kinds can be told apart at a glance. */
 export function KindMark({ kind }: { kind: NodeKind }) {

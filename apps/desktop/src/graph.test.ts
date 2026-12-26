@@ -15,6 +15,7 @@ import {
   freePosition,
   links,
   nearestEnds,
+  outsideLinks,
   stops,
   templatePositions,
   withClosing,
@@ -61,6 +62,7 @@ const node = (name: string, channels: Channel[]): NodeState => ({
 test("each channel is listed once, from its opener", () => {
   const network: NetworkState = {
     name: "n",
+    chain: "regtest",
     mine_every: null,
     next_block_at: null,
     payments: null,
@@ -80,6 +82,7 @@ test("channels to nodes outside the network are skipped", () => {
   expect(
     links({
       name: "n",
+      chain: "regtest",
       mine_every: null,
       next_block_at: null,
       payments: null,
@@ -89,9 +92,28 @@ test("channels to nodes outside the network are skipped", () => {
   ).toEqual([]);
 });
 
+test("channels to nodes outside the network are seen from this side", () => {
+  const theirs = { ...channel("a", "03aabbccddeeff00112233", false), local_msat: 400_000 };
+  const nodes = [node("alice", [theirs, channel("b", "pk-bob", true)]), node("bob", [])];
+  const state: NetworkState = {
+    name: "n",
+    chain: "mutinynet",
+    mine_every: null,
+    next_block_at: null,
+    payments: null,
+    payment_tally: null,
+    nodes,
+  };
+  expect(outsideLinks(state, "alice")).toMatchObject([
+    { id: "a:0", from: "alice", to: "03aabbcc…112233", channel: { local_msat: 400_000 } },
+  ]);
+  expect(outsideLinks(state, "bob")).toEqual([]);
+});
+
 test("a payment flows through its own channels only, in its own direction", () => {
   const all = links({
     name: "n",
+    chain: "regtest",
     mine_every: null,
     next_block_at: null,
     payments: null,
@@ -248,6 +270,7 @@ test("default positions never overlap", () => {
       defaultPosition(
         {
           name: "n",
+          chain: "regtest",
           mine_every: null,
           next_block_at: null,
           payments: null,
@@ -304,6 +327,7 @@ const network = (pairs: [string, string][], alone: string[] = []): NetworkState 
   );
   return {
     name: "n",
+    chain: "regtest",
     mine_every: null,
     next_block_at: null,
     payments: null,

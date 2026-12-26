@@ -6,7 +6,7 @@ use std::{
 
 use async_trait::async_trait;
 use boltyard_core::{
-    Balance, Capabilities, Channel, ChannelState, ContainerSpec, Credential, Driver, Error,
+    Balance, Capabilities, Chain, Channel, ChannelState, ContainerSpec, Credential, Driver, Error,
     FailedHop, Failure, FailureReason, Forward, Hop, Invoice, LightningNode, NodeAccess,
     NodeContext, NodeInfo, Outcome, Payment, Result, SentPayment, Startup,
 };
@@ -39,6 +39,7 @@ impl Driver for Cln {
         Capabilities {
             bolt12: true,
             splicing: false,
+            seed_phrase: false,
             hold_invoices: false,
             remote_port: Some(REST_PORT),
             lnc: false,
@@ -46,7 +47,7 @@ impl Driver for Cln {
         }
     }
 
-    fn startup(&self) -> Startup {
+    fn startup(&self, _chain: Chain) -> Startup {
         let mut options: Vec<String> = [
             // The defaults poll for blocks every 30 seconds and batch gossip for minutes.
             "--developer",
@@ -90,7 +91,7 @@ impl Driver for Cln {
 
     fn container(&self, ctx: &NodeContext<'_>) -> Result<ContainerSpec> {
         let spec = ctx.spec;
-        let mut cmd = crate::options(spec, ctx.bitcoind_host)?;
+        let mut cmd = crate::options(spec, ctx.chain, ctx.bitcoind_host)?;
         if let Some(tor) = ctx.tor {
             // It announces its onion address instead.
             cmd.retain(|option| !option.starts_with("--addr="));

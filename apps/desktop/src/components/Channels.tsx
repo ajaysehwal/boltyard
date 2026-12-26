@@ -4,7 +4,7 @@ import { api } from "../api";
 import type { NodeState } from "../bindings/NodeState";
 import type { Ends, Link } from "../graph";
 import { usePreferences } from "../preferences";
-import { useAction, useCloseChannel, useOpenChannel } from "../store";
+import { useAction, useCloseChannel, useOpenChannel, usePublicChain } from "../store";
 import { Amount, Button, FormDialog, Segmented, sats } from "../ui";
 
 /** Who pays and who receives, with a button that swaps them. */
@@ -111,6 +111,7 @@ export function CloseChannelDialog({ network, link, onClose }: LinkProps) {
   const [way, setWay] = useState<(typeof ways)[number]>(active ? "together" : "force");
   const close = useCloseChannel();
   const outpoint = channel.funding_outpoint;
+  const isPublic = usePublicChain();
   return (
     <FormDialog
       title={`Close channel ${from} → ${to}?`}
@@ -135,7 +136,7 @@ export function CloseChannelDialog({ network, link, onClose }: LinkProps) {
       <p className="text-muted">
         {way === "together"
           ? "Both nodes agree, and get their money on-chain."
-          : `${from} publishes the latest state without asking ${to}. Its own money stays locked until enough blocks are mined.`}
+          : `${from} publishes the latest state without asking ${to}. Its own money stays locked until ${isPublic ? "the chain is far enough, which can take hours" : "enough blocks are mined"}.`}
       </p>
     </FormDialog>
   );

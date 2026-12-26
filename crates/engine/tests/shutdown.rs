@@ -4,7 +4,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use boltyard_core::NodeKind;
+use boltyard_core::{Chain, NodeKind};
 use boltyard_engine::Engine;
 
 #[tokio::test(flavor = "multi_thread")]
@@ -26,7 +26,7 @@ async fn stops_running_and_starting_networks() {
 async fn run(engine: &Arc<Engine>, running: &str, starting: &str) -> boltyard_core::Result<()> {
     for network in [running, starting] {
         let nodes = [(NodeKind::Lnd, 1), (NodeKind::Cln, 1)];
-        engine.create(&engine.draft(network, &nodes)?)?;
+        engine.create(&engine.draft(network, Chain::Regtest, &nodes)?)?;
     }
     engine.up(running).await?;
 

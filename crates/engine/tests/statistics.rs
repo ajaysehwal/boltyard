@@ -17,6 +17,7 @@ async fn counts_payments_and_what_nodes_use() {
     engine
         .create(&NetworkSpec {
             name: network.clone(),
+            chain: boltyard_core::Chain::Regtest,
             mine_every: None,
             payments: None,
             nodes: vec![

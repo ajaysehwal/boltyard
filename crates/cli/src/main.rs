@@ -5,7 +5,7 @@ use std::{
 };
 
 use anyhow::{Context, bail};
-use boltyard_core::{AutoPay, HoldInvoice, NetworkSpec, NodeKind, NodeSpec};
+use boltyard_core::{AutoPay, Chain, ChannelState, HoldInvoice, NetworkSpec, NodeKind, NodeSpec};
 use boltyard_engine::{
     AutoPayOutcome, AutoPayTally, AutoPayment, Engine, ImportPlan, ImportSource, LncAccess,
     LncSession, LncStatus, NetworkState, NewLncSession, NodeStatus, NoteKind, Route, SetupProgress,
@@ -45,6 +45,11 @@ enum Command {
         /// Number of LDK Server nodes.
         #[arg(long, default_value_t = 0)]
         ldk: usize,
+        /// Use the public Mutinynet instead of a private regtest chain. Only LDK Server nodes can.
+        ///
+        /// Your nodes then talk to mutinynet.com and to public peers, which see your IP address.
+        #[arg(long, conflicts_with_all = ["lnd", "cln", "litd", "file", "template"])]
+        mutinynet: bool,
         #[arg(long, conflicts_with_all = ["name", "lnd", "cln", "litd", "ldk"])]
         file: Option<PathBuf>,
         /// Start a ready-made network that has money and channels. See `boltyard templates`.
@@ -229,7 +234,7 @@ enum Command {
         /// Docker image tag, such as v0.22.0-beta.
         tag: String,
     },
-    /// Mine blocks.
+    /// Mine blocks. Regtest only.
     Mine {
         network: String,
         #[arg(default_value_t = 1)]
@@ -263,17 +268,24 @@ enum Command {
         #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
         count: Option<u32>,
     },
-    /// Give a node on-chain coins.
+    /// Print a new on-chain address of a node.
+    Address { network: String, node: String },
+    /// Print the seed phrase of a node. LDK Server only.
+    ///
+    /// It restores the on-chain wallet, but not the channels.
+    Seed { network: String, node: String },
+    /// Give a node on-chain coins. Regtest only, on Mutinynet use its faucet and `address`.
     Fund {
         network: String,
         node: String,
         #[arg(default_value_t = 10_000_000)]
         sats: u64,
     },
-    /// Open a channel and confirm it.
+    /// Open a channel and confirm it. On Mutinynet, it is pending until the next blocks confirm it.
     Open {
         network: String,
         from: String,
+        /// A node of the network. On Mutinynet also any other, as `pubkey@host:port`.
         to: String,
         #[arg(default_value_t = 1_000_000)]
         sats: u64,
@@ -544,6 +556,7 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
             cln,
             litd,
             ldk,
+            mutinynet,
             file,
             template,
         } => {
@@ -565,7 +578,11 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
                         (NodeKind::Litd, litd),
                         (NodeKind::LdkServer, ldk),
                     ];
-                    let spec = engine.draft(&name, &counts)?;
+                    let chain = match mutinynet {
+                        true => Chain::Mutinynet,
+                        false => Chain::Regtest,
+                    };
+                    let spec = engine.draft(&name, chain, &counts)?;
                     engine.create(&spec)?;
                     spec
                 }
@@ -590,7 +607,13 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
                 .iter()
                 .map(|n| match &n.error {
                     Some(error) => format!("{:<24}{error}", n.name),
-                    None => format!("{:<24}{}/{} running", n.name, n.running, n.nodes),
+                    None => {
+                        let chain = match n.chain {
+                            Chain::Regtest => "",
+                            Chain::Mutinynet => ", on Mutinynet",
+                        };
+                        format!("{:<24}{}/{} running{chain}", n.name, n.running, n.nodes)
+                    }
                 })
                 .collect::<Vec<_>>();
             done(json, &networks, || lines.join("\n"))
@@ -612,7 +635,8 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
             from,
             reset,
         } => {
-            let mut spec = engine.spec(&network)?.node(&node)?.clone();
+            let network_spec = engine.spec(&network)?;
+            let mut spec = network_spec.node(&node)?.clone();
             let is_change = reset || from.is_some();
             let command = match from {
                 Some(path) if path.as_os_str() == "-" => Some(io::read_to_string(io::stdin())?),
@@ -622,7 +646,7 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
             };
             let text = command
                 .clone()
-                .unwrap_or_else(|| engine.default_command(spec.kind));
+                .unwrap_or_else(|| engine.default_command(spec.kind, network_spec.chain));
             let result = serde_json::json!({ "node": node, "command": text });
             if !is_change {
                 return done(json, &result, || text.trim_end().into());
@@ -1016,6 +1040,14 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
                 format!("{node} received {sats} sat")
             })
         }
+        Command::Address { network, node } => {
+            let address = engine.new_address(&network, &node).await?;
+            done(json, &address, || address.clone())
+        }
+        Command::Seed { network, node } => {
+            let words = engine.seed_phrase(&network, &node).await?;
+            done(json, &words, || words.clone())
+        }
         Command::Open {
             network,
             from,
@@ -1025,7 +1057,11 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
             let channel = engine.open_channel(&network, &from, &to, sats).await?;
             let outpoint = channel.funding_outpoint.clone().unwrap_or_default();
             done(json, &channel, || {
-                format!("{from} -> {to} open: {outpoint}")
+                let state = match channel.state {
+                    ChannelState::Pending => "waits for confirmations",
+                    _ => "open",
+                };
+                format!("{from} -> {to} {state}: {outpoint}")
             })
         }
         Command::Close {
@@ -1309,15 +1345,22 @@ fn render(state: &NetworkState) -> String {
             node.name, balance.onchain_sat, balance.lightning_sat
         ));
         lines.extend(node.error.iter().map(|e| format!("  {e}")));
-        lines.extend(node.channels.iter().filter(|c| c.opened_by_us).map(|c| {
+        lines.extend(node.channels.iter().filter_map(|c| {
             let peer = state
                 .nodes
                 .iter()
-                .find(|n| n.info.as_ref().is_some_and(|i| i.pubkey == c.peer_pubkey))
-                .map_or(c.peer_pubkey.as_str(), |n| &n.name);
+                .find(|n| n.info.as_ref().is_some_and(|i| i.pubkey == c.peer_pubkey));
+            // Listed at the node that opened it, if that is one of this network.
+            if peer.is_some() && !c.opened_by_us {
+                return None;
+            }
+            let peer = peer.map_or(c.peer_pubkey.as_str(), |n| &n.name);
+            let arrow = if c.opened_by_us { "->" } else { "<-" };
             let state = format!("{:?}", c.state).to_lowercase();
             let (local, remote) = (c.local_msat / 1000, c.remote_msat / 1000);
-            format!("  -> {peer:<12}{state:<10}{local} | {remote}")
+            Some(format!(
+                "  {arrow} {peer:<12} {state:<10}{local} | {remote}"
+            ))
         }));
     }
     lines.join("\n")

@@ -4,14 +4,15 @@ import {
   Cable,
   Check,
   Copy,
+  ExternalLink,
   type LucideIcon,
   QrCode,
 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { api } from "../api";
 import { usePreferences } from "../preferences";
-import { useAction, useOpenChannel, useStored, useToast } from "../store";
-import { Amount, Button, Dialog, Field, Fold, Segmented, Select, sats } from "../ui";
+import { useAction, useOpenChannel, usePublicChain, useStored, useToast } from "../store";
+import { Amount, Button, CopyRow, Dialog, Field, Fold, Segmented, Select, sats } from "../ui";
 import { QrToggle } from "./Qr";
 
 interface FormProps {
@@ -99,6 +100,7 @@ export function ActionDialog({
 
 function Pay({ network, node, onPaid, onDone }: ActionProps) {
   const [bolt11, setBolt11] = useState("");
+  const isPublic = usePublicChain();
   const pay = useAction(api.payInvoice, (p) =>
     p.held
       ? `${sats(p.amount_msat / 1000)} sat on hold until the receiver settles or cancels`
@@ -118,7 +120,7 @@ function Pay({ network, node, onPaid, onDone }: ActionProps) {
     >
       <Field
         label="Invoice"
-        placeholder="lnbcrt…"
+        placeholder={isPublic ? "lntbs…" : "lnbcrt…"}
         value={bolt11}
         onChange={(e) => setBolt11(e.target.value)}
       />
@@ -216,35 +218,93 @@ function Receive({ network, node, holds, onDone }: ActionProps) {
   );
 }
 
+/** Stands for a node that is not in this network. Not a valid name, so no node can have it. */
+const ELSEWHERE = "@";
+
 function OpenChannel({ network, node, peers, onDone }: ActionProps) {
+  const isPublic = usePublicChain();
+  const [address, setAddress] = useState("");
   const [{ channelSat }] = usePreferences();
   const [picked, setPicked] = useState("");
   const [capacity, setCapacity] = useState(channelSat);
   // The picked node can be removed while this form is open.
-  const peer = peers.includes(picked) ? picked : peers[0];
+  const peer = peers.includes(picked) || (isPublic && picked) ? picked : peers[0];
+  const elsewhere = isPublic && (!peer || peer === ELSEWHERE);
   const open = useOpenChannel();
-  if (!peer) return <p className="text-muted">Add another Lightning node to open a channel.</p>;
+  if (!peer && !isPublic)
+    return <p className="text-muted">Add another Lightning node to open a channel.</p>;
   return (
     <ActionForm
       submit="Open channel"
       busy={open.pending}
       onSubmit={() => {
-        open.run(network, node, peer, capacity);
+        open.run(network, node, elsewhere ? address.trim() : peer!, capacity);
         // The canvas shows the channel while it is being opened.
         onDone?.();
       }}
     >
-      <Select label="To" value={peer} onChange={(e) => setPicked(e.target.value)}>
+      <Select
+        label="To"
+        value={elsewhere ? ELSEWHERE : peer}
+        onChange={(e) => setPicked(e.target.value)}
+      >
         {peers.map((p) => (
           <option key={p}>{p}</option>
         ))}
+        {isPublic && <option value={ELSEWHERE}>A node outside this network</option>}
       </Select>
+      {elsewhere && (
+        <Field
+          label="Address of the node"
+          required
+          pattern="\s*0[23][0-9a-fA-F]{64}@\S+\s*"
+          title="A public key and a host, such as 02ab…@host:9735"
+          placeholder="02ab…@host:9735"
+          value={address}
+          onChange={(e) => setAddress(e.target.value)}
+        />
+      )}
       <Amount label="Capacity" min={20_000} value={capacity} onChange={setCapacity} />
     </ActionForm>
   );
 }
 
-function Deposit({ network, node, onDone }: ActionProps) {
+/** On a public chain, coins come from outside. */
+function DepositAddress({ network, node }: ActionProps) {
+  const [address, setAddress] = useState<string>();
+  const create = useAction(api.newAddress);
+  const faucet = useAction(api.openFaucet);
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-muted">
+        Send Mutinynet coins to an address of {node}, for instance from the faucet. They show up in
+        about two minutes.
+      </p>
+      {address && (
+        <>
+          <CopyRow label="Address" value={address} />
+          <QrToggle label={`QR code of an address of ${node}`} value={`bitcoin:${address}`} />
+        </>
+      )}
+      <Button
+        variant={address ? "secondary" : "primary"}
+        busy={create.pending}
+        onClick={() => create.run([network, node], setAddress)}
+      >
+        {address ? "New address" : "Show address"}
+      </Button>
+      <Button icon={ExternalLink} onClick={() => faucet.run([])}>
+        Open faucet
+      </Button>
+    </div>
+  );
+}
+
+function Deposit(props: ActionProps) {
+  return usePublicChain() ? <DepositAddress {...props} /> : <DepositForm {...props} />;
+}
+
+function DepositForm({ network, node, onDone }: ActionProps) {
   const [{ depositSat }] = usePreferences();
   const [amount, setAmount] = useState(depositSat);
   const fund = useAction(api.fund, `${node} funded`);

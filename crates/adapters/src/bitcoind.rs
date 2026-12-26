@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 
-use boltyard_core::{ContainerSpec, Credential, Error, NodeAccess, NodeSpec, Result, Startup};
+use boltyard_core::{
+    Chain, ContainerSpec, Credential, Error, NodeAccess, NodeSpec, Result, Startup,
+};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -62,7 +64,7 @@ pub struct Bitcoind {
 impl Bitcoind {
     /// Fails if the node has a startup command that cannot work.
     pub fn container(spec: &NodeSpec) -> Result<ContainerSpec> {
-        let mut cmd = crate::options(spec, &spec.name)?;
+        let mut cmd = crate::options(spec, Chain::Regtest, &spec.name)?;
         cmd.extend(spec.args.iter().cloned());
         Ok(ContainerSpec {
             image: crate::image(spec),

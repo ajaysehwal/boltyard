@@ -4,7 +4,7 @@
 
 use std::{fs, path::Path, process::Command, time::Duration};
 
-use boltyard_core::{NodeKind, NodeSpec, Result};
+use boltyard_core::{Chain, NodeKind, NodeSpec, Result};
 use boltyard_engine::{Engine, NodeStatus};
 use tokio::time::{sleep, timeout};
 
@@ -18,7 +18,7 @@ async fn with_network(
     let home = std::env::temp_dir().join(&network);
     let engine = Engine::new(&home).await.expect("Docker must be running");
     engine
-        .create(&engine.draft(&network, nodes).unwrap())
+        .create(&engine.draft(&network, Chain::Regtest, nodes).unwrap())
         .unwrap();
     let result = test(&engine, &network, &home).await;
     let removed = engine.remove(&network).await;
@@ -34,7 +34,7 @@ async fn an_unusable_file_affects_only_its_own_network() {
         engine.up(network).await?;
         let file = home.join("networks").join(format!("{network}.toml"));
         let intact = fs::read(&file).unwrap();
-        let mut other = engine.draft("other", &[])?;
+        let mut other = engine.draft("other", Chain::Regtest, &[])?;
         other.name = "other".into();
         engine.create(&other)?;
 

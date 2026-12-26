@@ -9,6 +9,8 @@ pub struct Capabilities {
     pub splicing: bool,
     /// Whether it can keep a payment waiting until someone decides about it.
     pub hold_invoices: bool,
+    /// Whether a seed phrase restores its on-chain wallet.
+    pub seed_phrase: bool,
     /// Its HTTPS API, for nodes that can be used through a tunnel or Tor.
     pub remote_port: Option<u16>,
     /// Whether apps can use it through Lightning Node Connect.
