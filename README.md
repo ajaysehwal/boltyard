@@ -60,6 +60,8 @@ The **Connect** tab of a node shows its addresses with everything your own softw
 Lightning, gRPC takes the CA certificate, the client certificate and the client key, and REST takes the same CA
 certificate and the rune. Use `localhost` there, because its certificates are not valid for `127.0.0.1`.
 
+<img alt="The Connect tab of a Core Lightning node, with its rune, certificates and client key" src="docs/connect-cln.webp" height="480">
+
 ### A closer look
 
 **Follow a payment.** Pick a payment to see its route, and what each channel on the way carried. One that
