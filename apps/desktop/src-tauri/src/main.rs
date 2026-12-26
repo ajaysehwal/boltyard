@@ -16,8 +16,8 @@ use boltyard_core::{
 };
 use boltyard_engine::{
     DOWNLOADS, Engine, Exported, ImageSettings, ImportPlan, Imported, LncSession, NetworkState,
-    NetworkSummary, NewLncSession, PlannedChannel, Route, SetupProgress, Snapshot, Template,
-    Terminal, TerminalInput, Tor, Tunnel, default_home, newer_version,
+    NetworkSummary, NewLncSession, PlannedChannel, Route, SetupProgress, Snapshot, Statistics,
+    Template, Terminal, TerminalInput, Tor, Tunnel, default_home, newer_version,
 };
 use futures_util::StreamExt;
 use tauri::{
@@ -57,6 +57,8 @@ impl App {
             let engine = Arc::new(Engine::new(&default_home()?).await?);
             let miner = engine.clone();
             tauri::async_runtime::spawn(async move { miner.auto_mine().await });
+            let watcher = engine.clone();
+            tauri::async_runtime::spawn(async move { watcher.watch_statistics().await });
             let payer = engine.clone();
             tauri::async_runtime::spawn(async move { payer.auto_pay().await });
             let mut events = engine.subscribe();
@@ -856,6 +858,29 @@ async fn pay_invoice(
         .map_err(message)
 }
 
+/// `None` until the first reading. Asking starts to count.
+#[tauri::command]
+async fn statistics(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+) -> CommandResult<Option<Statistics>> {
+    app.engine(&handle)
+        .await?
+        .statistics(&network)
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn reset_statistics(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+) -> CommandResult<()> {
+    app.engine(&handle).await?.reset_statistics(&network);
+    Ok(())
+}
+
 #[tauri::command]
 async fn payments(
     app: State<'_, App>,
@@ -1068,6 +1093,8 @@ fn main() {
             mine,
             set_auto_mine,
             set_auto_pay,
+            statistics,
+            reset_statistics,
             fund,
             open_channel,
             close_channel,

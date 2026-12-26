@@ -15,7 +15,7 @@ use serde::Serialize;
 use ts_rs::TS;
 
 /// The most recent payments are enough for a list, and keep polling cheap.
-const LIMIT: usize = 100;
+pub(crate) const LIMIT: usize = 100;
 /// The most hops a payment can have.
 const MAX_HOPS: usize = 20;
 

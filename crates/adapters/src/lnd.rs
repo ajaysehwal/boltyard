@@ -650,9 +650,9 @@ impl LightningNode for LndNode {
         })
     }
 
-    async fn sent_payments(&self) -> Result<Vec<SentPayment>> {
+    async fn sent_payments(&self, latest: usize) -> Result<Vec<SentPayment>> {
         let path =
-            format!("/v1/payments?include_incomplete=true&reversed=true&max_payments={HISTORY}");
+            format!("/v1/payments?include_incomplete=true&reversed=true&max_payments={latest}");
         let reply = self.get(&path).await?;
         let mut payments = Vec::new();
         for raw in array(&reply["payments"]) {

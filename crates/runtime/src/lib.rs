@@ -30,7 +30,7 @@ use bollard::{
         DownloadFromContainerOptionsBuilder, InspectContainerOptions, InspectImageOptions,
         ListContainersOptionsBuilder, LogsOptionsBuilder, RemoveContainerOptionsBuilder,
         RenameContainerOptionsBuilder, ResizeExecOptionsBuilder, StartContainerOptions,
-        StopContainerOptionsBuilder,
+        StatsOptionsBuilder, StopContainerOptionsBuilder,
     },
 };
 use boltyard_core::{ContainerSpec, Error, Result};
@@ -65,6 +65,26 @@ pub struct Runtime {
     docker: Docker,
     /// Held while ports are chosen, so that nodes starting together never get the same ones.
     claims: Arc<Mutex<Claims>>,
+}
+
+/// What a node's container uses. Processor time only means something compared to an earlier reading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Usage {
+    pub memory_bytes: u64,
+    cpu_ns: u64,
+    /// Of all containers and cores together, and also while they were idle.
+    system_ns: u64,
+    cores: u32,
+}
+
+impl Usage {
+    /// 100 is one core. `None` if there was no time in between, or if the container is a new one.
+    pub fn cpu_percent_since(&self, earlier: &Self) -> Option<f64> {
+        let used = self.cpu_ns.checked_sub(earlier.cpu_ns)?;
+        let passed = self.system_ns.checked_sub(earlier.system_ns)?;
+        #[allow(clippy::cast_precision_loss)]
+        (passed > 0).then(|| used as f64 / passed as f64 * f64::from(self.cores) * 100.0)
+    }
 }
 
 /// What happened when a node was started.
@@ -750,6 +770,33 @@ impl Runtime {
     pub async fn running_ports(&self, network: &str, node: &str) -> Result<Option<Ports>> {
         let info = self.inspect(&object_name(network, node)).await?;
         Ok(info.filter(is_running).map(|i| published_ports(&i)))
+    }
+
+    /// What a node uses right now, or `None` if it is not running.
+    pub async fn usage(&self, network: &str, node: &str) -> Result<Option<Usage>> {
+        let options = StatsOptionsBuilder::new()
+            .stream(false)
+            .one_shot(true)
+            .build();
+        let name = object_name(network, node);
+        let stats = self.docker.stats(&name, Some(options)).next().await;
+        let Some(stats) = optional(stats.transpose())?.flatten() else {
+            return Ok(None);
+        };
+        Ok((|| {
+            let (cpu, memory) = (stats.cpu_stats?, stats.memory_stats?);
+            // Files that are only cached do not count, just as in `docker stats`.
+            let cached = memory.stats.as_ref().and_then(|s| {
+                let v1 = s.get("total_inactive_file");
+                v1.or_else(|| s.get("inactive_file")).copied()
+            });
+            Some(Usage {
+                memory_bytes: memory.usage?.saturating_sub(cached.unwrap_or_default()),
+                cpu_ns: cpu.cpu_usage?.total_usage?,
+                system_ns: cpu.system_cpu_usage?,
+                cores: cpu.online_cpus.unwrap_or(1),
+            })
+        })())
     }
 
     /// Names of the running nodes of every network, keyed by network.

@@ -95,6 +95,15 @@ export const usePayments = (network: string, enabled: boolean) =>
     refetchInterval: 2000,
   });
 
+/** Only while they are shown. The engine goes on counting in the meantime. */
+export const useStatistics = (network: string, enabled: boolean) =>
+  useQuery({
+    queryKey: ["statistics", network],
+    queryFn: () => api.statistics(network),
+    enabled,
+    refetchInterval: (query) => (query.state.data ? 2000 : 500),
+  });
+
 export const useImages = () => useQuery({ queryKey: ["images"], queryFn: api.images });
 
 export const useSpec = (network: string) =>

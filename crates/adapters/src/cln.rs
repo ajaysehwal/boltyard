@@ -610,7 +610,7 @@ impl LightningNode for ClnNode {
         })
     }
 
-    async fn sent_payments(&self) -> Result<Vec<SentPayment>> {
+    async fn sent_payments(&self, _latest: usize) -> Result<Vec<SentPayment>> {
         let (parts, htlcs, notes) = tokio::try_join!(
             self.call("listsendpays", json!({})),
             self.call("listhtlcs", json!({})),

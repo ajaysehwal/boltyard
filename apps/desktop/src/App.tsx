@@ -2,6 +2,7 @@ import {
   ArrowUpRight,
   Cable,
   Camera,
+  ChartColumn,
   Command as CommandIcon,
   Copy,
   CopyPlus,
@@ -51,7 +52,7 @@ import {
   RenameNodeDialog,
 } from "./components/Dialogs";
 import { ChangelogDialog } from "./components/Changelog";
-import { Dock, type DockTab, sameTab } from "./components/Dock";
+import { Dock, type DockTab, sameTab, statisticsTab } from "./components/Dock";
 import {
   type ChannelAction,
   ChannelInspector,
@@ -493,6 +494,7 @@ function Workspace({
       const rest = tabs.filter((t) => !sameTab(t, tab));
       return { tabs: rest, active: sameTab(tab, active) ? rest.at(-1) : active };
     });
+  const showsStatistics = !!dock.active && sameTab(dock.active, statisticsTab);
   const peersOf = (node: string) =>
     nodes.filter((n) => n.kind !== "bitcoind" && n.name !== node).map((n) => n.name);
 
@@ -679,6 +681,11 @@ function Workspace({
             },
           ]
         : []),
+      {
+        group: name,
+        label: "Show statistics",
+        run: () => openDock(statisticsTab.type, statisticsTab.node),
+      },
       ...(canAutoPay
         ? [{ group: name, label: "Automatic payments", run: () => setPaying(true) }]
         : []),
@@ -803,13 +810,30 @@ function Workspace({
         )}
         <span aria-hidden className="mx-1 h-5 w-px bg-line" />
         <IconButton
+          icon={ChartColumn}
+          label="Statistics"
+          aria-pressed={showsStatistics}
+          className="aria-pressed:bg-hover aria-pressed:text-text"
+          onClick={() =>
+            showsStatistics
+              ? closeDock(statisticsTab)
+              : openDock(statisticsTab.type, statisticsTab.node)
+          }
+        />
+        <IconButton
           icon={RefreshCw}
           label="Refresh (⌘R)"
           aria-busy={refresh.pending}
           className={refresh.pending ? "[&>svg]:animate-spin" : ""}
           onClick={() => refresh.run()}
         />
-        <IconButton icon={CommandIcon} label="Commands (⌘K)" onClick={onPalette} />
+        <IconButton
+          icon={CommandIcon}
+          label="Commands (⌘K)"
+          // Leaves room for the name of the network. The keys always work.
+          className="max-[1000px]:hidden"
+          onClick={onPalette}
+        />
         <IconButton
           icon={Trash2}
           label="Delete network"

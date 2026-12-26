@@ -22,6 +22,7 @@ import type { PlannedChannel } from "./bindings/PlannedChannel";
 import type { Route } from "./bindings/Route";
 import type { SetupProgress } from "./bindings/SetupProgress";
 import type { Snapshot } from "./bindings/Snapshot";
+import type { Statistics } from "./bindings/Statistics";
 import type { Template } from "./bindings/Template";
 import type { Tor } from "./bindings/Tor";
 import type { Tunnel } from "./bindings/Tunnel";
@@ -91,6 +92,9 @@ export const api = {
     invoke<Payment>("pay_invoice", { network, node, bolt11 }),
   /** The latest payments, and the way they went. */
   payments: (network: string) => invoke<Route[]>("payments", { network }),
+  /** Counts from the first call on. Null until the first reading. */
+  statistics: (network: string) => invoke<Statistics | null>("statistics", { network }),
+  resetStatistics: (network: string) => invoke<void>("reset_statistics", { network }),
   /** Shows the web interface of a running node in the browser. */
   openWeb: (network: string, node: string) => invoke<void>("open_web", { network, node }),
   /** Null without a tunnel, and until its address works. */
