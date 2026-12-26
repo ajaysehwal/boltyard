@@ -67,6 +67,10 @@ failed is shown in red, up to the channel where it stopped.
 
 <img alt="The output of lightning-cli getinfo in carol's terminal, below the network" src="docs/terminal.webp">
 
+**Watch the traffic.** Statistics count every payment between the nodes, and show what each node uses.
+
+<img alt="Paid and failed payments over the last 3 minutes, and the numbers of every node, below the network" src="docs/statistics.webp">
+
 **Do more from a node.** Right-click one for its actions, or open its panel for addresses, credentials, a tunnel and Tor.
 
 <p>
