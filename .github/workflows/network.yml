@@ -1,4 +1,4 @@
-# These tests depend on Cloudflare, the Tor network and Lightning Labs, so they never block a pull request.
+# These tests depend on Cloudflare, the Tor network, Lightning Labs and Mutinynet, so they never block a pull request.
 name: Remote access
 
 on:
@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: [tunnel, tor, lnc]
+        test: [tunnel, tor, lnc, mutinynet]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Rust

@@ -6,7 +6,7 @@
 use std::{collections::HashSet, sync::LazyLock};
 
 use boltyard_adapters::Bitcoind;
-use boltyard_core::{Channel, ChannelState, Error, NetworkSpec, NodeKind, NodeSpec, Result};
+use boltyard_core::{Chain, Channel, ChannelState, Error, NetworkSpec, NodeKind, NodeSpec, Result};
 use futures_util::future::try_join_all;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -167,7 +167,7 @@ impl Engine {
                 what: "template",
                 name: id.into(),
             })?;
-        let mut spec = self.draft(name, &[])?;
+        let mut spec = self.draft(name, Chain::Regtest, &[])?;
         let settings = self.settings.load()?;
         for node in &template.nodes {
             let mut node = NodeSpec::new(&node.name, node.kind);

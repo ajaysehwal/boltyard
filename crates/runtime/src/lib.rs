@@ -565,6 +565,9 @@ impl Runtime {
 
     /// Builds an image that needs nothing but a Dockerfile, unless it is already here.
     pub async fn ensure_built(&self, image: &str, dockerfile: &str) -> Result<()> {
+        // One at a time, because a build takes minutes and another network may want the same image.
+        static BUILDING: Mutex<()> = Mutex::const_new(());
+        let _turn = BUILDING.lock().await;
         if self.image_id(image).await?.is_some() {
             return Ok(());
         }

@@ -386,7 +386,7 @@ impl Engine {
                     .await;
             };
             let container = match new.kind.is_lightning() {
-                true => lightning_container(new, &restored.bitcoind()?.name)?,
+                true => lightning_container(restored, new)?,
                 false => Bitcoind::container(new),
             };
             self.runtime

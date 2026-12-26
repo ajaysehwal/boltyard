@@ -1,8 +1,8 @@
-use std::{sync::Arc, time::Duration};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use boltyard_core::{
-    Balance, Capabilities, Channel, ChannelState, ContainerSpec, Credential, Driver, Error,
+    Balance, Capabilities, Chain, Channel, ChannelState, ContainerSpec, Credential, Driver, Error,
     Invoice, LightningNode, NodeAccess, NodeContext, NodeInfo, Payment, Result,
 };
 use ldk_server_client::{
@@ -18,16 +18,33 @@ use ldk_server_client::{
         types::{Bolt11InvoiceDescription, PaymentStatus, bolt11_invoice_description},
     },
 };
-use tokio::time::{Instant, sleep};
+use tokio::{
+    sync::Mutex,
+    time::{Instant, sleep},
+};
 
 use crate::{P2P_PORT, bitcoind};
 
 const GRPC_PORT: u16 = 3536;
 const DATA_DIR: &str = "/data";
+/// Part of the image. Holds what cannot be set in any other way.
+const MUTINYNET_CONFIG: &str = "/etc/ldk-server/mutinynet.toml";
 const PAYMENT_TIMEOUT: Duration = Duration::from_secs(60);
 const INVOICE_EXPIRY_SECS: u32 = 3600;
 
 pub struct LdkServer;
+
+/// Mutinynet is a signet with its own signer.
+fn network(chain: Chain) -> &'static str {
+    match chain {
+        Chain::Regtest => "regtest",
+        Chain::Mutinynet => "signet",
+    }
+}
+
+pub fn macaroon_path(chain: Chain) -> String {
+    format!("{DATA_DIR}/{}/macaroons/admin.macaroon", network(chain))
+}
 
 #[async_trait]
 impl Driver for LdkServer {
@@ -37,6 +54,7 @@ impl Driver for LdkServer {
             splicing: true,
             // It has them, but Boltyard does not use them yet.
             hold_invoices: false,
+            seed_phrase: true,
             remote_port: None,
             lnc: false,
             lnc_built_in: false,
@@ -46,37 +64,46 @@ impl Driver for LdkServer {
     fn container(&self, ctx: &NodeContext<'_>) -> ContainerSpec {
         let NodeContext {
             spec,
+            chain,
             bitcoind_host,
             ..
         } = ctx;
-        let mut env = [
-            ("NODE_NETWORK", "regtest".into()),
+        let mut env = Vec::from([
+            ("NODE_NETWORK", network(*chain).into()),
             ("NODE_ALIAS", spec.name.clone()),
             ("NODE_LISTENING_ADDRESSES", format!("0.0.0.0:{P2P_PORT}")),
-            (
-                "NODE_ANNOUNCEMENT_ADDRESSES",
-                format!("{}:{P2P_PORT}", spec.name),
-            ),
             ("NODE_GRPC_SERVICE_ADDRESS", format!("0.0.0.0:{GRPC_PORT}")),
-            (
-                "BITCOIND_RPC_ADDRESS",
-                format!("{bitcoind_host}:{}", bitcoind::RPC_PORT),
-            ),
-            ("BITCOIND_RPC_USER", bitcoind::RPC_USER.into()),
-            ("BITCOIND_RPC_PASSWORD", bitcoind::RPC_PASSWORD.into()),
             ("STORAGE_DIR_PATH", DATA_DIR.into()),
             ("LOG_TO_FILE", "false".into()),
             // Otherwise an unfunded node rejects every inbound anchor channel. Override it in the
             // network file to test realistic force-close fee bumping.
             ("NODE_ANCHOR_PER_CHANNEL_RESERVE_SATS", "0".into()),
-        ]
-        .into_iter()
-        .map(|(key, value)| (format!("LDK_SERVER_{key}"), value))
-        .collect::<std::collections::BTreeMap<_, _>>();
+        ]);
+        let mut cmd = Vec::new();
+        match chain {
+            Chain::Regtest => env.extend([
+                (
+                    "NODE_ANNOUNCEMENT_ADDRESSES",
+                    format!("{}:{P2P_PORT}", spec.name),
+                ),
+                (
+                    "BITCOIND_RPC_ADDRESS",
+                    format!("{bitcoind_host}:{}", bitcoind::RPC_PORT),
+                ),
+                ("BITCOIND_RPC_USER", bitcoind::RPC_USER.into()),
+                ("BITCOIND_RPC_PASSWORD", bitcoind::RPC_PASSWORD.into()),
+            ]),
+            Chain::Mutinynet => cmd.push(MUTINYNET_CONFIG.into()),
+        }
+        let mut env: BTreeMap<_, _> = env
+            .into_iter()
+            .map(|(key, value)| (format!("LDK_SERVER_{key}"), value))
+            .collect();
         env.extend(spec.env.clone());
+        cmd.extend(spec.args.iter().cloned());
         ContainerSpec {
             image: crate::image(spec),
-            cmd: spec.args.clone(),
+            cmd,
             env,
             ports: vec![P2P_PORT, GRPC_PORT],
             data_dir: DATA_DIR.into(),
@@ -90,7 +117,7 @@ impl Driver for LdkServer {
             .await
             .map_err(starting)?;
         let macaroon = access
-            .read_file(&format!("{DATA_DIR}/regtest/macaroons/admin.macaroon"))
+            .read_file(&macaroon_path(access.chain()))
             .await
             .map_err(starting)?;
         let macaroon = String::from_utf8(macaroon).map_err(|e| Error::node(name, e))?;
@@ -99,7 +126,10 @@ impl Driver for LdkServer {
             .map_err(|e| Error::unreachable(name, e))?;
         let node = LdkNode {
             name: name.into(),
-            client,
+            // Announcing a node that only this computer can reach would be of no use to others, and
+            // would tell all of them about it.
+            announce_channels: !access.chain().is_public(),
+            client: Mutex::new(client),
         };
         node.info().await.map_err(starting)?;
         Ok(Arc::new(node))
@@ -107,19 +137,27 @@ impl Driver for LdkServer {
 
     async fn credentials(&self, access: &dyn NodeAccess) -> Result<Vec<Credential>> {
         let cert = access.read_file(&format!("{DATA_DIR}/tls.crt")).await?;
-        let macaroon = access
-            .read_file(&format!("{DATA_DIR}/regtest/macaroons/admin.macaroon"))
-            .await?;
+        let macaroon = access.read_file(&macaroon_path(access.chain())).await?;
         Ok(vec![
             Credential::new("Admin macaroon", String::from_utf8_lossy(&macaroon).trim()),
             Credential::new("TLS certificate", String::from_utf8_lossy(&cert).trim()),
         ])
     }
+
+    async fn seed_phrase(&self, access: &dyn NodeAccess) -> Result<Option<String>> {
+        let words = access
+            .read_file(&format!("{DATA_DIR}/keys_mnemonic"))
+            .await?;
+        Ok(Some(String::from_utf8_lossy(&words).trim().to_owned()))
+    }
 }
 
 struct LdkNode {
     name: String,
-    client: LdkServerClient,
+    announce_channels: bool,
+    /// LDK Server turns down all but two requests at a time from one computer, so only one is sent
+    /// at a time. That leaves room for another client, such as the command line.
+    client: Mutex<LdkServerClient>,
 }
 
 impl LdkNode {
@@ -137,6 +175,8 @@ impl LightningNode for LdkNode {
     async fn info(&self) -> Result<NodeInfo> {
         let info = self
             .client
+            .lock()
+            .await
             .get_node_info(GetNodeInfoRequest {})
             .await
             .map_err(|e| self.err(e))?;
@@ -154,6 +194,8 @@ impl LightningNode for LdkNode {
     async fn balance(&self) -> Result<Balance> {
         let b = self
             .client
+            .lock()
+            .await
             .get_balances(GetBalancesRequest {})
             .await
             .map_err(|e| self.err(e))?;
@@ -165,7 +207,12 @@ impl LightningNode for LdkNode {
     }
 
     async fn new_address(&self) -> Result<String> {
-        let reply = self.client.onchain_receive(OnchainReceiveRequest {}).await;
+        let reply = self
+            .client
+            .lock()
+            .await
+            .onchain_receive(OnchainReceiveRequest {})
+            .await;
         Ok(reply.map_err(|e| self.err(e))?.address)
     }
 
@@ -176,6 +223,8 @@ impl LightningNode for LdkNode {
             persist: true,
         };
         self.client
+            .lock()
+            .await
             .connect_peer(request)
             .await
             .map_err(|e| self.err(e))?;
@@ -196,10 +245,12 @@ impl LightningNode for LdkNode {
                 capacity_sat,
             )),
             push_to_counterparty_msat: Some(push_sat * 1000),
-            announce_channel: true,
+            announce_channel: self.announce_channels,
             ..Default::default()
         };
         self.client
+            .lock()
+            .await
             .open_channel(request)
             .await
             .map_err(|e| self.err(e))?;
@@ -207,7 +258,12 @@ impl LightningNode for LdkNode {
     }
 
     async fn channels(&self) -> Result<Vec<Channel>> {
-        let reply = self.client.list_channels(ListChannelsRequest {}).await;
+        let reply = self
+            .client
+            .lock()
+            .await
+            .list_channels(ListChannelsRequest {})
+            .await;
         let channels = reply.map_err(|e| self.err(e))?.channels;
         Ok(channels
             .into_iter()
@@ -251,13 +307,23 @@ impl LightningNode for LdkNode {
                 counterparty_node_id,
                 force_close_reason: None,
             };
-            self.client.force_close_channel(request).await.map(drop)
+            self.client
+                .lock()
+                .await
+                .force_close_channel(request)
+                .await
+                .map(drop)
         } else {
             let request = CloseChannelRequest {
                 user_channel_id,
                 counterparty_node_id,
             };
-            self.client.close_channel(request).await.map(drop)
+            self.client
+                .lock()
+                .await
+                .close_channel(request)
+                .await
+                .map(drop)
         };
         result.map_err(|e| self.err(e))
     }
@@ -272,6 +338,8 @@ impl LightningNode for LdkNode {
         };
         let reply = self
             .client
+            .lock()
+            .await
             .bolt11_receive(request)
             .await
             .map_err(|e| self.err(e))?;
@@ -288,6 +356,8 @@ impl LightningNode for LdkNode {
         };
         let id = self
             .client
+            .lock()
+            .await
             .bolt11_send(request)
             .await
             .map_err(|e| self.err(e))?
@@ -299,6 +369,8 @@ impl LightningNode for LdkNode {
             };
             let reply = self
                 .client
+                .lock()
+                .await
                 .get_payment_details(request)
                 .await
                 .map_err(|e| self.err(e))?;

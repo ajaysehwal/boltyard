@@ -3,8 +3,8 @@ use std::{collections::BTreeMap, sync::Arc};
 use async_trait::async_trait;
 
 use crate::{
-    Balance, Capabilities, Channel, Credential, Error, Forward, HoldInvoice, Invoice, NodeInfo,
-    NodeSpec, Payment, Result, SentPayment, WebInterface,
+    Balance, Capabilities, Chain, Channel, Credential, Error, Forward, HoldInvoice, Invoice,
+    NodeInfo, NodeSpec, Payment, Result, SentPayment, WebInterface,
 };
 
 /// A container to run, described without reference to any container engine.
@@ -22,7 +22,9 @@ pub struct ContainerSpec {
 /// What a driver may know about its surroundings when describing a container.
 pub struct NodeContext<'a> {
     pub spec: &'a NodeSpec,
-    /// Hostname of the network's bitcoind, resolvable from inside the network.
+    pub chain: Chain,
+    /// Hostname of the network's bitcoind, resolvable from inside the network. Means nothing on a
+    /// public chain, which has none.
     pub bitcoind_host: &'a str,
     /// The Tor process that belongs to this node, if it uses Tor.
     pub tor: Option<TorAccess<'a>>,
@@ -40,6 +42,7 @@ pub struct TorAccess<'a> {
 /// How a driver reaches a running container.
 #[async_trait]
 pub trait NodeAccess: Send + Sync {
+    fn chain(&self) -> Chain;
     /// Reads a file from the container, such as a certificate or macaroon.
     async fn read_file(&self, path: &str) -> Result<Vec<u8>>;
     /// The loopback port on the host that `container_port` is published on.
@@ -65,6 +68,10 @@ pub trait Driver: Send + Sync {
         _address: &str,
     ) -> Result<(String, Credential)> {
         Err(Error::invalid("this implementation has no wallet link"))
+    }
+    /// The words that restore the node's on-chain wallet, if it has any.
+    async fn seed_phrase(&self, _access: &dyn NodeAccess) -> Result<Option<String>> {
+        Ok(None)
     }
     /// Where a browser can use this node, if it has pages for that.
     fn web(&self, _access: &dyn NodeAccess) -> Option<WebInterface> {

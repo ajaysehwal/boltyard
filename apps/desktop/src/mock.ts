@@ -1,6 +1,7 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { AutoPay } from "./bindings/AutoPay";
 import type { AutoPayTally } from "./bindings/AutoPayTally";
+import type { Chain } from "./bindings/Chain";
 import type { HoldInvoice } from "./bindings/HoldInvoice";
 import type { ImportPlan } from "./bindings/ImportPlan";
 import type { LncAccess } from "./bindings/LncAccess";
@@ -8,6 +9,7 @@ import type { LncSession } from "./bindings/LncSession";
 import type { LncStatus } from "./bindings/LncStatus";
 import type { NetworkSpec } from "./bindings/NetworkSpec";
 import type { NetworkState } from "./bindings/NetworkState";
+import type { NetworkSummary } from "./bindings/NetworkSummary";
 import type { NewLncSession } from "./bindings/NewLncSession";
 import type { NodeKind } from "./bindings/NodeKind";
 import type { PlannedChannel } from "./bindings/PlannedChannel";
@@ -70,9 +72,10 @@ const node = (
       : {
           bolt12: false,
           splicing: false,
-          hold_invoices: kind !== "cln",
-          remote_port: 8080,
-          lnc: kind !== "cln",
+          hold_invoices: kind !== "cln" && kind !== "ldk-server",
+          seed_phrase: kind === "ldk-server",
+          remote_port: kind === "ldk-server" ? null : 8080,
+          lnc: kind !== "cln" && kind !== "ldk-server",
           lnc_built_in: kind === "litd",
         },
   info:
@@ -298,10 +301,34 @@ async function setUp(
   await wait(1200);
 }
 
-let networks = [
-  { name: "demo", nodes: 5, running: 5, error: null },
-  { name: "staging", nodes: 4, running: 0, error: null },
+let networks: NetworkSummary[] = [
+  { name: "demo", chain: "regtest", nodes: 5, running: 5, error: null },
+  { name: "staging", chain: "regtest", nodes: 4, running: 0, error: null },
 ];
+
+/** With `?mutinynet`, there is a network on it, with a new channel and one to a node elsewhere. */
+if (location.search.includes("mutinynet")) {
+  const [alice, bob] = ["alice", "bob"].map((name) => ({
+    ...node(name, "ldk-server", 0, name === "alice" ? 740_000 : 0),
+    block_height: 3_705_820,
+    ports: { 3536: 50020, 9735: 50021 },
+  }));
+  alice!.channels.push(
+    { ...open("e", "bob", 100_000, 100_000), short_id: null, state: "pending" },
+    { ...open("f", "faucet", 250_000, 180_000), short_id: null },
+  );
+  const name = "mutinynet-1";
+  networks.push({ name, chain: "mutinynet", nodes: 2, running: 2, error: null });
+  built.set(name, {
+    name,
+    chain: "mutinynet",
+    mine_every: null,
+    next_block_at: null,
+    payments: null,
+    payment_tally: null,
+    nodes: [alice!, bob!],
+  });
+}
 
 const imports: Record<ImportPlan["source"], ImportPlan> = {
   polar: {
@@ -349,11 +376,12 @@ const imports: Record<ImportPlan["source"], ImportPlan> = {
 };
 
 /** Adds a stopped network with these nodes. */
-function add(name: string, planned: { name: string; kind: NodeKind }[]) {
-  networks.push({ name, nodes: planned.length, running: 0, error: null });
+function add(name: string, planned: { name: string; kind: NodeKind }[], chain: Chain = "regtest") {
+  networks.push({ name, chain, nodes: planned.length, running: 0, error: null });
   const nodes = planned.map((n) => ({ ...create(n.name, n.kind), status: "stopped" as const }));
   built.set(name, {
     name,
+    chain,
     mine_every: null,
     next_block_at: null,
     payments: null,
@@ -445,8 +473,8 @@ mockIPC(
     }
     if (cmd === "remove") networks = networks.filter((n) => n !== picked);
     if (cmd === "create") {
-      const { name, node } = (args as { spec: NetworkSpec }).spec;
-      add(name, node);
+      const { name, node, chain } = (args as { spec: NetworkSpec }).spec;
+      add(name, node, chain);
     }
     const plan = imports[location.search.includes("import=boltyard") ? "boltyard" : "polar"];
     if (cmd === "pick_import") return plan;
@@ -508,6 +536,7 @@ mockIPC(
           : c.state;
       return {
         name: "demo",
+        chain: "regtest",
         mine_every: mineEvery.get("demo") ?? null,
         next_block_at: mineEvery.get("demo") ? nextBlock : null,
         payments: autoPay,
@@ -609,6 +638,12 @@ mockIPC(
         node: [spec("bitcoind", "bitcoind"), ...template.node.map((n) => spec(n.name, n.kind))],
       };
     }
+    if (cmd === "draft" && (args as { chain: Chain }).chain === "mutinynet")
+      return {
+        name: "draft",
+        chain: "mutinynet",
+        node: [spec("alice", "ldk-server"), spec("bob", "ldk-server")],
+      };
     if (cmd === "draft")
       return {
         name: "draft",
@@ -700,6 +735,10 @@ mockIPC(
       nodes.find((n) => n.name === from)!.channels.push(channel);
       return channel;
     }
+    if (cmd === "new_address")
+      return `tb1q${random(`${Date.now()}`, "qpzry9x8gf2tvdw0s3jn54khce6mua7l", 38)}`;
+    if (cmd === "seed_phrase")
+      return wait(300).then(() => Array(23).fill("test").join(" ") + " junk");
     if (cmd === "create_invoice") {
       const { node, sats, memo, hold } = args as HoldRequest;
       const bolt11 = `lnbcrt500u1p4jkmk${random("invoice", "qpzry9x8gf2tvdw0s3jn54khce6mua7l", 224)}`;

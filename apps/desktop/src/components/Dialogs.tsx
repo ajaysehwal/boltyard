@@ -2,13 +2,14 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Plus, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../api";
+import type { Chain } from "../bindings/Chain";
 import type { NodeKind } from "../bindings/NodeKind";
 import type { NodeSpec } from "../bindings/NodeSpec";
 import type { PlannedChannel } from "../bindings/PlannedChannel";
 import type { Template } from "../bindings/Template";
 import { templatePositions } from "../graph";
 import { forgetLayout, placeNodes } from "../layout";
-import { useAction, useSnapshots, useSpec, useToast } from "../store";
+import { useAction, usePublicChain, useSnapshots, useSpec, useToast } from "../store";
 import {
   Button,
   Dialog,
@@ -23,7 +24,7 @@ import {
   offered,
   Segmented,
 } from "../ui";
-import { TemplateCards } from "./Templates";
+import { type Start, TemplateCards } from "./Templates";
 import { VersionDialog } from "./VersionDialog";
 
 interface CreateProps {
@@ -37,7 +38,7 @@ interface CreateProps {
 
 /** Asks what to start from, then for the details. */
 export function CreateDialog(props: CreateProps) {
-  const [start, setStart] = useState<Template | "empty">();
+  const [start, setStart] = useState<Start>();
   if (!start && !props.source)
     return (
       <Dialog title="New network" size="large" onClose={props.onClose}>
@@ -47,7 +48,8 @@ export function CreateDialog(props: CreateProps) {
   return (
     <PlanDialog
       {...props}
-      template={start === "empty" ? undefined : start}
+      template={typeof start === "string" ? undefined : start}
+      chain={start === "mutinynet" ? "mutinynet" : "regtest"}
       onBack={start && (() => setStart(undefined))}
     />
   );
@@ -60,14 +62,15 @@ function PlanDialog({
   taken,
   source,
   template,
+  chain: chosen,
   onBack,
   onClose,
   onCreated,
-}: CreateProps & { template?: Template; onBack?: () => void }) {
+}: CreateProps & { template?: Template; chain: Chain; onBack?: () => void }) {
   const [name, setName] = useState(() =>
     template && !taken.includes(template.id)
       ? template.id
-      : firstFree(template?.id ?? "network", taken),
+      : firstFree(template?.id ?? (chosen === "mutinynet" ? chosen : "network"), taken),
   );
   const [nodes, setNodes] = useState<Planned[]>([]);
   const [picking, setPicking] = useState<number>();
@@ -75,16 +78,18 @@ function PlanDialog({
   const create = useAction(api.create);
   // The engine plans the network, so the app and the CLI name and version nodes the same way.
   const draft = useQuery({
-    queryKey: ["draft", source, template?.id],
+    queryKey: ["draft", source, template?.id, chosen],
     queryFn: () =>
       source
         ? api.spec(source)
         : template
           ? api.draftTemplate("draft", template.id)
-          : api.draft("draft", [
-              ["lnd", 2],
-              ["cln", 1],
-            ]),
+          : chosen === "mutinynet"
+            ? api.draft("draft", chosen, [["ldk-server", 2]])
+            : api.draft("draft", chosen, [
+                ["lnd", 2],
+                ["cln", 1],
+              ]),
     gcTime: 0,
     staleTime: Number.POSITIVE_INFINITY,
   });
@@ -92,6 +97,8 @@ function PlanDialog({
     if (draft.data) setNodes(draft.data.node.map((n) => ({ ...n, origin: template && n.name })));
   }, [draft.data, template]);
 
+  // A copy stays on the chain of its original.
+  const chain = draft.data?.chain ?? chosen;
   const names = nodes.map((n) => n.name);
   const update = (index: number, changes: Partial<NodeSpec>) =>
     setNodes((all) => all.map((n, i) => (i === index ? { ...n, ...changes } : n)));
@@ -110,7 +117,7 @@ function PlanDialog({
     return from && to ? [{ ...c, from, to }] : [];
   });
   const submit = () =>
-    create.run([{ name, node: nodes.map(({ origin: _, ...node }) => node) }], () => {
+    create.run([{ name, chain, node: nodes.map(({ origin: _, ...node }) => node) }], () => {
       const added = nodes.filter((n) => !n.origin).map((n) => n.name);
       if (template) placeNodes(name, templatePositions(template, renamed, added));
       onCreated(name, channels);
@@ -119,7 +126,11 @@ function PlanDialog({
   return (
     <>
       <FormDialog
-        title={source ? `Duplicate ${source}` : (template?.title ?? "Empty network")}
+        title={
+          source
+            ? `Duplicate ${source}`
+            : (template?.title ?? (chain === "mutinynet" ? "Mutinynet" : "Empty network"))
+        }
         size="medium"
         leading={onBack && <IconButton icon={ArrowLeft} label="Back" onClick={onBack} />}
         submit="Create network"
@@ -145,6 +156,18 @@ function PlanDialog({
               ? `Starts right away with money in every node and ${channels.length} open channel${channels.length > 1 ? "s" : ""}.`
               : "Starts right away with money in every node, but no channels, because their nodes are removed."}
           </p>
+        )}
+        {chain === "mutinynet" && (
+          <div className="-mt-2 flex flex-col gap-2 text-muted">
+            <p>
+              Your nodes ask mutinynet.com for blocks, so it sees your IP address and their on-chain
+              addresses. Nodes elsewhere that you open channels to see your IP address too.
+            </p>
+            <p>
+              The very first start takes about 5 minutes, because LDK Server is built on this
+              computer.
+            </p>
+          </div>
         )}
         <div className="flex flex-col gap-1.5">
           <span className="text-muted">Nodes</span>
@@ -186,7 +209,7 @@ function PlanDialog({
           </ul>
         </div>
         <div className="flex gap-2">
-          {offered.map((kind) => (
+          {offered[chain].map((kind) => (
             <Button key={kind} icon={Plus} onClick={() => add(kind)}>
               {kinds[kind].label}
             </Button>
@@ -207,12 +230,14 @@ function PlanDialog({
 
 export function AddNodeDialog({
   network,
+  chain,
   initial,
   running,
   onClose,
   onAdded,
 }: {
   network: string;
+  chain: Chain;
   initial: NodeKind;
   running: boolean;
   onClose: () => void;
@@ -220,7 +245,7 @@ export function AddNodeDialog({
 }) {
   const spec = useSpec(network);
   const taken = spec.data?.node.map((n) => n.name) ?? [];
-  const [kind, setKind] = useState(offered.find((k) => k === initial) ?? "lnd");
+  const [kind, setKind] = useState(initial);
   const [renamed, setRenamed] = useState<string>();
   const draft = useQuery({
     queryKey: ["draft", network, kind, taken],
@@ -241,13 +266,15 @@ export function AddNodeDialog({
       onClose={onClose}
       onSubmit={() => draft.data && add.run([{ ...draft.data, name }], () => onAdded(name))}
     >
-      <Segmented
-        label="Implementation"
-        options={offered}
-        names={{ lnd: kinds.lnd.label, cln: kinds.cln.label, litd: kinds.litd.label }}
-        value={kind}
-        onChange={setKind}
-      />
+      {offered[chain].length > 1 && (
+        <Segmented
+          label="Implementation"
+          options={offered[chain]}
+          names={Object.fromEntries(offered[chain].map((k) => [k, kinds[k].label]))}
+          value={kind}
+          onChange={setKind}
+        />
+      )}
       <NameField
         problem={taken.includes(name) ? "Another node has this name" : undefined}
         value={name}
@@ -261,7 +288,22 @@ export function AddNodeDialog({
   );
 }
 
-export function DeleteDialog({ network, onClose }: { network: string; onClose: () => void }) {
+/** On a public chain, coins can be kept beyond the node. */
+const KeepCoins = () => (
+  <p className="text-warn">
+    Seed phrases are deleted too. Save them first if you want to keep the on-chain coins.
+  </p>
+);
+
+export function DeleteDialog({
+  network,
+  chain,
+  onClose,
+}: {
+  network: string;
+  chain?: Chain;
+  onClose: () => void;
+}) {
   const remove = useAction(api.remove, `${network} deleted`);
   const snapshots = useSnapshots(network).data?.length;
   return (
@@ -278,6 +320,7 @@ export function DeleteDialog({ network, onClose }: { network: string; onClose: (
         {!!snapshots && (snapshots > 1 ? `, and its ${snapshots} snapshots` : ", and its snapshot")}
         . It cannot be undone.
       </p>
+      {chain === "mutinynet" && <KeepCoins />}
     </FormDialog>
   );
 }
@@ -342,6 +385,7 @@ export function RemoveNodeDialog({
   onClose: () => void;
 }) {
   const remove = useAction(api.removeNode, `${node} removed`);
+  const isPublic = usePublicChain();
   return (
     <FormDialog
       title={`Remove ${node}?`}
@@ -355,6 +399,7 @@ export function RemoveNodeDialog({
         This deletes the node and its wallet. Funds in its channels stay locked until the other side
         force closes. It cannot be undone.
       </p>
+      {isPublic && <KeepCoins />}
     </FormDialog>
   );
 }

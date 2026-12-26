@@ -3,7 +3,7 @@
 
 use std::process::Command;
 
-use boltyard_core::{ChannelState, NodeKind, Result};
+use boltyard_core::{Chain, ChannelState, NodeKind, Result};
 use boltyard_engine::{Engine, Tor};
 
 #[tokio::test(flavor = "multi_thread")]
@@ -36,6 +36,7 @@ fn call(proxy: &Tor, target: &Tor, header: &str, path: &str, body: &str) -> Stri
 async fn run(engine: &Engine, network: &str) -> Result<()> {
     let mut spec = engine.draft(
         network,
+        Chain::Regtest,
         &[(NodeKind::Lnd, 1), (NodeKind::Cln, 1), (NodeKind::Litd, 1)],
     )?;
     spec.nodes[2].tor = true;

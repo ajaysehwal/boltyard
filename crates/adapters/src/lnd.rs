@@ -38,6 +38,7 @@ impl Driver for Lnd {
         Capabilities {
             bolt12: false,
             splicing: false,
+            seed_phrase: false,
             hold_invoices: true,
             remote_port: Some(REST_PORT),
             lnc: true,
@@ -132,6 +133,7 @@ pub fn options(ctx: &NodeContext<'_>) -> Vec<String> {
         spec,
         bitcoind_host,
         tor,
+        ..
     } = ctx;
     let mut options: Vec<String> = [
         "--bitcoin.regtest",

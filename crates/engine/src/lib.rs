@@ -10,6 +10,7 @@ mod import;
 mod lnc;
 mod memory;
 mod polar;
+mod public;
 mod routes;
 mod settings;
 mod snapshots;
@@ -28,9 +29,9 @@ use std::{
 };
 
 use async_trait::async_trait;
-use boltyard_adapters::{Bitcoind, LIT_DIR, P2P_PORT, cli, driver, image, litcli};
+use boltyard_adapters::{Bitcoind, LIT_DIR, P2P_PORT, cli, dockerfile, driver, image, litcli};
 use boltyard_core::{
-    Channel, ChannelState, ContainerSpec, Credential, Driver, Error, Invoice, LightningNode,
+    Chain, Channel, ChannelState, ContainerSpec, Credential, Driver, Error, Invoice, LightningNode,
     NetworkSpec, NodeAccess, NodeContext, NodeKind, NodeSpec, Payment, Result, WebInterface,
     next_name, validate_tag,
 };
@@ -107,6 +108,7 @@ pub struct Engine {
 struct Access<'a> {
     runtime: &'a Runtime,
     network: &'a str,
+    chain: Chain,
     node: &'a str,
     ports: &'a Ports,
 }
@@ -122,6 +124,10 @@ impl Access<'_> {
 
 #[async_trait]
 impl NodeAccess for Access<'_> {
+    fn chain(&self) -> Chain {
+        self.chain
+    }
+
     async fn read_file(&self, path: &str) -> Result<Vec<u8>> {
         self.limit(self.runtime.read_file(self.network, self.node, path))
             .await
@@ -144,10 +150,15 @@ fn lightning_driver(spec: &NodeSpec) -> Result<&'static dyn Driver> {
         .ok_or_else(|| Error::invalid(format!("`{}` is not a Lightning node", spec.name)))
 }
 
-fn lightning_container(node: &NodeSpec, bitcoind_host: &str) -> Result<ContainerSpec> {
+fn lightning_container(network: &NetworkSpec, node: &NodeSpec) -> Result<ContainerSpec> {
+    let bitcoind_host = match network.chain {
+        Chain::Regtest => &network.bitcoind()?.name,
+        Chain::Mutinynet => "",
+    };
     let tor_host = Helper::Tor.host(&node.name);
     Ok(lightning_driver(node)?.container(&NodeContext {
         spec: node,
+        chain: network.chain,
         bitcoind_host,
         tor: node.tor.then(|| tor::access(&tor_host)),
     }))
@@ -298,9 +309,14 @@ impl Engine {
     ///
     /// The versions are written into the network, so changing a setting later never upgrades a
     /// network behind the user's back.
-    pub fn draft(&self, name: &str, counts: &[(NodeKind, usize)]) -> Result<NetworkSpec> {
+    pub fn draft(
+        &self,
+        name: &str,
+        chain: Chain,
+        counts: &[(NodeKind, usize)],
+    ) -> Result<NetworkSpec> {
         let settings = self.settings.load()?;
-        let mut spec = NetworkSpec::generate(name, counts);
+        let mut spec = NetworkSpec::generate_on(chain, name, counts);
         for node in &mut spec.nodes {
             node.version = Some(settings.version(node.kind).into());
         }
@@ -425,7 +441,10 @@ impl Engine {
             version: Some(version.into()),
             ..NodeSpec::new("node", kind)
         };
-        self.runtime.pull(&image(&spec)).await
+        match dockerfile(&spec) {
+            Some(text) => self.runtime.ensure_built(&image(&spec), text).await,
+            None => self.runtime.pull(&image(&spec)).await,
+        }
     }
 
     /// What a developer needs to use a node from their own code or shell.
@@ -433,17 +452,12 @@ impl Engine {
         let spec = self.store.load(network)?;
         let node = spec.node(node)?;
         let ports = self.ports(network, &node.name).await?;
-        let access = Access {
-            runtime: &self.runtime,
-            network,
-            node: &node.name,
-            ports: &ports,
-        };
+        let access = self.access(&spec, &node.name, &ports);
         let mut credentials = match driver(node.kind) {
             Some(driver) => driver.credentials(&access).await?,
             None => Bitcoind::credentials(),
         };
-        let (program, options) = cli(node.kind)[0];
+        let (program, options) = &cli(node.kind, spec.chain)[0];
         let container = Runtime::container_name(network, &node.name);
         let command = format!("docker exec -it {container} {program} {options}");
         credentials.push(Credential::new("Shell command", command));
@@ -454,7 +468,7 @@ impl Engine {
     pub async fn terminal(&self, network: &str, node: &str) -> Result<Terminal> {
         let spec = self.store.load(network)?;
         let node = spec.node(node)?;
-        let programs = cli(node.kind);
+        let programs = cli(node.kind, spec.chain);
         let alias = |(program, options): &_| format!("alias {program}='{program} {options}'\n");
         let aliases: String = programs.iter().map(alias).collect();
         let names: Vec<_> = programs.iter().map(|(program, _)| *program).collect();
@@ -487,12 +501,13 @@ impl Engine {
         let summarize = |name: String| {
             let running = running.get(&name).map_or(0, Vec::len);
             // One file that cannot be used must not hide the other networks.
-            let (nodes, error) = match self.store.load(&name) {
-                Ok(spec) => (spec.nodes.len(), None),
-                Err(e) => (running, Some(e.to_string())),
+            let (chain, nodes, error) = match self.store.load(&name) {
+                Ok(spec) => (spec.chain, spec.nodes.len(), None),
+                Err(e) => (Chain::default(), running, Some(e.to_string())),
             };
             NetworkSummary {
                 name,
+                chain,
                 nodes,
                 running,
                 error,
@@ -560,6 +575,31 @@ impl Engine {
             self.runtime.ensure_image(lnc::IMAGE).await?;
         }
 
+        for node in nodes {
+            if let Some(text) = dockerfile(node) {
+                self.runtime.ensure_built(&image(node), text).await?;
+            }
+        }
+
+        let height = match spec.chain {
+            Chain::Regtest => self.start_chain(spec, nodes).await?,
+            // Any block will do, because others make them.
+            Chain::Mutinynet => 0,
+        };
+
+        let mut container_ports = Vec::new();
+        for node in nodes {
+            let container = lightning_container(spec, node)?;
+            container_ports.push((node.name.as_str(), container.ports));
+        }
+        self.runtime.claim_ports(network, &container_ports).await?;
+        try_join_all(nodes.iter().map(|n| self.start_lightning(spec, n, height))).await?;
+        self.reconnect(spec, nodes).await
+    }
+
+    /// Starts bitcoind, stops the nodes that would not notice, and returns the height to wait for.
+    async fn start_chain(&self, spec: &NetworkSpec, nodes: &[&NodeSpec]) -> Result<u32> {
+        let network = &spec.name;
         let bitcoind = spec.bitcoind()?;
         self.emit(network, &bitcoind.name, NodeStatus::Starting);
         let container = Bitcoind::container(bitcoind);
@@ -585,20 +625,7 @@ impl Engine {
         };
         let height = chain.mine(missing.max(1)).await?;
         self.emit(network, &bitcoind.name, NodeStatus::Running);
-
-        let mut container_ports = Vec::new();
-        for node in nodes {
-            let container = lightning_container(node, &bitcoind.name)?;
-            container_ports.push((node.name.as_str(), container.ports));
-        }
-        self.runtime.claim_ports(network, &container_ports).await?;
-        try_join_all(
-            nodes
-                .iter()
-                .map(|n| self.start_lightning(network, n, &bitcoind.name, height)),
-        )
-        .await?;
-        self.reconnect(network, nodes).await
+        Ok(height)
     }
 
     /// Fails while a copy of this network runs, or the network that this one is a copy of.
@@ -623,7 +650,7 @@ impl Engine {
     ///
     /// Nodes do this on their own too, but with a backoff that can take minutes when all of them
     /// restart at once.
-    async fn reconnect(&self, network: &str, started: &[&NodeSpec]) -> Result<()> {
+    async fn reconnect(&self, network: &NetworkSpec, started: &[&NodeSpec]) -> Result<()> {
         let mut nodes = HashMap::new();
         for node in started {
             let connection = self.connect(network, node).await?;
@@ -637,7 +664,7 @@ impl Engine {
         // at the same time. One that never stops breaking must not hold up the start forever.
         for _ in 0..5 {
             let all = nodes.iter().map(|(pubkey, (spec, _))| async move {
-                let check = || self.reconnect_node(network, pubkey, nodes, patience);
+                let check = || self.reconnect_node(&network.name, pubkey, nodes, patience);
                 if let Ok(Ok(Some(()))) = timeout(ANSWER_TIMEOUT, check()).await {
                     return Ok(true);
                 }
@@ -697,17 +724,17 @@ impl Engine {
 
     async fn start_lightning(
         &self,
-        network: &str,
+        spec: &NetworkSpec,
         node: &NodeSpec,
-        bitcoind_host: &str,
         height: u32,
     ) -> Result<()> {
+        let network = &spec.name;
         self.emit(network, &node.name, NodeStatus::Starting);
         // Nodes give up when they cannot register with Tor, so it has to be there first.
         if node.tor && !self.start_tor(network, node).await? {
             self.halt(network, &node.name).await?;
         }
-        let container = lightning_container(node, bitcoind_host)?;
+        let container = lightning_container(spec, node)?;
         let started = self
             .runtime
             .start_node(network, &node.name, node.volume(), &container)
@@ -730,7 +757,7 @@ impl Engine {
             START_TIMEOUT,
             || async {
                 self.ensure_running(network, &node.name).await?;
-                is_synced(&*self.connect(network, node).await?, height).await
+                is_synced(&*self.connect(spec, node).await?, height).await
             },
         )
         .await?;
@@ -771,7 +798,10 @@ impl Engine {
             self.stop_helpers(network, &n.name).await
         }))
         .await?;
-        self.halt(network, &spec.bitcoind()?.name).await
+        match spec.chain {
+            Chain::Regtest => self.halt(network, &spec.bitcoind()?.name).await,
+            Chain::Mutinynet => Ok(()),
+        }
     }
 
     /// Stops every network, including those that are still starting. Nothing can be started
@@ -940,14 +970,9 @@ impl Engine {
             return Ok(None);
         };
         let port = remote_port(node)?;
-        let info = self.connect(network, node).await?.info().await?;
+        let info = self.connect(&spec, node).await?.info().await?;
         let ports = self.ports(network, name).await?;
-        let access = Access {
-            runtime: &self.runtime,
-            network,
-            node: name,
-            ports: &ports,
-        };
+        let access = self.access(&spec, &node.name, &ports);
         let address = format!("{host}:{port}");
         for address in [Some(&address), info.onion.as_ref()].into_iter().flatten() {
             let command = tor::is_published(address);
@@ -1086,17 +1111,17 @@ impl Engine {
         let spec = self.store.load(network)?;
         let node = spec.node(node)?;
         let ports = self.ports(network, &node.name).await?;
-        self.web_of(network, node, &ports)
+        self.web_of(&spec, node, &ports)
             .ok_or_else(|| Error::invalid(format!("`{}` has no web interface", node.name)))
     }
 
-    fn web_of(&self, network: &str, node: &NodeSpec, ports: &Ports) -> Option<WebInterface> {
-        driver(node.kind)?.web(&Access {
-            runtime: &self.runtime,
-            network,
-            node: &node.name,
-            ports,
-        })
+    fn web_of(
+        &self,
+        network: &NetworkSpec,
+        node: &NodeSpec,
+        ports: &Ports,
+    ) -> Option<WebInterface> {
+        driver(node.kind)?.web(&self.access(network, &node.name, ports))
     }
 
     /// Gives a running node a public address. It lasts until the node or the network is stopped.
@@ -1168,12 +1193,7 @@ impl Engine {
             self.reachable.lock().await.insert(host.clone());
         }
         let ports = self.ports(network, &node.name).await?;
-        let access = Access {
-            runtime: &self.runtime,
-            network,
-            node: &node.name,
-            ports: &ports,
-        };
+        let access = self.access(&spec, &node.name, &ports);
         let (link, secret) = lightning_driver(node)?
             .wallet_link(&access, &format!("{host}:443"))
             .await?;
@@ -1226,33 +1246,42 @@ impl Engine {
         ports.ok_or_else(|| Error::invalid(format!("`{node}` is not running")))
     }
 
+    fn access<'a>(
+        &'a self,
+        network: &'a NetworkSpec,
+        node: &'a str,
+        ports: &'a Ports,
+    ) -> Access<'a> {
+        Access {
+            runtime: &self.runtime,
+            network: &network.name,
+            chain: network.chain,
+            node,
+            ports,
+        }
+    }
+
     async fn chain(&self, spec: &NetworkSpec) -> Result<Bitcoind> {
         let node = &spec.bitcoind()?.name;
         let ports = self.ports(&spec.name, node).await?;
-        let access = Access {
-            runtime: &self.runtime,
-            network: &spec.name,
-            node,
-            ports: &ports,
-        };
+        let access = self.access(spec, node, &ports);
         Bitcoind::connect(node, &access).await
     }
 
-    async fn connect(&self, network: &str, spec: &NodeSpec) -> Result<Arc<dyn LightningNode>> {
-        let ports = self.ports(network, &spec.name).await?;
-        let key = (network.to_owned(), spec.name.clone());
+    async fn connect(
+        &self,
+        network: &NetworkSpec,
+        spec: &NodeSpec,
+    ) -> Result<Arc<dyn LightningNode>> {
+        let ports = self.ports(&network.name, &spec.name).await?;
+        let key = (network.name.clone(), spec.name.clone());
         if let Some((known, node)) = self.connections.lock().await.get(&key)
             && *known == ports
         {
             return Ok(node.clone());
         }
         // The lock is not held here, so one slow node never blocks calls to the others.
-        let access = Access {
-            runtime: &self.runtime,
-            network,
-            node: &spec.name,
-            ports: &ports,
-        };
+        let access = self.access(network, &spec.name, &ports);
         let node = lightning_driver(spec)?.connect(&spec.name, &access).await?;
         self.connections
             .lock()
@@ -1262,7 +1291,7 @@ impl Engine {
     }
 
     async fn node(&self, spec: &NetworkSpec, name: &str) -> Result<Arc<dyn LightningNode>> {
-        self.connect(&spec.name, spec.node(name)?).await
+        self.connect(spec, spec.node(name)?).await
     }
 
     /// A view of a network. A node that does not answer is reported, not treated as an error, and
@@ -1284,6 +1313,7 @@ impl Engine {
         self.memory.complete(network, &mut nodes);
         Ok(NetworkState {
             name: spec.name,
+            chain: spec.chain,
             mine_every: spec.mine_every,
             next_block_at: self.next_block_at(network),
             payments: spec.payments,
@@ -1297,7 +1327,7 @@ impl Engine {
         let Some(ports) = self.runtime.running_ports(&spec.name, &node.name).await? else {
             return Ok(state);
         };
-        state.web = self.web_of(&spec.name, node, &ports);
+        state.web = self.web_of(spec, node, &ports);
         state.ports = ports;
         state.status = NodeStatus::Running;
         let filled = answer(&node.name, async {
@@ -1327,7 +1357,7 @@ impl Engine {
         node: &NodeSpec,
         state: &mut NodeState,
     ) -> Result<()> {
-        let node = self.connect(&spec.name, node).await?;
+        let node = self.connect(spec, node).await?;
         let (info, balance, channels) =
             tokio::try_join!(node.info(), node.balance(), node.channels())?;
         state.block_height = Some(info.block_height);
@@ -1353,7 +1383,8 @@ impl Engine {
         self.fund_all(&spec, &[node], amount_sat).await
     }
 
-    /// Opens a channel, confirms it, and waits until both ends can use it.
+    /// Opens a channel, confirms it, and waits until both ends can use it. On a public chain it is
+    /// left pending, and `to` can also be a node elsewhere, as `pubkey@host:port`.
     pub async fn open_channel(
         &self,
         network: &str,
@@ -1362,6 +1393,11 @@ impl Engine {
         capacity_sat: u64,
     ) -> Result<Channel> {
         let spec = self.store.load(network)?;
+        if spec.chain.is_public() {
+            return self
+                .open_public_channel(&spec, from, to, capacity_sat)
+                .await;
+        }
         let channel = PlannedChannel {
             from: from.into(),
             to: to.into(),
@@ -1373,7 +1409,8 @@ impl Engine {
         Ok(opened.remove(0))
     }
 
-    /// Closes a channel by its funding outpoint and confirms the closing transaction.
+    /// Closes a channel by its funding outpoint and confirms the closing transaction. On a public
+    /// chain, that takes as long as it takes.
     pub async fn close_channel(
         &self,
         network: &str,
@@ -1382,7 +1419,7 @@ impl Engine {
         force: bool,
     ) -> Result<()> {
         let spec = self.store.load(network)?;
-        let (chain, node) = tokio::try_join!(self.chain(&spec), self.node(&spec, node))?;
+        let node = self.node(&spec, node).await?;
         let channel = node
             .channels()
             .await?
@@ -1392,6 +1429,10 @@ impl Engine {
                 what: "channel",
                 name: outpoint.into(),
             })?;
+        if spec.chain.is_public() {
+            return node.close_channel(&channel, force).await;
+        }
+        let chain = self.chain(&spec).await?;
         node.close_channel(&channel, force).await?;
         // Looks at the channel's own money, because somebody else can mine a block at any time.
         wait_for("the closing transaction", SETTLE_TIMEOUT, || async {
@@ -1433,17 +1474,17 @@ impl Engine {
     /// The latest payments between the network's running nodes, and the way they went.
     pub async fn payments(&self, network: &str) -> Result<Vec<Route>> {
         let spec = self.store.load(network)?;
-        let nodes = try_join_all(spec.lightning_nodes().map(|n| self.history(network, n))).await?;
+        let nodes = try_join_all(spec.lightning_nodes().map(|n| self.history(&spec, n))).await?;
         Ok(routes::trace(
             &nodes.into_iter().flatten().collect::<Vec<_>>(),
         ))
     }
 
     /// `None` for a node that is not running yet or any more.
-    async fn history(&self, network: &str, node: &NodeSpec) -> Result<Option<History>> {
+    async fn history(&self, network: &NetworkSpec, node: &NodeSpec) -> Result<Option<History>> {
         if self
             .runtime
-            .running_ports(network, &node.name)
+            .running_ports(&network.name, &node.name)
             .await?
             .is_none()
         {

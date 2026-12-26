@@ -1,6 +1,7 @@
 import { Channel as Stream, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { AutoPay } from "./bindings/AutoPay";
+import type { Chain } from "./bindings/Chain";
 import type { Channel } from "./bindings/Channel";
 import type { Credential } from "./bindings/Credential";
 import type { Event } from "./bindings/Event";
@@ -31,8 +32,8 @@ export const api = {
   list: () => invoke<NetworkSummary[]>("list"),
   create: (spec: NetworkSpec) => invoke<void>("create", { spec }),
   /** A network that is planned but not created, with names and versions from the settings. */
-  draft: (name: string, counts: [NodeKind, number][]) =>
-    invoke<NetworkSpec>("draft", { name, counts }),
+  draft: (name: string, chain: Chain, counts: [NodeKind, number][]) =>
+    invoke<NetworkSpec>("draft", { name, chain, counts }),
   /** Ready-made networks. */
   templates: () => invoke<Template[]>("templates"),
   draftTemplate: (name: string, template: string) =>
@@ -72,6 +73,13 @@ export const api = {
     invoke<void>("set_auto_pay", { network, payments }),
   fund: (network: string, node: string, sats: number) =>
     invoke<void>("fund", { network, node, sats }),
+  /** An address of the node's own wallet, for coins from anywhere. */
+  newAddress: (network: string, node: string) => invoke<string>("new_address", { network, node }),
+  /** The words that restore the on-chain wallet of a running node. */
+  seedPhrase: (network: string, node: string) => invoke<string>("seed_phrase", { network, node }),
+  /** Shows where Mutinynet gives coins away in the browser. */
+  openFaucet: () => invoke<void>("open_faucet"),
+  /** On Mutinynet, `to` can also be a node elsewhere, as `pubkey@host:port`. */
   openChannel: (network: string, from: string, to: string, sats: number) =>
     invoke<Channel>("open_channel", { network, from, to, sats }),
   closeChannel: (network: string, node: string, outpoint: string, force: boolean) =>

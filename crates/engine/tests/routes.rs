@@ -78,6 +78,7 @@ async fn in_network(
     engine
         .create(&NetworkSpec {
             name: network.clone(),
+            chain: Default::default(),
             mine_every: None,
             payments: None,
             nodes: specs,

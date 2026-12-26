@@ -32,6 +32,7 @@ impl Driver for Cln {
         Capabilities {
             bolt12: true,
             splicing: false,
+            seed_phrase: false,
             hold_invoices: false,
             remote_port: Some(REST_PORT),
             lnc: false,
@@ -44,6 +45,7 @@ impl Driver for Cln {
             spec,
             bitcoind_host,
             tor,
+            ..
         } = ctx;
         let mut cmd: Vec<String> = [
             // The defaults poll for blocks every 30 seconds and batch gossip for minutes.

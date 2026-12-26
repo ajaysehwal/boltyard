@@ -32,12 +32,46 @@ const EVERY: RangeInclusive<u32> = 1..=24 * 60 * 60;
 /// 21 million bitcoin.
 const ALL_SATS: u64 = 2_100_000_000_000_000;
 
+/// The chain that a network's nodes use. Fixed when the network is created.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum Chain {
+    /// A private chain of its own, whose blocks are mined on demand.
+    #[default]
+    Regtest,
+    /// The public test network at mutinynet.com, with a block every 30 seconds.
+    Mutinynet,
+}
+
+impl Chain {
+    pub fn is_public(self) -> bool {
+        self == Self::Mutinynet
+    }
+
+    /// Whether Boltyard can run this kind of node on it.
+    pub fn supports(self, kind: NodeKind) -> bool {
+        match self {
+            Self::Regtest => true,
+            Self::Mutinynet => kind == NodeKind::LdkServer,
+        }
+    }
+}
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
 /// The desired state of a network. Its TOML form is meant to be committed and shared.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
 pub struct NetworkSpec {
     pub name: String,
+    /// Left out of the file for regtest.
+    #[serde(default, skip_serializing_if = "is_default")]
+    #[ts(optional, as = "Option<Chain>")]
+    pub chain: Chain,
     /// Seconds between blocks that are mined automatically while the app is open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -126,12 +160,24 @@ impl NodeSpec {
 }
 
 impl NetworkSpec {
-    /// A network with one bitcoind and the given number of nodes of each kind.
+    /// A regtest network with one bitcoind and the given number of nodes of each kind.
     pub fn generate(name: impl Into<String>, counts: &[(NodeKind, usize)]) -> Self {
+        Self::generate_on(Chain::Regtest, name, counts)
+    }
+
+    /// A network with the given number of nodes of each kind, and a bitcoind if the chain needs one.
+    pub fn generate_on(
+        chain: Chain,
+        name: impl Into<String>,
+        counts: &[(NodeKind, usize)],
+    ) -> Self {
         let kinds = counts
             .iter()
             .flat_map(|(kind, count)| std::iter::repeat_n(*kind, *count));
-        let mut nodes = vec![NodeSpec::new("bitcoind", NodeKind::Bitcoind)];
+        let mut nodes = match chain {
+            Chain::Regtest => vec![NodeSpec::new("bitcoind", NodeKind::Bitcoind)],
+            Chain::Mutinynet => Vec::new(),
+        };
         let mut taken = vec!["bitcoind".to_owned()];
         for kind in kinds {
             let name = next_name(&taken);
@@ -140,6 +186,7 @@ impl NetworkSpec {
         }
         Self {
             name: name.into(),
+            chain,
             mine_every: None,
             payments: None,
             nodes,
@@ -164,6 +211,9 @@ impl NetworkSpec {
                 "the time between blocks must be between 1 second and 24 hours",
             ));
         }
+        if self.chain.is_public() && self.mine_every.is_some() {
+            return Err(self.only_on_regtest());
+        }
         if let Some(payments) = &self.payments {
             self.validate_payments(payments)?;
         }
@@ -171,6 +221,12 @@ impl NetworkSpec {
         let mut volumes = HashSet::new();
         for node in &self.nodes {
             validate_name(&node.name)?;
+            if !self.chain.supports(node.kind) {
+                return Err(Error::invalid(format!(
+                    "`{}` cannot run on Mutinynet, only LDK Server can",
+                    node.name
+                )));
+            }
             if let Some(version) = &node.version {
                 validate_tag(version)?;
             }
@@ -206,6 +262,9 @@ impl NetworkSpec {
                 )));
             }
         }
+        if self.chain.is_public() {
+            return Ok(());
+        }
         match self
             .nodes
             .iter()
@@ -221,6 +280,9 @@ impl NetworkSpec {
 
     /// Whether these payments can be made between nodes of this network.
     pub fn validate_payments(&self, payments: &AutoPay) -> Result<()> {
+        if self.chain.is_public() {
+            return Err(self.only_on_regtest());
+        }
         if !EVERY.contains(&payments.every) {
             return Err(Error::invalid(
                 "the time between payments must be between 1 second and 24 hours",
@@ -328,7 +390,18 @@ impl NetworkSpec {
             })
     }
 
+    fn only_on_regtest(&self) -> Error {
+        Error::invalid(format!(
+            "`{}` runs on Mutinynet, and this only works on regtest",
+            self.name
+        ))
+    }
+
+    /// The network's own bitcoind. Fails on a public chain, where there is none.
     pub fn bitcoind(&self) -> Result<&NodeSpec> {
+        if self.chain.is_public() {
+            return Err(self.only_on_regtest());
+        }
         self.nodes
             .iter()
             .find(|n| n.kind == NodeKind::Bitcoind)
@@ -401,6 +474,7 @@ mod tests {
     fn spec(nodes: Vec<NodeSpec>) -> NetworkSpec {
         NetworkSpec {
             name: "demo".into(),
+            chain: Chain::Regtest,
             mine_every: None,
             payments: None,
             nodes,
@@ -491,6 +565,45 @@ mod tests {
             NetworkSpec::from_toml(&spec.to_toml().unwrap()).unwrap(),
             spec
         );
+    }
+
+    #[test]
+    fn a_public_chain_has_no_bitcoind_and_no_mining() {
+        let counts = [(NodeKind::LdkServer, 2)];
+        let spec = NetworkSpec::generate_on(Chain::Mutinynet, "demo", &counts);
+        spec.validate().unwrap();
+        assert_eq!(spec.nodes.len(), 2);
+        assert!(spec.bitcoind().is_err());
+        let text = spec.to_toml().unwrap();
+        assert!(text.contains(r#"chain = "mutinynet""#), "{text}");
+        assert_eq!(NetworkSpec::from_toml(&text).unwrap(), spec);
+
+        for kind in [NodeKind::Bitcoind, NodeKind::Lnd, NodeKind::Cln] {
+            let added = spec.clone().add(NodeSpec::new("other", kind));
+            assert!(added.is_err(), "{kind:?}");
+        }
+        let mined = NetworkSpec {
+            mine_every: Some(30),
+            ..spec
+        };
+        assert!(mined.validate().is_err());
+        let payments = AutoPay {
+            every: 5,
+            min_sat: 1,
+            max_sat: 10,
+            from: Vec::new(),
+            to: Vec::new(),
+        };
+        assert!(mined.validate_payments(&payments).is_err());
+        let paying = NetworkSpec {
+            mine_every: None,
+            payments: Some(payments),
+            ..mined
+        };
+        assert!(paying.validate().is_err());
+        // Files from before there was a choice stay as they are.
+        let text = NetworkSpec::generate("demo", &[]).to_toml().unwrap();
+        assert!(!text.contains("chain"), "{text}");
     }
 
     #[test]

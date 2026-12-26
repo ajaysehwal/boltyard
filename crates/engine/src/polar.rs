@@ -8,7 +8,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use boltyard_core::{Error, NetworkSpec, NodeKind, NodeSpec, Result, validate_name, validate_tag};
+use boltyard_core::{
+    Chain, Error, NetworkSpec, NodeKind, NodeSpec, Result, validate_name, validate_tag,
+};
 use serde::Deserialize;
 
 use crate::{
@@ -334,6 +336,7 @@ pub(crate) fn plan(text: &str) -> Result<Plan> {
 
     let spec = NetworkSpec {
         name: valid_name(&network.name, "polar"),
+        chain: Chain::Regtest,
         mine_every: (network.auto_mine_mode > 0).then_some(network.auto_mine_mode),
         payments: None,
         nodes,

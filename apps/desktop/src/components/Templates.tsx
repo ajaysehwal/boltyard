@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { Check, LoaderCircle } from "lucide-react";
-import type { ReactNode } from "react";
+import { Check, Globe, LoaderCircle } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
 import { api } from "../api";
 import type { Template } from "../bindings/Template";
 import { useSetup } from "../store";
@@ -8,8 +8,10 @@ import { kinds } from "../ui";
 
 const plural = (count: number, what: string) => `${count} ${what}${count === 1 ? "" : "s"}`;
 
+export type Start = Template | "empty" | "mutinynet";
+
 /** What a new network can start from. */
-export function TemplateCards({ onPick }: { onPick: (start: Template | "empty") => void }) {
+export function TemplateCards({ onPick }: { onPick: (start: Start) => void }) {
   const { data, error } = useQuery({
     queryKey: ["templates"],
     queryFn: api.templates,
@@ -17,7 +19,9 @@ export function TemplateCards({ onPick }: { onPick: (start: Template | "empty") 
   });
   return (
     <div className="flex max-h-[80vh] flex-col gap-4 overflow-y-auto p-5">
-      <p className="text-muted">Start with money and open channels, or build a network yourself.</p>
+      <Heading title="On this computer">
+        A private regtest network. Start with money and open channels, or build it yourself.
+      </Heading>
       {error && <p className="text-danger select-text">{String(error)}</p>}
       <ul className="grid grid-cols-2 gap-2.5">
         {data?.map((t, i) => (
@@ -38,6 +42,27 @@ export function TemplateCards({ onPick }: { onPick: (start: Template | "empty") 
           onPick={() => onPick("empty")}
         />
       </ul>
+      <Heading title="On a public test network">
+        Real peers and real waiting times. You bring the coins, from a faucet.
+      </Heading>
+      <ul className="grid grid-cols-2 gap-2.5">
+        <Card
+          title="Mutinynet"
+          description="LDK nodes on a public chain with a block every 30 seconds."
+          onPick={() => onPick("mutinynet")}
+        >
+          <Globe size={26} strokeWidth={1.5} aria-hidden className="text-ldk" />
+        </Card>
+      </ul>
+    </div>
+  );
+}
+
+function Heading({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div>
+      <h3 className="font-semibold">{title}</h3>
+      <p className="text-muted">{children}</p>
     </div>
   );
 }
@@ -163,5 +188,27 @@ export function SetupBar({ network }: { network: string }) {
         </li>
       ))}
     </ol>
+  );
+}
+
+/** How long a start takes at most when LDK Server is already there. */
+const USUAL_START_MS = 10_000;
+
+/** Explains the one start that takes minutes. */
+export function FirstBuildNote() {
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setLate(true), USUAL_START_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  if (!late) return null;
+  return (
+    <p
+      role="status"
+      className="absolute inset-x-3 top-3 z-10 mx-auto w-fit max-w-120 rounded-lg border border-line-strong bg-raised px-4 py-2.5 shadow-lg"
+    >
+      Building LDK Server on this computer, because nobody publishes it yet. This takes about 5
+      minutes, and only the first time.
+    </p>
   );
 }

@@ -8,7 +8,7 @@ mod litd;
 mod lnd;
 mod preimage;
 
-use boltyard_core::{Driver, NodeKind, NodeSpec};
+use boltyard_core::{Chain, Driver, NodeKind, NodeSpec};
 
 pub use bitcoind::Bitcoind;
 pub use litd::{LIT_DIR, holds_sessions, litcli, sub_servers};
@@ -62,24 +62,32 @@ pub fn image(spec: &NodeSpec) -> String {
         .unwrap_or_else(|| format!("{}:{version}", repository(spec.kind)))
 }
 
+/// How to build the image of a node, if nobody publishes it.
+pub fn dockerfile(spec: &NodeSpec) -> Option<&'static str> {
+    let default = NodeSpec::new(&spec.name, spec.kind);
+    (spec.kind == NodeKind::LdkServer && image(spec) == image(&default))
+        .then_some(include_str!("../../../images/ldk-server/Dockerfile"))
+}
+
 /// An implementation's command-line clients, the main one first, each with the options it needs
 /// inside the container.
-pub fn cli(kind: NodeKind) -> &'static [(&'static str, &'static str)] {
-    const LNCLI: (&str, &str) = ("lncli", "--network=regtest");
-    match kind {
+pub fn cli(kind: NodeKind, chain: Chain) -> Vec<(&'static str, String)> {
+    let programs: &[(&str, &str)] = match kind {
         NodeKind::Bitcoind => &[(
             "bitcoin-cli",
             "-regtest -rpcuser=boltyard -rpcpassword=boltyard -rpcwallet=boltyard",
         )],
-        NodeKind::Lnd => &[LNCLI],
+        NodeKind::Lnd => &[("lncli", "--network=regtest")],
         NodeKind::Cln => &[("lightning-cli", "--network=regtest")],
-        NodeKind::LdkServer => &[(
-            "ldk-server-cli",
-            "--base-url localhost:3536 --tls-cert /data/tls.crt \
-             --macaroon $(cat /data/regtest/macaroons/admin.macaroon)",
-        )],
+        NodeKind::LdkServer => {
+            let options = format!(
+                "--base-url localhost:3536 --tls-cert /data/tls.crt --macaroon $(cat {})",
+                ldk_server::macaroon_path(chain)
+            );
+            return vec![("ldk-server-cli", options)];
+        }
         NodeKind::Litd => &[
-            LNCLI,
+            ("lncli", "--network=regtest"),
             ("litcli", "--network=regtest --basedir=/root/.lnd/lit"),
             (
                 "tapcli",
@@ -87,19 +95,29 @@ pub fn cli(kind: NodeKind) -> &'static [(&'static str, &'static str)] {
                  --macaroonpath=/root/.lnd/tapd/data/regtest/admin.macaroon",
             ),
         ],
-    }
+    };
+    let owned = programs
+        .iter()
+        .map(|(name, options)| (*name, (*options).into()));
+    owned.collect()
 }
 
 #[cfg(test)]
 mod tests {
     use async_trait::async_trait;
-    use boltyard_core::{Error, NodeAccess, NodeKind, Result};
+    use boltyard_core::{
+        Chain, Driver, Error, NodeAccess, NodeContext, NodeKind, NodeSpec, Result,
+    };
 
     /// A node that has created its files, but not written them yet.
     struct HalfStarted;
 
     #[async_trait]
     impl NodeAccess for HalfStarted {
+        fn chain(&self) -> Chain {
+            Chain::Regtest
+        }
+
         async fn read_file(&self, _path: &str) -> Result<Vec<u8>> {
             Ok(Vec::new())
         }
@@ -128,5 +146,38 @@ mod tests {
                 "{kind:?}: {error:?}"
             );
         }
+    }
+
+    #[test]
+    fn ldk_server_follows_the_chain() {
+        let spec = NodeSpec::new("alice", NodeKind::LdkServer);
+        let container = |chain| {
+            super::ldk_server::LdkServer.container(&NodeContext {
+                spec: &spec,
+                chain,
+                bitcoind_host: "bitcoind",
+                tor: None,
+            })
+        };
+        let bitcoind = "LDK_SERVER_BITCOIND_RPC_ADDRESS";
+        let private = container(Chain::Regtest);
+        assert_eq!(private.env["LDK_SERVER_NODE_NETWORK"], "regtest");
+        assert_eq!(private.env[bitcoind], "bitcoind:18443");
+        assert!(private.cmd.is_empty());
+
+        let public = container(Chain::Mutinynet);
+        assert_eq!(public.env["LDK_SERVER_NODE_NETWORK"], "signet");
+        assert!(!public.env.contains_key(bitcoind));
+        let config = public.cmd[0].as_str();
+        assert!(super::dockerfile(&spec).unwrap().contains(config));
+    }
+
+    #[test]
+    fn only_the_tested_ldk_server_is_built() {
+        let mut spec = NodeSpec::new("alice", NodeKind::LdkServer);
+        spec.version = Some("own".into());
+        assert_eq!(super::dockerfile(&spec), None);
+        let lnd = NodeSpec::new("alice", NodeKind::Lnd);
+        assert_eq!(super::dockerfile(&lnd), None);
     }
 }

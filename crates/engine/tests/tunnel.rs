@@ -1,7 +1,7 @@
 //! Opens real public tunnels, so this needs Docker and the internet:
 //! `cargo test -p boltyard-engine --test tunnel -- --ignored`
 
-use boltyard_core::{NodeKind, Result};
+use boltyard_core::{Chain, NodeKind, Result};
 use boltyard_engine::Engine;
 
 #[tokio::test(flavor = "multi_thread")]
@@ -18,7 +18,11 @@ async fn nodes_can_be_reached_from_outside() {
 }
 
 async fn run(engine: &Engine, network: &str) -> Result<()> {
-    engine.create(&engine.draft(network, &[(NodeKind::Lnd, 1), (NodeKind::Cln, 1)])?)?;
+    engine.create(&engine.draft(
+        network,
+        Chain::Regtest,
+        &[(NodeKind::Lnd, 1), (NodeKind::Cln, 1)],
+    )?)?;
     assert!(
         engine.open_tunnel(network, "alice").await.is_err(),
         "it is not running"
