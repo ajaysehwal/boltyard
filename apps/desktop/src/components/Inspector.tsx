@@ -339,7 +339,12 @@ function Connect({ network, node }: NodeProps) {
           Number(inside) === 9735 && peer ? (
             <CopyRow key={inside} label="Peer address" value={peer} />
           ) : (
-            <CopyRow key={inside} label={portName(Number(inside))} value={`127.0.0.1:${outside}`} />
+            <CopyRow
+              key={inside}
+              label={portName(Number(inside))}
+              // Core Lightning's certificates are not valid for the IP address.
+              value={`${node.kind === "cln" ? "localhost" : "127.0.0.1"}:${outside}`}
+            />
           ),
         )}
       </Section>

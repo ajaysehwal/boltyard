@@ -2,9 +2,9 @@
 //!
 //! Needs Docker: `cargo test -p boltyard-engine --test contract -- --ignored`
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use boltyard_core::{ChannelState, NetworkSpec, NodeKind, NodeSpec};
+use boltyard_core::{ChannelState, Credential, NetworkSpec, NodeKind, NodeSpec};
 use boltyard_engine::{Engine, NodeState, NodeStatus};
 use futures_util::StreamExt;
 
@@ -49,7 +49,9 @@ async fn contract(name: &str, first: NodeKind, second: NodeKind) {
 
 async fn run(
     Fixture {
-        engine, network, ..
+        engine,
+        network,
+        home,
     }: &Fixture,
 ) -> boltyard_core::Result<()> {
     engine.up(network).await?;
@@ -89,6 +91,10 @@ async fn run(
         credentials.iter().all(|c| !c.value.is_empty()),
         "{credentials:?}"
     );
+    let alice = &engine.state(network).await?.nodes[1];
+    if alice.kind == NodeKind::Cln {
+        check_cln_apis(home, alice, &credentials);
+    }
 
     // The node's own client works in the terminal without any setup.
     let mut terminal = engine.terminal(network, "alice").await?;
@@ -423,4 +429,54 @@ async fn cln_to_litd() {
 #[ignore = "needs Docker"]
 async fn litd_to_cln() {
     contract("litd-cln", NodeKind::Litd, NodeKind::Cln).await;
+}
+
+/// Other software can use both APIs of Core Lightning with nothing but what the app shows.
+fn check_cln_apis(home: &Path, node: &NodeState, credentials: &[Credential]) {
+    let value = |label: &str| {
+        let found = credentials.iter().find(|c| c.label.starts_with(label));
+        &found.unwrap_or_else(|| panic!("no {label}")).value
+    };
+    let file = |name: &str, content: &[u8]| {
+        let path = home.join(name);
+        std::fs::write(&path, content).unwrap();
+        path.to_str().unwrap().to_owned()
+    };
+    let ca = file("ca.pem", value("CA certificate").as_bytes());
+    let cert = file("client.pem", value("Client certificate").as_bytes());
+    let key = file("client-key.pem", value("Client key").as_bytes());
+    // A gRPC message without any fields.
+    let empty = format!("@{}", file("empty", &[0; 5]));
+
+    let grpc = format!("https://localhost:{}/cln.Node/Getinfo", node.ports[&9736]);
+    let call = [
+        "--http2",
+        "--cacert",
+        &ca,
+        "-H",
+        "Content-Type: application/grpc",
+        "-H",
+        "TE: trailers",
+        "--data-binary",
+        &empty,
+        &grpc,
+    ];
+    let known = curl(&[&["--cert", &cert, "--key", &key], &call[..]].concat());
+    assert!(known.contains("alice"), "{known:?}");
+    let unknown = curl(&call);
+    assert!(!unknown.contains("alice"), "{unknown:?}");
+
+    let rest = format!("https://localhost:{}/v1/getinfo", node.ports[&3010]);
+    let rune = format!("Rune: {}", value("Rune"));
+    let info = curl(&["--cacert", &ca, "-X", "POST", "-H", &rune, &rest]);
+    assert!(info.contains("alice"), "{info:?}");
+}
+
+fn curl(args: &[&str]) -> String {
+    let output = std::process::Command::new("curl")
+        .args(["-s", "-m", "10"])
+        .args(args)
+        .output()
+        .expect("curl must be installed");
+    String::from_utf8_lossy(&output.stdout).into_owned()
 }
