@@ -119,9 +119,9 @@ pub trait LightningNode: Send + Sync {
     }
     /// Pays an invoice and waits for the final outcome.
     async fn pay_invoice(&self, bolt11: &str) -> Result<Payment>;
-    /// Payments this node sent, without those still on their way. Empty if the implementation does
-    /// not say how they went.
-    async fn sent_payments(&self) -> Result<Vec<SentPayment>> {
+    /// Payments this node sent, without those still on their way. At least the `latest` ones, if there
+    /// are that many. Empty if the implementation does not say how they went.
+    async fn sent_payments(&self, _latest: usize) -> Result<Vec<SentPayment>> {
         Ok(Vec::new())
     }
     /// Payments this node passed on. A recent one can be missing for some seconds, and some

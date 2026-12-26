@@ -9,7 +9,7 @@ use boltyard_core::{AutoPay, HoldInvoice, NetworkSpec, NodeKind, NodeSpec};
 use boltyard_engine::{
     AutoPayOutcome, AutoPayTally, AutoPayment, Engine, ImportPlan, ImportSource, LncAccess,
     LncSession, LncStatus, NetworkState, NewLncSession, NodeStatus, NoteKind, Route, SetupProgress,
-    Snapshot, default_home,
+    Snapshot, Statistics, default_home,
 };
 use clap::{Parser, Subcommand};
 use futures_util::StreamExt;
@@ -309,6 +309,16 @@ enum Command {
     },
     /// Show the latest payments and the way they went, or why they failed
     Payments { network: String },
+    /// Watch payments, routing fees, processor and memory use, until Ctrl+C.
+    ///
+    /// Counts every payment between the network's nodes from now on, whoever makes it. With --json,
+    /// only the numbers at the end are printed.
+    Stats {
+        network: String,
+        /// Stop after this time, such as 30s or 5m.
+        #[arg(long = "for", value_parser = parse_interval)]
+        duration: Option<Duration>,
+    },
     /// Print a node's logs.
     Logs {
         network: String,
@@ -413,6 +423,85 @@ async fn simulate(
         bail!("no payment was made");
     }
     Ok(())
+}
+
+async fn stats(
+    engine: &Engine,
+    network: &str,
+    duration: Option<Duration>,
+    json: bool,
+) -> anyhow::Result<()> {
+    let live = !json && std::io::stdout().is_terminal();
+    let mut latest = None;
+    let mut drawn = 0;
+    let work = async {
+        let mut turns = tokio::time::interval(Duration::from_millis(250));
+        loop {
+            turns.tick().await;
+            let Some(now) = engine.statistics(network)? else {
+                continue;
+            };
+            let over = duration.is_some_and(|d| now.seconds >= d.as_secs());
+            if live && latest.as_ref() != Some(&now) {
+                let text = render_stats(&now);
+                // Back to the start of the previous numbers, and over them.
+                let up = match drawn {
+                    0 => String::new(),
+                    lines => format!("\x1b[{lines}A\x1b[J"),
+                };
+                drawn = text.lines().count();
+                writeln!(std::io::stdout(), "{up}{text}")?;
+            }
+            latest = Some(now);
+            if over {
+                return anyhow::Ok(());
+            }
+        }
+    };
+    tokio::select! {
+        ended = work => ended?,
+        () = engine.watch_statistics() => {}
+        _ = tokio::signal::ctrl_c() => {}
+    }
+    match latest {
+        Some(numbers) if !live => done(json, &numbers, || render_stats(&numbers)),
+        _ => Ok(()),
+    }
+}
+
+fn render_stats(stats: &Statistics) -> String {
+    let mut lines = vec![format!(
+        "{} s: {} paid, {} failed, {} sat sent, {} msat in fees",
+        stats.seconds,
+        stats.paid,
+        stats.failed,
+        stats.amount_msat / 1000,
+        stats.fee_msat
+    )];
+    if stats.missed {
+        lines.push("Too many payments at once to count them all, so there were more.".into());
+    }
+    lines.push(format!(
+        "{:<20} {:>7} {:>7} {:>8} {:>7} {:>12} {:>7} {:>9}",
+        "NODE", "SENT", "FAILED", "RECEIVED", "ROUTED", "EARNED MSAT", "CPU", "MEMORY"
+    ));
+    lines.extend(stats.nodes.iter().map(|n| {
+        let cpu = n.cpu_percent.map(|c| format!("{c:.1}%"));
+        let memory = n.memory_bytes.map(|m| format!("{} MB", m / 1_000_000));
+        let missing = || "-".to_owned();
+        format!(
+            "{:<20} {:>7} {:>7} {:>8} {:>7} {:>12} {:>7} {:>9}",
+            n.name,
+            n.sent,
+            n.failed,
+            n.received,
+            n.routed,
+            n.earned_msat,
+            cpu.unwrap_or_else(missing),
+            memory.unwrap_or_else(missing)
+        )
+    }));
+    lines.join("\n")
 }
 
 fn describe(payment: &AutoPayment) -> String {
@@ -1004,6 +1093,7 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
                 lines.join("\n")
             })
         }
+        Command::Stats { network, duration } => stats(engine, &network, duration, json).await,
         Command::Logs {
             network,
             node,

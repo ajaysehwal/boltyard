@@ -27,6 +27,7 @@ built with Rust and Tauri.
 - **Node operations.** Mine, fund, invoice, pay, and open or close channels, on any implementation.
 - **Automatic mining.** Get a new block every 30 seconds, every 5 minutes, or at any interval of your own.
 - **Automatic payments.** Let nodes pay each other at an interval, with random amounts, to give your software live traffic.
+- **Live statistics.** See payments, failures and routing fees as they happen, and the processor and memory use of every node.
 - **Hold invoices.** Keep a payment waiting on an LND or Lightning Terminal node, then settle it or send it back.
 - **Payment routes.** See the way a payment went on the canvas, hop by hop, with amounts and fees.
 - **Failed payments.** See why a payment failed in plain words, and the channel where it stopped.
@@ -186,6 +187,24 @@ boltyard simulate demo --from alice --to bob --count 100 --json   # for CI
 ```
 
 With `--count`, it stops after that many tries. It fails if any payment failed, or if none could be made.
+
+### Live statistics
+
+The chart button in the toolbar opens **Statistics** below the canvas. It shows payments that were paid and
+failed, the amount sent and the routing fees, with a chart of the last 3 minutes, 15 minutes or hour. Every
+node has its own numbers next to it, with the processor and memory use of its container.
+
+- **Every payment between the nodes counts**, also those your own software makes.
+- **Counting starts when you first open it**, and goes on until the app is closed, also while the panel is closed.
+  The button next to the times starts over from zero.
+- **Nothing is saved or sent anywhere.** The numbers come from your own nodes and Docker.
+
+On the command line, they are counted for as long as the command runs:
+
+```bash
+boltyard stats demo                     # until Ctrl+C
+boltyard stats demo --for 1m --json     # for scripts, prints the numbers at the end
+```
 
 ### Templates
 
@@ -436,6 +455,9 @@ Polar is mature and does more. Boltyard focuses on being small, quick and script
 - **Payments that LND splits.** If some parts arrive and others fail, the ones that arrived are held for a
   minute, so it takes that long until the payment fails.
 - **Automatic payments.** They are part of a node's latest payments, so many of them push yours out of that list.
+- **Statistics.** LND reports payments it passed on up to 15 seconds later, so **Routed** and **Earned** follow
+  behind. LDK Server does not report its payments yet. If a node sends thousands of payments within seconds,
+  some may be missing, and the panel says so. 900 payments in 8 seconds were all counted.
   Payments that would have to be split over several channels are skipped.
 - **Core Lightning gRPC.** It needs client certificates, which the app does not show yet. REST works.
 - **Older Lightning Terminal.** Versions with an LND that does not know Bitcoin Core 31 yet, such as

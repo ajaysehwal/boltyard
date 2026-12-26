@@ -14,6 +14,7 @@ import type { PlannedChannel } from "./bindings/PlannedChannel";
 import type { SetupProgress } from "./bindings/SetupProgress";
 import type { Route } from "./bindings/Route";
 import type { Snapshot } from "./bindings/Snapshot";
+import type { Statistics } from "./bindings/Statistics";
 import type { Template } from "./bindings/Template";
 
 /** Fake data so the UI can be worked on in a plain browser. Never part of a release build. */
@@ -371,6 +372,26 @@ let miner: ReturnType<typeof setInterval> | undefined;
 let autoPay: AutoPay | null = null;
 let tally: AutoPayTally | null = null;
 let payer: ReturnType<typeof setInterval> | undefined;
+let counted: Statistics | null = null;
+let countedSince = 0;
+function addPayment(from: string, to: string, msat: number, failed: boolean) {
+  if (!counted) return;
+  const step = Math.floor((Date.now() - countedSince) / 5000);
+  while (counted.history.length <= step) counted.history.push({ paid: 0, failed: 0 });
+  const [payer, receiver] = [from, to].map((name) => counted!.nodes.find((n) => n.name === name)!);
+  if (failed) {
+    counted.failed++;
+    payer!.failed++;
+    counted.history[step]!.failed++;
+    return;
+  }
+  counted.paid++;
+  counted.amount_msat += msat;
+  counted.history[step]!.paid++;
+  payer!.sent++;
+  receiver!.received++;
+}
+
 /** Sends over a random channel of the demo network, if the settings allow it. */
 function payOnce({ min_sat, max_sat, from, to }: AutoPay) {
   const all = nodes.flatMap((n) =>
@@ -400,6 +421,7 @@ function payOnce({ min_sat, max_sat, from, to }: AutoPay) {
     };
     return;
   }
+  addPayment(names.from, names.to, amount_sat * 1000, Math.random() < 0.1);
   channel.local_msat -= way! * amount_sat * 1000;
   channel.remote_msat += way! * amount_sat * 1000;
   tally = { ...tally, paid: tally.paid + 1, last: { ...names, outcome: "paid", reason: null } };
@@ -432,6 +454,37 @@ mockIPC(
         plan();
         miner = setInterval(() => (mineOne(), plan()), every * 1000);
       }
+    }
+    if (cmd === "reset_statistics") counted = null;
+    if (cmd === "statistics") {
+      if (!counted) countedSince = Date.now();
+      counted ??= {
+        seconds: 0,
+        paid: 0,
+        failed: 0,
+        amount_msat: 0,
+        fee_msat: 0,
+        missed: location.search.includes("missed"),
+        nodes: nodes.map((n) => ({
+          name: n.name,
+          kind: n.kind,
+          sent: 0,
+          failed: 0,
+          received: 0,
+          routed: 0,
+          earned_msat: 0,
+          cpu_percent: null,
+          memory_bytes: { bitcoind: 69e6, lnd: 118e6, cln: 414e6, litd: 240e6, "ldk-server": 6e6 }[
+            n.kind
+          ],
+        })),
+        history: [],
+      };
+      counted.seconds = Math.floor((Date.now() - countedSince) / 1000);
+      const step = Math.floor(counted.seconds / 5);
+      while (counted.history.length <= step) counted.history.push({ paid: 0, failed: 0 });
+      for (const n of counted.nodes) n.cpu_percent = 0.5 + Math.random() * 4;
+      return structuredClone(counted);
     }
     if (cmd === "set_auto_pay") {
       const { payments } = args as { payments: AutoPay | null };

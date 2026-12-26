@@ -14,6 +14,7 @@ mod routes;
 mod settings;
 mod snapshots;
 mod state;
+mod statistics;
 mod store;
 mod templates;
 mod tor;
@@ -57,6 +58,7 @@ use settings::SettingsFile;
 pub use snapshots::Snapshot;
 use snapshots::SnapshotStore;
 pub use state::{Event, MovedPort, NetworkState, NetworkSummary, NodeState, NodeStatus};
+pub use statistics::{NodeStatistics, PaymentCount, Statistics};
 use store::Store;
 pub use templates::{PlannedChannel, SetupProgress, Template, TemplateNode};
 pub use tor::Tor;
@@ -101,6 +103,9 @@ pub struct Engine {
     auto_payments: std::sync::Mutex<autopay::Payments>,
     /// Wakes [`Engine::auto_pay`] up when the settings of a network were changed.
     auto_pay_changed: Notify,
+    watched: std::sync::Mutex<statistics::Watched>,
+    /// Wakes [`Engine::watch_statistics`] up when there is something new to watch.
+    watched_changed: Notify,
     shutting_down: watch::Sender<bool>,
 }
 
@@ -240,6 +245,8 @@ impl Engine {
             auto_mine_changed: Notify::new(),
             auto_payments: std::sync::Mutex::default(),
             auto_pay_changed: Notify::new(),
+            watched: std::sync::Mutex::default(),
+            watched_changed: Notify::new(),
             shutting_down: watch::Sender::new(false),
         })
     }
@@ -400,7 +407,11 @@ impl Engine {
         self.remove_helpers(network, node).await?;
         // First, so that the new name is never shown without its channels.
         self.memory.rename(network, node, name);
-        self.store.update(network, |spec| spec.rename(node, name))?;
+        {
+            let mut watched = self.watched();
+            self.store.update(network, |spec| spec.rename(node, name))?;
+            watched.rename(network, node, name);
+        }
         self.emit(network, name, NodeStatus::Stopped);
         Ok(())
     }
@@ -1218,6 +1229,7 @@ impl Engine {
             .retain(|(n, _), _| n != network);
         self.store.delete(network)?;
         self.memory.forget_network(network);
+        self.watched().forget(network);
         Ok(())
     }
 
@@ -1433,14 +1445,24 @@ impl Engine {
     /// The latest payments between the network's running nodes, and the way they went.
     pub async fn payments(&self, network: &str) -> Result<Vec<Route>> {
         let spec = self.store.load(network)?;
-        let nodes = try_join_all(spec.lightning_nodes().map(|n| self.history(network, n))).await?;
+        let nodes = try_join_all(
+            spec.lightning_nodes()
+                .map(|n| self.history(network, n, routes::LIMIT)),
+        )
+        .await?;
         Ok(routes::trace(
             &nodes.into_iter().flatten().collect::<Vec<_>>(),
         ))
     }
 
-    /// `None` for a node that is not running yet or any more.
-    async fn history(&self, network: &str, node: &NodeSpec) -> Result<Option<History>> {
+    /// What a node remembers, with at least its `latest` payments. `None` for a node that is not
+    /// running yet or any more.
+    async fn history(
+        &self,
+        network: &str,
+        node: &NodeSpec,
+        latest: usize,
+    ) -> Result<Option<History>> {
         if self
             .runtime
             .running_ports(network, &node.name)
@@ -1454,7 +1476,7 @@ impl Engine {
             let (info, channels, sent, forwards) = tokio::try_join!(
                 connection.info(),
                 connection.channels(),
-                connection.sent_payments(),
+                connection.sent_payments(latest),
                 connection.forwards(),
             )?;
             Ok(History {

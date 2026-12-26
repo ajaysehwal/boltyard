@@ -1,17 +1,22 @@
-import { ScrollText, SquareTerminal, X } from "lucide-react";
+import { ChartColumn, ScrollText, SquareTerminal, X } from "lucide-react";
 import { lazy, Suspense } from "react";
 import type { NodeState } from "../bindings/NodeState";
 import { usePreferences } from "../preferences";
 import { IconButton, ResizeHandle } from "../ui";
 import { Logs } from "./Logs";
+import { Statistics } from "./Statistics";
 
 // The terminal emulator is large, so it loads when the first terminal opens.
 const Terminal = lazy(() => import("./Terminal"));
 
 export interface DockTab {
-  type: "logs" | "terminal";
+  type: "logs" | "terminal" | "statistics";
+  /** Empty for the statistics, which are about the whole network. */
   node: string;
 }
+
+const icons = { logs: ScrollText, terminal: SquareTerminal, statistics: ChartColumn };
+export const statisticsTab: DockTab = { type: "statistics", node: "" };
 
 export const sameTab = (a: DockTab, b?: DockTab) => a.type === b?.type && a.node === b.node;
 
@@ -24,17 +29,17 @@ interface Props {
   onClose: (tab: DockTab) => void;
 }
 
-/** Logs and terminals. Every tab stays mounted, so switching never ends a session. */
+/** Logs, terminals and statistics. Every tab stays mounted, so switching never ends a session. */
 export function Dock({ network, nodes, tabs, active, onActivate, onClose }: Props) {
   const [{ dockHeight }, update] = usePreferences();
   return (
     <section
-      aria-label="Logs and terminals"
+      aria-label="Logs, terminals and statistics"
       style={{ height: dockHeight }}
       className="relative flex shrink-0 flex-col border-t border-line bg-surface"
     >
       <ResizeHandle
-        label="Resize logs and terminals"
+        label="Resize bottom panel"
         edge="top"
         size={dockHeight}
         min={140}
@@ -44,7 +49,7 @@ export function Dock({ network, nodes, tabs, active, onActivate, onClose }: Prop
       <div className="flex h-9 shrink-0 items-stretch overflow-x-auto border-b border-line">
         {tabs.map((tab) => {
           const selected = sameTab(tab, active);
-          const Icon = tab.type === "logs" ? ScrollText : SquareTerminal;
+          const Icon = icons[tab.type];
           return (
             <div
               key={`${tab.type}/${tab.node}`}
@@ -57,12 +62,18 @@ export function Dock({ network, nodes, tabs, active, onActivate, onClose }: Prop
                 className="flex h-full items-center gap-2 pr-1 pl-3 hover:text-text"
               >
                 <Icon size={14} strokeWidth={1.75} aria-hidden />
-                {tab.node}
-                <span className="text-muted">{tab.type}</span>
+                {tab.type === "statistics" ? (
+                  "Statistics"
+                ) : (
+                  <>
+                    {tab.node}
+                    <span className="text-muted">{tab.type}</span>
+                  </>
+                )}
               </button>
               <IconButton
                 icon={X}
-                label={`Close ${tab.node} ${tab.type}`}
+                label={`Close ${tab.node} ${tab.type}`.replace("  ", " ")}
                 className="size-6!"
                 onClick={() => onClose(tab)}
               />
@@ -76,7 +87,9 @@ export function Dock({ network, nodes, tabs, active, onActivate, onClose }: Prop
           hidden={!sameTab(tab, active)}
           className="min-h-0 flex-1 bg-canvas"
         >
-          {tab.type === "logs" ? (
+          {tab.type === "statistics" ? (
+            <Statistics network={network} active={sameTab(tab, active)} />
+          ) : tab.type === "logs" ? (
             <Logs
               network={network}
               node={tab.node}
