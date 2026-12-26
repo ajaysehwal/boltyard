@@ -56,6 +56,10 @@ Each port is published on `127.0.0.1` under the same number, or the next free on
 gets `8080` for REST and the second `8081`. A node keeps its ports, also while it is stopped. If another
 program uses one by the time the node starts, only that port moves, and Boltyard tells you.
 
+The **Connect** tab of a node shows its addresses with everything your own software needs to log in. For Core
+Lightning, gRPC takes the CA certificate, the client certificate and the client key, and REST takes the same CA
+certificate and the rune. Use `localhost` there, because its certificates are not valid for `127.0.0.1`.
+
 ### A closer look
 
 **Follow a payment.** Pick a payment to see its route, and what each channel on the way carried. One that
@@ -463,7 +467,6 @@ Polar is mature and does more. Boltyard focuses on being small, quick and script
   behind. LDK Server does not report its payments yet. If a node sends thousands of payments within seconds,
   some may be missing, and the panel says so. 900 payments in 8 seconds were all counted.
   Payments that would have to be split over several channels are skipped.
-- **Core Lightning gRPC.** It needs client certificates, which the app does not show yet. REST works.
 - **Older Lightning Terminal.** Versions with an LND that does not know Bitcoin Core 31 yet, such as
   `v0.13.0-alpha`, stop at once. Pick an older Bitcoin Core for them, just as for that LND by itself.
 - **Downgrades.** Moving a node to an older version can fail, because nodes upgrade their database.

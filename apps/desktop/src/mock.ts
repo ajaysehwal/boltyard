@@ -711,6 +711,25 @@ mockIPC(
     if (cmd === "available_versions")
       return ["daily-testing-only", "v0.22.0-beta", "v0.21.8-beta", "v0.20.8-beta", "v0.21.7-beta"];
     if (cmd === "check_for_updates") return "9.9.9";
+    if (
+      cmd === "credentials" &&
+      nodes.find((n) => n.name === (args as { node: string }).node)?.kind === "cln"
+    )
+      return [
+        { label: "Rune (REST)", value: base64("rune", 72) },
+        ...["CA certificate (REST and gRPC)", "Client certificate (gRPC)"].map((label) => ({
+          label,
+          value: `-----BEGIN CERTIFICATE-----\n${base64(label, 384)}\n-----END CERTIFICATE-----`,
+        })),
+        {
+          label: "Client key (gRPC)",
+          value: `-----BEGIN PRIVATE KEY-----\n${base64("key", 184)}\n-----END PRIVATE KEY-----`,
+        },
+        {
+          label: "Shell command",
+          value: "docker exec -it boltyard-demo--carol lightning-cli --network=regtest",
+        },
+      ];
     if (cmd === "credentials")
       return [
         macaroon,
