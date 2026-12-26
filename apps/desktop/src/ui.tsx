@@ -65,6 +65,7 @@ export const tones = {
   ok: "fill-current text-ok",
   danger: "fill-current text-danger",
   bitcoin: "text-bitcoin",
+  accent: "text-accent",
 };
 
 interface ButtonProps extends ComponentProps<"button"> {

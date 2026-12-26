@@ -1,4 +1,6 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
+import type { AutoPay } from "./bindings/AutoPay";
+import type { AutoPayTally } from "./bindings/AutoPayTally";
 import type { HoldInvoice } from "./bindings/HoldInvoice";
 import type { ImportPlan } from "./bindings/ImportPlan";
 import type { LncAccess } from "./bindings/LncAccess";
@@ -350,7 +352,14 @@ const imports: Record<ImportPlan["source"], ImportPlan> = {
 function add(name: string, planned: { name: string; kind: NodeKind }[]) {
   networks.push({ name, nodes: planned.length, running: 0, error: null });
   const nodes = planned.map((n) => ({ ...create(n.name, n.kind), status: "stopped" as const }));
-  built.set(name, { name, mine_every: null, next_block_at: null, nodes });
+  built.set(name, {
+    name,
+    mine_every: null,
+    next_block_at: null,
+    payments: null,
+    payment_tally: null,
+    nodes,
+  });
 }
 
 /** Seconds between automatic blocks, by network. */
@@ -358,6 +367,43 @@ const mineEvery = new Map<string, number | null>();
 let nextBlock = 0;
 const mineOne = () => nodes.forEach((n) => (n.block_height = (n.block_height ?? 0) + 1));
 let miner: ReturnType<typeof setInterval> | undefined;
+
+let autoPay: AutoPay | null = null;
+let tally: AutoPayTally | null = null;
+let payer: ReturnType<typeof setInterval> | undefined;
+/** Sends over a random channel of the demo network, if the settings allow it. */
+function payOnce({ min_sat, max_sat, from, to }: AutoPay) {
+  const all = nodes.flatMap((n) =>
+    n.channels.flatMap((c) => {
+      const peer = nodes.find((p) => p.info?.pubkey === c.peer_pubkey)!;
+      return [
+        { from: n.name, to: peer.name, channel: c, way: 1 },
+        { from: peer.name, to: n.name, channel: c, way: -1 },
+      ];
+    }),
+  );
+  const fits = (names: string[] | undefined, name: string) =>
+    !names?.length || names.includes(name);
+  const usable = all.filter((p) => fits(from, p.from) && fits(to, p.to));
+  const picked = usable[Math.floor(Math.random() * usable.length)];
+  tally ??= { paid: 0, skipped: 0, failed: 0, last: null };
+  const amount_sat = min_sat + Math.floor(Math.random() * (max_sat - min_sat + 1));
+  const { channel, way } = picked ?? {};
+  const left = channel ? (way === 1 ? channel.local_msat : channel.remote_msat) : 0;
+  const names = { from: picked?.from ?? "alice", to: picked?.to ?? "bob", amount_sat };
+  if (!channel || channel.state !== "active" || left < amount_sat * 1000) {
+    const reason = "no channels with enough balance on the way";
+    tally = {
+      ...tally,
+      skipped: tally.skipped + 1,
+      last: { ...names, outcome: "skipped", reason },
+    };
+    return;
+  }
+  channel.local_msat -= way! * amount_sat * 1000;
+  channel.remote_msat += way! * amount_sat * 1000;
+  tally = { ...tally, paid: tally.paid + 1, last: { ...names, outcome: "paid", reason: null } };
+}
 
 /** When the onion address starts to work, a few seconds after turning Tor on. */
 let published = 0;
@@ -385,6 +431,16 @@ mockIPC(
       if (every) {
         plan();
         miner = setInterval(() => (mineOne(), plan()), every * 1000);
+      }
+    }
+    if (cmd === "set_auto_pay") {
+      const { payments } = args as { payments: AutoPay | null };
+      if (payments && !autoPay) tally = null;
+      autoPay = payments;
+      clearInterval(payer);
+      if (payments) {
+        payOnce(payments);
+        payer = setInterval(() => payOnce(payments), payments.every * 1000);
       }
     }
     if (cmd === "remove") networks = networks.filter((n) => n !== picked);
@@ -454,6 +510,8 @@ mockIPC(
         name: "demo",
         mine_every: mineEvery.get("demo") ?? null,
         next_block_at: mineEvery.get("demo") ? nextBlock : null,
+        payments: autoPay,
+        payment_tally: tally,
         nodes: nodes.map((n) => ({
           ...structuredClone(n),
           channels: [

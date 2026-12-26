@@ -5,13 +5,15 @@ use std::{
 };
 
 use anyhow::{Context, bail};
-use boltyard_core::{HoldInvoice, NetworkSpec, NodeKind, NodeSpec};
+use boltyard_core::{AutoPay, HoldInvoice, NetworkSpec, NodeKind, NodeSpec};
 use boltyard_engine::{
-    Engine, ImportPlan, ImportSource, LncAccess, LncSession, LncStatus, NetworkState,
-    NewLncSession, NodeStatus, NoteKind, Route, SetupProgress, Snapshot, default_home,
+    AutoPayOutcome, AutoPayTally, AutoPayment, Engine, ImportPlan, ImportSource, LncAccess,
+    LncSession, LncStatus, NetworkState, NewLncSession, NodeStatus, NoteKind, Route, SetupProgress,
+    Snapshot, default_home,
 };
 use clap::{Parser, Subcommand};
 use futures_util::StreamExt;
+use tokio::time::MissedTickBehavior;
 
 /// Lightning networks for local development.
 #[derive(Parser)]
@@ -224,6 +226,31 @@ enum Command {
         #[arg(long, value_parser = parse_interval)]
         every: Option<Duration>,
     },
+    /// Send payments between random nodes, until Ctrl+C or until the network stops.
+    ///
+    /// Payments that cannot work right now, such as when a channel has run dry, are skipped. With
+    /// --json, only the totals at the end are printed.
+    Simulate {
+        network: String,
+        /// Time from one payment to the next, such as 1s or 5m.
+        #[arg(long, default_value = "5s", value_parser = parse_interval)]
+        every: Duration,
+        /// The smallest amount in sat.
+        #[arg(long, default_value_t = 1_000)]
+        min: u64,
+        /// The largest amount in sat.
+        #[arg(long, default_value_t = 50_000)]
+        max: u64,
+        /// Only let this node pay. Repeat it for several.
+        #[arg(long)]
+        from: Vec<String>,
+        /// Only pay this node. Repeat it for several.
+        #[arg(long)]
+        to: Vec<String>,
+        /// Stop after this many tries. Fails if any payment failed, or if none was made.
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        count: Option<u32>,
+    },
     /// Give a node on-chain coins.
     Fund {
         network: String,
@@ -335,6 +362,77 @@ fn parse_interval(text: &str) -> Result<Duration, String> {
         Some(seconds) if seconds > 0 => Ok(Duration::from_secs(seconds)),
         _ => Err("use a number with s, m or h, such as 30s".into()),
     }
+}
+
+async fn simulate(
+    engine: &Engine,
+    network: &str,
+    payments: &AutoPay,
+    count: Option<u32>,
+    json: bool,
+) -> anyhow::Result<()> {
+    let mut tally = AutoPayTally::default();
+    let work = async {
+        let mut turns = tokio::time::interval(Duration::from_secs(payments.every.into()));
+        // Payments that take longer than the interval are not made up for.
+        turns.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        for _ in 0..count.unwrap_or(u32::MAX) {
+            turns.tick().await;
+            let payment = engine.simulate_payment(network, payments).await?;
+            if !json {
+                writeln!(std::io::stdout(), "{}", describe(&payment))?;
+            }
+            tally.add(payment);
+        }
+        anyhow::Ok(())
+    };
+    let ended = tokio::select! {
+        ended = work => ended,
+        _ = tokio::signal::ctrl_c() => Ok(()),
+    };
+    if tally.last.is_none() {
+        // Nothing was tried, so the numbers would only distract from the reason.
+        ended?;
+        return Ok(());
+    }
+    let AutoPayTally {
+        paid,
+        skipped,
+        failed,
+        ..
+    } = tally;
+    let totals = serde_json::json!({ "paid": paid, "skipped": skipped, "failed": failed });
+    done(json, &totals, || {
+        format!("{paid} paid, {skipped} skipped, {failed} failed")
+    })?;
+    ended?;
+    if failed > 0 {
+        bail!("{failed} of {} payments failed", paid + failed);
+    }
+    if count.is_some() && paid == 0 {
+        bail!("no payment was made");
+    }
+    Ok(())
+}
+
+fn describe(payment: &AutoPayment) -> String {
+    let AutoPayment {
+        from,
+        to,
+        amount_sat,
+        outcome,
+        reason,
+    } = payment;
+    let how = match outcome {
+        AutoPayOutcome::Paid => "paid",
+        AutoPayOutcome::Skipped => "skipped",
+        AutoPayOutcome::Failed => "failed",
+    };
+    let reason = reason.as_ref().map(|r| format!(": {r}"));
+    format!(
+        "{from} -> {to} {amount_sat} sat {how}{}",
+        reason.unwrap_or_default()
+    )
 }
 
 async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()> {
@@ -762,6 +860,24 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
                 None => break Ok(()),
             }
         },
+        Command::Simulate {
+            network,
+            every,
+            min,
+            max,
+            from,
+            to,
+            count,
+        } => {
+            let payments = AutoPay {
+                every: u32::try_from(every.as_secs())?,
+                min_sat: min,
+                max_sat: max,
+                from,
+                to,
+            };
+            simulate(engine, &network, &payments, count, json).await
+        }
         Command::Fund {
             network,
             node,

@@ -335,6 +335,7 @@ pub(crate) fn plan(text: &str) -> Result<Plan> {
     let spec = NetworkSpec {
         name: valid_name(&network.name, "polar"),
         mine_every: (network.auto_mine_mode > 0).then_some(network.auto_mine_mode),
+        payments: None,
         nodes,
     };
     spec.validate()?;

@@ -26,6 +26,7 @@ built with Rust and Tauri.
 - **Channels on the canvas.** Each has a connection of its own. Point at one for its balance, or right-click it to pay or close.
 - **Node operations.** Mine, fund, invoice, pay, and open or close channels, on any implementation.
 - **Automatic mining.** Get a new block every 30 seconds, every 5 minutes, or at any interval of your own.
+- **Automatic payments.** Let nodes pay each other at an interval, with random amounts, to give your software live traffic.
 - **Hold invoices.** Keep a payment waiting on an LND or Lightning Terminal node, then settle it or send it back.
 - **Payment routes.** See the way a payment went on the canvas, hop by hop, with amounts and fees.
 - **Failed payments.** See why a payment failed in plain words, and the channel where it stopped.
@@ -166,6 +167,26 @@ boltyard mine demo --every 30s          # or 5m, or 1h, until Ctrl+C
 
 Payments on hold end when enough blocks have passed, and short intervals get there sooner.
 
+### Automatic payments
+
+In the app, open **Payments** in the toolbar and choose who pays, who is paid, the amounts and the time between
+payments. Each payment is a real invoice between two random nodes of your choice. Channels light up when their
+balance moves, and settings can be changed at any time.
+
+- **Paid, skipped and failed** are counted. A payment is skipped if it cannot work right now, for example because
+  a channel has run dry or a node is stopped. Failed ones show why.
+- There is one payment at a time in each network, so this gives steady traffic, not a load test.
+- The settings are saved with the network. Payments pause while the network is stopped or the app is closed.
+
+The command line sends payments for as long as the command runs, and saves nothing:
+
+```bash
+boltyard simulate demo --every 1s --min 1000 --max 50000
+boltyard simulate demo --from alice --to bob --count 100 --json   # for CI
+```
+
+With `--count`, it stops after that many tries. It fails if any payment failed, or if none could be made.
+
 ### Templates
 
 A template is a ready-made network. Its nodes have money and open channels, and payments work as soon as it
@@ -277,6 +298,12 @@ Set `BOLTYARD_HOME` to use another folder. Changes apply the next time a node st
 name = "demo"
 mine_every = 30   # seconds, optional
 
+[payments]        # automatic payments, optional
+every = 5         # seconds
+min_sat = 1000
+max_sat = 50000
+from = ["alice"]  # every Lightning node if left out, and the same for `to`
+
 [[node]]
 name = "bitcoind"
 kind = "bitcoind"
@@ -387,7 +414,7 @@ Polar is mature and does more. Boltyard focuses on being small, quick and script
 | Control by AI agents | Through the command line | MCP server |
 | Node ports open to | This computer only | All network interfaces |
 | Export and import | Yes, also from Polar | Yes |
-| Payment simulations | No | Yes |
+| Payment simulations | Yes, one payment at a time | Yes |
 | Tested on | macOS | macOS, Linux, Windows |
 | Ready-made downloads | macOS on Apple silicon | macOS, Linux, Windows |
 
@@ -408,6 +435,8 @@ Polar is mature and does more. Boltyard focuses on being small, quick and script
   need a restart to keep the whole route.
 - **Payments that LND splits.** If some parts arrive and others fail, the ones that arrived are held for a
   minute, so it takes that long until the payment fails.
+- **Automatic payments.** They are part of a node's latest payments, so many of them push yours out of that list.
+  Payments that would have to be split over several channels are skipped.
 - **Core Lightning gRPC.** It needs client certificates, which the app does not show yet. REST works.
 - **Older Lightning Terminal.** Versions with an LND that does not know Bitcoin Core 31 yet, such as
   `v0.13.0-alpha`, stop at once. Pick an older Bitcoin Core for them, just as for that LND by itself.

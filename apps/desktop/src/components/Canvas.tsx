@@ -75,6 +75,8 @@ type ChannelEdgeType = Edge<
     flow?: Flow;
     faded: boolean;
     named: boolean;
+    /** Whether to show that a balance has changed. */
+    paying: boolean;
   },
   "channel"
 >;
@@ -219,8 +221,9 @@ const ChannelEdge = memo(
   ({ sourceX, sourceY, targetX, targetY, data, selected }: EdgeProps<ChannelEdgeType>) => {
     const { onSelect, onMenu } = useContext(Events);
     const [hovered, setHovered] = useState(false);
+    const [first] = useState(data?.link.channel.local_msat);
     if (!data) return null;
-    const { link, ends, rooms, label, flow, faded, named } = data;
+    const { link, ends, rooms, label, flow, faded, named, paying } = data;
     const { channel, from, to, opening } = link;
     const start = { x: edgeOf(sourceX, ends.from), y: sourceY };
     const end = { x: edgeOf(targetX, ends.to), y: targetY };
@@ -295,6 +298,19 @@ const ChannelEdge = memo(
               pointerEvents="none"
               {...dashes[channel.state]}
             />
+            {paying && channel.local_msat !== first && (
+              <path
+                // Drawn anew for every balance, which starts the animation again.
+                key={channel.local_msat}
+                d={path}
+                className="moved"
+                fill="none"
+                stroke="var(--ok)"
+                strokeWidth={4}
+                strokeLinecap="round"
+                pointerEvents="none"
+              />
+            )}
           </>
         )}
         {(open || named || flow || underway) && (
@@ -571,6 +587,7 @@ export function Canvas({
     if (names) setLayout((all) => ({ ...Object.fromEntries(placed), ...all }));
   }, [names, setLayout]);
 
+  const paying = !!network.payments;
   const edges = useMemo<ChannelEdgeType[]>(
     () =>
       channels.map((link) => {
@@ -597,10 +614,11 @@ export function Canvas({
             flow,
             named: amounts || attached,
             faded: route ? !flow : apart,
+            paying,
           },
         };
       }),
-    [channels, drawing, endsOf, amounts, selection, route],
+    [channels, drawing, endsOf, amounts, selection, route, paying],
   );
   // The panel that opens for a selection can cover it, so move the canvas just enough to show it.
   const picked = selection && `${selection.type}/${selection.id}`;

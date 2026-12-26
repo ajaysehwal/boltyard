@@ -219,6 +219,17 @@
   }
 }
 
+/* Lights a channel up once, when an automatic payment has moved its balance. */
+.moved {
+  opacity: 0;
+  animation: moved 900ms ease-out;
+}
+@keyframes moved {
+  from {
+    opacity: 1;
+  }
+}
+
 .accent-swatch {
   background: var(--accent);
 }
