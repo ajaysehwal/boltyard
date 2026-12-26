@@ -16,6 +16,7 @@ import {
   useState,
 } from "react";
 import { api, onEvent } from "./api";
+import type { Chain } from "./bindings/Chain";
 import type { NetworkState } from "./bindings/NetworkState";
 import type { NodeKind } from "./bindings/NodeKind";
 import type { PlannedChannel } from "./bindings/PlannedChannel";
@@ -79,6 +80,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     </ToastContext>
   );
 }
+
+/** The chain of the network on screen. */
+export const ChainContext = createContext<Chain>("regtest");
+/** Whether others make the blocks, so that everything takes its time and coins come from outside. */
+export const usePublicChain = () => useContext(ChainContext) !== "regtest";
 
 export const useNetworks = () =>
   useQuery({ queryKey: ["networks"], queryFn: api.list, refetchInterval: 5000 });
@@ -243,10 +249,16 @@ export function useOpenChannel() {
   const client = useQueryClient();
   const { pending, run } = useAction(
     (network: string, from: string, to: string, sats: number, _others: string[], _ends?: Ends) =>
-      api
-        .openChannel(network, from, to, sats)
-        .then((c) => ({ name: `${from} → ${to}`, outpoint: c.funding_outpoint })),
-    (channel) => `Channel ${channel.name} is ready`,
+      api.openChannel(network, from, to, sats).then((c) => ({
+        // A node elsewhere is given by its whole address.
+        name: `${from} → ${to.includes("@") ? `${to.slice(0, 8)}…` : to}`,
+        outpoint: c.funding_outpoint,
+        pending: c.state === "pending",
+      })),
+    ({ name, pending }) =>
+      pending
+        ? `Channel ${name} is on its way. It opens after a few blocks.`
+        : `Channel ${name} is ready`,
     OPEN_CHANNEL,
   );
   return {
@@ -261,19 +273,21 @@ export function useOpenChannel() {
 
 const CLOSE_CHANNEL = ["close-channel"];
 
-export const useCloseChannel = () =>
-  useAction(
+export const useCloseChannel = () => {
+  const isPublic = usePublicChain();
+  return useAction(
     (network: string, from: string, to: string, outpoint: string, force: boolean) =>
       api
         .closeChannel(network, from, outpoint, force)
         .then(() =>
           force
-            ? `Channel ${from} → ${to} is closing. Mine blocks to unlock the money of ${from}.`
+            ? `Channel ${from} → ${to} is closing. ${isPublic ? `The money of ${from} unlocks after some blocks.` : `Mine blocks to unlock the money of ${from}.`}`
             : `Channel ${from} → ${to} closed`,
         ),
     (message) => message,
     CLOSE_CHANNEL,
   );
+};
 
 /** The funding outputs of the channels being closed in a network, wherever that began. */
 export function useClosing(network: string): string[] {

@@ -15,5 +15,5 @@ pub use model::{
     WebInterface,
 };
 pub use network::{
-    AutoPay, NetworkSpec, NodeKind, NodeSpec, next_name, validate_name, validate_tag,
+    AutoPay, Chain, NetworkSpec, NodeKind, NodeSpec, next_name, validate_name, validate_tag,
 };

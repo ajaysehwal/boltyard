@@ -152,7 +152,7 @@ fn ensure_started(name: &str, status: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use boltyard_core::{NodeKind, NodeSpec};
+    use boltyard_core::{Chain, NodeKind, NodeSpec};
 
     use super::*;
 
@@ -162,6 +162,7 @@ mod tests {
         spec.args.push("--lnd.debuglevel=debug".into());
         let ctx = NodeContext {
             spec: &spec,
+            chain: Chain::Regtest,
             bitcoind_host: "bitcoind",
             tor: None,
         };

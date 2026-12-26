@@ -7,7 +7,7 @@ use std::{
     net::TcpListener,
 };
 
-use boltyard_core::{Error, NodeKind, Result};
+use boltyard_core::{Chain, Error, NodeKind, Result};
 use boltyard_engine::{Engine, MovedPort};
 
 const REST: u16 = 8080;
@@ -22,7 +22,7 @@ async fn nodes_get_familiar_ports_and_move_from_busy_ones() {
     for network in &networks {
         let nodes = [(NodeKind::Lnd, 2), (NodeKind::Cln, 1)];
         engine
-            .create(&engine.draft(network, &nodes).unwrap())
+            .create(&engine.draft(network, Chain::Regtest, &nodes).unwrap())
             .unwrap();
     }
 

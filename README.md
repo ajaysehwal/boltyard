@@ -11,7 +11,7 @@
 
 **Lightweight, fast Lightning networks for local development and testing.** Boltyard runs real Bitcoin
 Core, LND, Core Lightning and Lightning Terminal nodes in Docker on regtest, and controls them from a
-desktop app or a scriptable command line. It is a modern alternative to [Polar](https://github.com/jamaljsr/polar),
+desktop app or a scriptable command line. LDK Server nodes run on the public Mutinynet too. It is a modern alternative to [Polar](https://github.com/jamaljsr/polar),
 built with Rust and Tauri.
 
 <img alt="A network of three Lightning nodes and Bitcoin Core, next to the ways to connect to one of the nodes" src="docs/overview.webp">
@@ -38,6 +38,7 @@ built with Rust and Tauri.
 - **Templates.** Start with a ready-made network that has money and open channels, such as a shop with customers.
 - **Snapshots.** Save a whole network, with its channels and balances, and go back to it for every test.
 - **Export and import.** Move a whole network to another computer as one file, bring one over from Polar, or duplicate it.
+- **Mutinynet.** Run LDK Server nodes on a public test network, with their seed phrases and real peers.
 - **Persistent.** Wallets, channels and host ports survive restarts, renames and version changes.
 - **Clean exit.** Quitting the app shuts down every network and keeps its data.
 - **Scriptable.** Networks are TOML files, and every command can print JSON.
@@ -48,7 +49,7 @@ built with Rust and Tauri.
 | LND | Yes | Yes | P2P `9735`, REST `8080`, gRPC `10009` |
 | Core Lightning | Yes | Yes | P2P `9735`, REST `3010`, gRPC `9736` |
 | Lightning Terminal | Yes | Yes | The ports of LND, web `8443` (HTTPS) and `8444` (HTTP) |
-| LDK Server | On hold | Yes | |
+| LDK Server | On Mutinynet | Yes | P2P `9735`, gRPC `3536` |
 | LNDhub | Planned | Planned | |
 
 Each port is published on `127.0.0.1` under the same number, or the next free one: the first LND node
@@ -276,16 +277,37 @@ Stop the network in Polar, export it there, and import the `.polar.zip` file.
 - Certificates are new, so copy them again into apps that use them. Macaroons and runes stay the same.
 - Do not run the network in Polar and in Boltyard at the same time.
 
-<details>
-<summary>LDK Server</summary>
+### Mutinynet
 
-LDK Server has no published image. Build one before using `--ldk`:
+[Mutinynet](https://mutinynet.com) is a public test network with a new block every 30 seconds. Its coins are
+worth nothing, but its peers, fees and waiting times are real. A network runs either on regtest or on
+Mutinynet, from its creation on, and the two never touch each other:
 
 ```bash
-docker build -t boltyard/ldk-server:e355309 images/ldk-server
+boltyard new public --mutinynet --ldk 2
+boltyard up public
+boltyard address public alice           # send coins to it, for instance from faucet.mutinynet.com
+boltyard open public alice bob 100000   # or to any other node: <pubkey>@<host>:<port>
+boltyard status public                  # the channel is pending for a few blocks
+boltyard seed public alice              # 24 words
 ```
 
-</details>
+In the app, choose **Mutinynet** under **New network**. A node's **Info** tab shows its seed phrase, and
+**Deposit on-chain** an address and a button to the faucet.
+
+- Only LDK Server runs on it so far. It asks `mutinynet.com` for blocks, so there is no chain to download, and
+  a node uses about 6 MB of memory.
+- **`mutinynet.com` sees your IP address and the on-chain addresses of your nodes.** Nodes elsewhere that you
+  open channels to see your IP address too.
+- A seed phrase restores on-chain coins, but not channels. Deleting a node deletes its seed phrase.
+- Balances are up to two minutes behind, because LDK Server looks for new coins only that often.
+- Channels are not announced, because nobody outside can reach a node on your computer. Your nodes can still
+  pay anyone they find a route to, and be paid through the channels they have.
+- Nobody can mine or give coins away on demand, so mining, deposits from Boltyard, automatic payments, templates,
+  snapshots and copies stay on regtest.
+
+LDK Server has no published image, so Boltyard builds one from a pinned commit when it is first needed. That
+takes about 5 minutes, and only once.
 
 ## Configuration
 
@@ -296,6 +318,7 @@ Set `BOLTYARD_HOME` to use another folder. Changes apply the next time a node st
 
 ```toml
 name = "demo"
+# chain = "mutinynet"   # regtest if left out
 mine_every = 30   # seconds, optional
 
 [payments]        # automatic payments, optional
@@ -406,7 +429,8 @@ Polar is mature and does more. Boltyard focuses on being small, quick and script
 | Lightning Terminal | Yes | Yes |
 | Taproot Assets | In the terminal of a Lightning Terminal node | Yes |
 | Eclair | No | Yes |
-| LDK Server | Command line | No |
+| LDK Server | On Mutinynet, and on regtest in the command line | No |
+| Public test network | Mutinynet, with LDK Server | No |
 | Node images | Official, any published tag | Polar's own, a list per release, or custom |
 | Public address for a phone | Built in | No |
 | Tor for Lightning nodes | Built in | Not built in |

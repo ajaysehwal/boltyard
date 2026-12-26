@@ -26,7 +26,7 @@ import {
   Trash2,
   Unplug,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import type { ImportPlan } from "./bindings/ImportPlan";
 import type { NetworkSummary } from "./bindings/NetworkSummary";
@@ -67,14 +67,23 @@ import { Quitting } from "./components/Quitting";
 import { Settings } from "./components/Settings";
 import { SnapshotsDialog, type SnapshotsView } from "./components/Snapshots";
 import { Sidebar } from "./components/Sidebar";
-import { SetupBar } from "./components/Templates";
+import { FirstBuildNote, SetupBar } from "./components/Templates";
 import { DuplicateDialog, ExportDialog, ImportDialog } from "./components/Transfer";
 import { version } from "./changelog";
-import { type Ends, type Link, links, type Position, isOpen, withClosing } from "./graph";
+import {
+  type Ends,
+  type Link,
+  links,
+  type Position,
+  isOpen,
+  outsideLinks,
+  withClosing,
+} from "./graph";
 import { useRestoredLayouts } from "./layout";
 import { interval } from "./time";
 import { themes, usePreferences } from "./preferences";
 import {
+  ChainContext,
   useAction,
   useCopy,
   useEngineEvents,
@@ -170,35 +179,39 @@ export function App() {
   ];
 
   const menuNetwork = all.find((n) => n.name === menu?.network);
-  const menuGroups = ({ name, running }: NetworkSummary): MenuItem[][] => {
+  const menuGroups = ({ name, running, chain }: NetworkSummary): MenuItem[][] => {
     const busy = !!power.change(name);
+    const regtest = chain === "regtest";
     return [
       busy
         ? []
         : running
           ? [
-              mineItem(mineBlocks, (blocks) => mine.run([name, blocks])),
+              ...(regtest ? [mineItem(mineBlocks, (blocks) => mine.run([name, blocks]))] : []),
               { label: "Restart", icon: RotateCw, run: () => power.restart.run([name]) },
               { label: "Stop", icon: Square, tone: "danger", run: () => power.down.run([name]) },
             ]
           : [{ label: "Start", icon: Play, tone: "ok", run: () => power.up.run([name]) }],
-      [
-        ...(busy
-          ? []
-          : [
-              {
-                label: "Save snapshot…",
-                icon: Camera,
-                run: () => setSnapshots({ network: name, initial: "save" }),
-              },
-            ]),
-        {
-          label: "Snapshots…",
-          icon: History,
-          run: () => setSnapshots({ network: name, initial: "list" }),
-        },
-      ],
-      busy
+      // A saved channel state is out of date on a chain that goes on, and using it loses money.
+      !regtest
+        ? []
+        : [
+            ...(busy
+              ? []
+              : [
+                  {
+                    label: "Save snapshot…",
+                    icon: Camera,
+                    run: () => setSnapshots({ network: name, initial: "save" }),
+                  },
+                ]),
+            {
+              label: "Snapshots…",
+              icon: History,
+              run: () => setSnapshots({ network: name, initial: "list" }),
+            },
+          ],
+      busy || !regtest
         ? []
         : [
             { label: "Duplicate…", icon: CopyPlus, run: () => setDuplicating(name) },
@@ -325,7 +338,13 @@ export function App() {
         />
       )}
       {changelog && <ChangelogDialog onClose={() => setChangelog(false)} />}
-      {deleting && <DeleteDialog network={deleting} onClose={() => setDeleting(undefined)} />}
+      {deleting && (
+        <DeleteDialog
+          network={deleting}
+          chain={all.find((n) => n.name === deleting)?.chain}
+          onClose={() => setDeleting(undefined)}
+        />
+      )}
       {snapshots && <SnapshotsDialog {...snapshots} onClose={() => setSnapshots(undefined)} />}
       {menu && menuNetwork && (
         <Menu
@@ -396,7 +415,7 @@ function Workspace({
   const [selection, setSelection] = useState<Selection>();
   const [connecting, setConnecting] = useState<{ from: string; to: string; ends?: Ends }>();
   const [channelDialog, setChannelDialog] = useState<{ type: ChannelAction; link: Link }>();
-  const opening = useOpening(name);
+  const allOpening = useOpening(name);
   const closing = useClosing(name);
   const [{ mineBlocks, panelWidth }, update] = usePreferences();
   const [tray, setTray] = useState(false);
@@ -443,6 +462,8 @@ function Workspace({
     setSelection(target);
     if (target) setPaying(false);
   }, []);
+  const chain = network?.chain ?? "regtest";
+  const regtest = chain === "regtest";
 
   const nodes = network?.nodes ?? [];
   const running = nodes.some((n) => n.status !== "stopped");
@@ -470,6 +491,11 @@ function Workspace({
   const changing = change(name);
   const busy = !!changing;
   const layouts = useRestoredLayouts();
+  // The canvas has no place for nodes elsewhere.
+  const opening = useMemo(
+    () => (regtest ? allOpening : allOpening.filter((o) => !o.to.includes("@"))),
+    [allOpening, regtest],
+  );
   const node = selection?.type === "node" ? nodes.find((n) => n.name === selection.id) : undefined;
   const allLinks = network ? withClosing(links(network), closing) : [];
   const link =
@@ -480,7 +506,9 @@ function Workspace({
   );
   const route = running ? payments?.find((p) => p.payment_hash === shown) : undefined;
   const routes = { payments, route, onRoute: (r?: Route) => setShown(r?.payment_hash) };
-  const height = nodes.find((n) => n.kind === "bitcoind")?.block_height;
+  const height = regtest
+    ? nodes.find((n) => n.kind === "bitcoind")?.block_height
+    : Math.max(0, ...nodes.flatMap((n) => (n.status === "running" ? (n.block_height ?? []) : [])));
   const openDock = (type: DockTab["type"], node: string) => {
     const tab = { type, node };
     setDock(({ tabs }) => ({
@@ -645,7 +673,7 @@ function Workspace({
     ];
   };
   const payers = nodes.filter((n) => n.kind !== "bitcoind").map((n) => n.name);
-  const canAutoPay = running && payers.length > 1;
+  const canAutoPay = running && regtest && payers.length > 1;
   const showPaying = paying && canAutoPay;
   const nodeNames = nodes.map((n) => n.name).join(" ");
 
@@ -654,14 +682,14 @@ function Workspace({
       running
         ? { group: name, label: "Stop network", run: () => down.run([name]) }
         : { group: name, label: "Start network", run: () => up.run([name]) },
-      ...(running
+      ...(running && regtest
         ? [1, 6, 100].map((n) => ({
             group: name,
             label: `Mine ${n} block${n > 1 ? "s" : ""}`,
             run: () => mine.run([name, n]),
           }))
         : []),
-      ...(running
+      ...(running && regtest
         ? intervals
             .filter((seconds) => seconds !== mineEvery)
             .map((seconds) => ({
@@ -702,23 +730,28 @@ function Workspace({
             : []),
         ]),
       { group: name, label: "Add node", run: () => setTray(true) },
-      {
-        group: name,
-        label: "Save snapshot",
-        run: () => onSnapshots({ network: name, initial: "save" }),
-      },
-      {
-        group: name,
-        label: "Snapshots",
-        run: () => onSnapshots({ network: name, initial: "list" }),
-      },
-      { group: name, label: "Duplicate network", run: () => onDuplicate(name) },
-      { group: name, label: "Export network", run: () => onExport(name) },
+      ...(regtest
+        ? [
+            {
+              group: name,
+              label: "Save snapshot",
+              run: () => onSnapshots({ network: name, initial: "save" }),
+            },
+            {
+              group: name,
+              label: "Snapshots",
+              run: () => onSnapshots({ network: name, initial: "list" }),
+            },
+            { group: name, label: "Duplicate network", run: () => onDuplicate(name) },
+            { group: name, label: "Export network", run: () => onExport(name) },
+          ]
+        : []),
       { group: name, label: "Delete network", run: () => onDelete(name) },
     ]);
   }, [
     name,
     running,
+    regtest,
     nodeNames,
     mineEvery,
     canAutoPay,
@@ -737,273 +770,284 @@ function Workspace({
   ]);
 
   return (
-    <main className="flex min-w-0 flex-1 flex-col">
-      <Toolbar
-        title={name}
-        detail={
-          changing
-            ? changing[0]!.toUpperCase() + changing.slice(1)
-            : running
-              ? height
-                ? `Block ${sats(height)}`
-                : "Starting"
-              : "Stopped"
-        }
-      >
-        <Button
-          icon={Plus}
-          aria-expanded={tray}
-          className="aria-expanded:bg-hover"
-          disabled={busy}
-          onClick={() => setTray(!tray)}
+    <ChainContext value={chain}>
+      <main className="flex min-w-0 flex-1 flex-col">
+        <Toolbar
+          title={name}
+          detail={
+            changing
+              ? changing[0]!.toUpperCase() + changing.slice(1)
+              : running
+                ? height
+                  ? `${regtest ? "" : "Mutinynet · "}Block ${sats(height)}`
+                  : "Starting"
+                : "Stopped"
+          }
         >
-          Add node
-        </Button>
-        {running && (
-          <div className="flex">
-            <Button
-              icon={Pickaxe}
-              tone="bitcoin"
-              busy={mine.pending}
-              disabled={busy}
-              className="rounded-r-none"
-              onClick={() => mine.run([name, mineBlocks || 1])}
-            >
-              Mine {mineBlocks <= 1 ? "block" : `${sats(mineBlocks)} blocks`}
-            </Button>
-            <AutoMine
-              network={name}
-              every={mineEvery}
-              next={network?.next_block_at ?? null}
-              disabled={busy}
-            />
-          </div>
-        )}
-        {canAutoPay && (
-          <AutoPayButton
-            payments={network?.payments ?? null}
-            tally={network?.payment_tally ?? null}
-            open={paying}
+          <Button
+            icon={Plus}
+            aria-expanded={tray}
+            className="aria-expanded:bg-hover"
             disabled={busy}
-            onClick={() => setPaying(!paying)}
-          />
-        )}
-        {changing && !["starting", "stopping", "restarting"].includes(changing) ? (
-          <Button busy className="capitalize">
-            {changing}
+            onClick={() => setTray(!tray)}
+          >
+            Add node
           </Button>
-        ) : changing === "stopping" || (running && !busy) ? (
-          <Button icon={Square} tone="danger" busy={busy} onClick={() => down.run([name])}>
-            Stop
-          </Button>
-        ) : (
-          <Button icon={Play} tone="ok" busy={busy} onClick={() => up.run([name])}>
-            Start
-          </Button>
-        )}
-        <span aria-hidden className="mx-1 h-5 w-px bg-line" />
-        <IconButton
-          icon={RefreshCw}
-          label="Refresh (⌘R)"
-          aria-busy={refresh.pending}
-          className={refresh.pending ? "[&>svg]:animate-spin" : ""}
-          onClick={() => refresh.run()}
-        />
-        <IconButton icon={CommandIcon} label="Commands (⌘K)" onClick={onPalette} />
-        <IconButton
-          icon={Trash2}
-          label="Delete network"
-          disabled={busy}
-          onClick={() => onDelete(name)}
-        />
-      </Toolbar>
-      {problem && (
-        <p
-          role="status"
-          className="shrink-0 border-b border-line px-4 py-2 break-words text-warn select-text"
-        >
-          {problem}
-        </p>
-      )}
-      <NodeTray
-        open={tray}
-        onHover={setHovered}
-        onDrop={(kind, at) => dropped.run([kind, at])}
-        onPick={setAdding}
-        onClose={() => setTray(false)}
-      />
-      <div className="flex min-h-0 flex-1">
-        <div
-          className={`relative min-w-0 flex-1 ${hovered ? "after:pointer-events-none after:absolute after:inset-0 after:z-10 after:border-2 after:border-accent after:bg-accent/5" : ""}`}
-        >
-          {changing === "building" && <SetupBar network={name} />}
-          {route && <RouteBar route={route} onClose={() => setShown(undefined)} />}
-          {network && (
-            <Canvas
-              key={layouts}
-              ref={canvas}
-              network={network}
-              selection={selection}
-              route={route}
-              onSelect={select}
-              opening={opening}
-              closing={closing}
-              onConnect={(from, to, ends) => setConnecting({ from, to, ends })}
-              onMenu={openMenu}
+          {running && regtest && (
+            <div className="flex">
+              <Button
+                icon={Pickaxe}
+                tone="bitcoin"
+                busy={mine.pending}
+                disabled={busy}
+                className="rounded-r-none"
+                onClick={() => mine.run([name, mineBlocks || 1])}
+              >
+                Mine {mineBlocks <= 1 ? "block" : `${sats(mineBlocks)} blocks`}
+              </Button>
+              <AutoMine
+                network={name}
+                every={mineEvery}
+                next={network?.next_block_at ?? null}
+                disabled={busy}
+              />
+            </div>
+          )}
+          {canAutoPay && (
+            <AutoPayButton
+              payments={network?.payments ?? null}
+              tally={network?.payment_tally ?? null}
+              open={paying}
+              disabled={busy}
+              onClick={() => setPaying(!paying)}
             />
           )}
-        </div>
-        {(showPaying || node || link) && (
-          <aside
-            aria-label="Inspector"
-            style={{ width: panelWidth }}
-            className="@container relative flex shrink-0 flex-col border-l border-line bg-surface"
+          {changing && !["starting", "stopping", "restarting"].includes(changing) ? (
+            <Button busy className="capitalize">
+              {changing}
+            </Button>
+          ) : changing === "stopping" || (running && !busy) ? (
+            <Button icon={Square} tone="danger" busy={busy} onClick={() => down.run([name])}>
+              Stop
+            </Button>
+          ) : (
+            <Button icon={Play} tone="ok" busy={busy} onClick={() => up.run([name])}>
+              Start
+            </Button>
+          )}
+          <span aria-hidden className="mx-1 h-5 w-px bg-line" />
+          <IconButton
+            icon={RefreshCw}
+            label="Refresh (⌘R)"
+            aria-busy={refresh.pending}
+            className={refresh.pending ? "[&>svg]:animate-spin" : ""}
+            onClick={() => refresh.run()}
+          />
+          <IconButton icon={CommandIcon} label="Commands (⌘K)" onClick={onPalette} />
+          <IconButton
+            icon={Trash2}
+            label="Delete network"
+            disabled={busy}
+            onClick={() => onDelete(name)}
+          />
+        </Toolbar>
+        {problem && (
+          <p
+            role="status"
+            className="shrink-0 border-b border-line px-4 py-2 break-words text-warn select-text"
           >
-            <ResizeHandle
-              label="Resize panel"
-              edge="left"
-              size={panelWidth}
-              min={300}
-              max={720}
-              onResize={(size) => update({ panelWidth: size })}
-            />
-            {showPaying && (
-              <AutoPayPanel
-                network={name}
-                nodes={payers}
-                payments={network?.payments ?? null}
-                tally={network?.payment_tally ?? null}
-                onClose={() => setPaying(false)}
-              />
-            )}
-            {!showPaying && node && (
-              <NodeInspector
-                key={node.name}
-                network={name}
-                node={node}
-                peers={peersOf(node.name)}
-                tab={tab}
-                onTab={setTab}
-                links={allLinks.filter((l) => l.from === node.name || l.to === node.name)}
-                onChannel={(id) => select({ type: "channel", id })}
-                onPaid={setShown}
-                {...routes}
-                onDock={openDock}
-                onClose={() => setSelection(undefined)}
-              />
-            )}
-            {!showPaying && link && (
-              <ChannelInspector
-                link={link}
-                payable={canPay(link)}
-                closable={canClose(link)}
-                onAct={(type) => setChannelDialog({ type, link })}
-                {...routes}
-                onClose={() => setSelection(undefined)}
-              />
-            )}
-          </aside>
+            {problem}
+          </p>
         )}
-      </div>
-      {dock.tabs.length > 0 && (
-        <Dock
-          network={name}
-          nodes={nodes}
-          {...dock}
-          onActivate={(active) => setDock((d) => ({ ...d, active }))}
-          onClose={closeDock}
+        <NodeTray
+          chain={chain}
+          open={tray}
+          onHover={setHovered}
+          onDrop={(kind, at) => dropped.run([kind, at])}
+          onPick={setAdding}
+          onClose={() => setTray(false)}
         />
-      )}
-      {connecting && (
-        <OpenChannelDialog
-          network={name}
-          nodes={nodes}
-          from={connecting.from}
-          to={connecting.to}
-          ends={connecting.ends}
-          onClose={() => setConnecting(undefined)}
-        />
-      )}
-      {channelDialog?.type === "pay" && (
-        <PayPeerDialog
-          network={name}
-          link={channelDialog.link}
-          onPaid={setShown}
-          onClose={() => setChannelDialog(undefined)}
-        />
-      )}
-      {channelDialog?.type === "close" && (
-        <CloseChannelDialog
-          network={name}
-          link={channelDialog.link}
-          onClose={() => setChannelDialog(undefined)}
-        />
-      )}
-      {adding && (
-        <AddNodeDialog
-          network={name}
-          initial={adding}
-          running={running}
-          onClose={() => setAdding(undefined)}
-          onAdded={(node) => {
-            setAdding(undefined);
-            select({ type: "node", id: node });
-          }}
-        />
-      )}
-      {menu && (menuNode || menuLink) && (
-        <Menu
-          label={menuNode?.name ?? `Channel ${menuLink!.from} → ${menuLink!.to}`}
-          at={menu.at}
-          groups={menuNode ? menuGroups(menuNode) : channelMenu(menuLink!)}
-          onClose={() => setMenu(undefined)}
-        />
-      )}
-      {dialog?.type === "lnc" ? (
-        <LncDialog
-          network={name}
-          node={dialog.node}
-          builtIn={nodes.find((n) => n.name === dialog.node)?.capabilities?.lnc_built_in}
-          onClose={() => setDialog(undefined)}
-        />
-      ) : dialog?.type === "remove" ? (
-        <RemoveNodeDialog network={name} node={dialog.node} onClose={() => setDialog(undefined)} />
-      ) : dialog?.type === "rename" ? (
-        <RenameNodeDialog
-          network={name}
-          node={dialog.node}
-          running={nodes.some((n) => n.name === dialog.node && n.status !== "stopped")}
-          taken={nodes.map((n) => n.name)}
-          onClose={() => setDialog(undefined)}
-          onRename={(to) => canvas.current?.follow(dialog.node, to)}
-          onRenamed={(to) => {
-            canvas.current?.forget(dialog.node);
-            // Its terminals ended with the old container.
-            setDock(({ tabs, active }) => {
-              const rest = tabs.filter((t) => t.node !== dialog.node);
-              return { tabs: rest, active: active?.node === dialog.node ? rest.at(-1) : active };
-            });
-            setSelection((s) =>
-              s?.type === "node" && s.id === dialog.node ? { type: "node", id: to } : s,
-            );
-          }}
-        />
-      ) : (
-        dialog && (
-          <ActionDialog
-            key={dialog.type}
-            action={dialog.type}
+        <div className="flex min-h-0 flex-1">
+          <div
+            className={`relative min-w-0 flex-1 ${hovered ? "after:pointer-events-none after:absolute after:inset-0 after:z-10 after:border-2 after:border-accent after:bg-accent/5" : ""}`}
+          >
+            {changing === "building" && <SetupBar network={name} />}
+            {!regtest && changing === "starting" && <FirstBuildNote />}
+            {route && <RouteBar route={route} onClose={() => setShown(undefined)} />}
+            {network && (
+              <Canvas
+                key={layouts}
+                ref={canvas}
+                network={network}
+                selection={selection}
+                route={route}
+                onSelect={select}
+                opening={opening}
+                closing={closing}
+                onConnect={(from, to, ends) => setConnecting({ from, to, ends })}
+                onMenu={openMenu}
+              />
+            )}
+          </div>
+          {(showPaying || node || link) && (
+            <aside
+              aria-label="Inspector"
+              style={{ width: panelWidth }}
+              className="@container relative flex shrink-0 flex-col border-l border-line bg-surface"
+            >
+              <ResizeHandle
+                label="Resize panel"
+                edge="left"
+                size={panelWidth}
+                min={300}
+                max={720}
+                onResize={(size) => update({ panelWidth: size })}
+              />
+              {showPaying && (
+                <AutoPayPanel
+                  network={name}
+                  nodes={payers}
+                  payments={network?.payments ?? null}
+                  tally={network?.payment_tally ?? null}
+                  onClose={() => setPaying(false)}
+                />
+              )}
+              {!showPaying && node && (
+                <NodeInspector
+                  key={node.name}
+                  network={name}
+                  node={node}
+                  peers={peersOf(node.name)}
+                  tab={tab}
+                  onTab={setTab}
+                  links={allLinks.filter((l) => l.from === node.name || l.to === node.name)}
+                  outside={network ? outsideLinks(network, node.name) : []}
+                  onCloseChannel={(link) => setChannelDialog({ type: "close", link })}
+                  onChannel={(id) => select({ type: "channel", id })}
+                  onPaid={setShown}
+                  {...routes}
+                  onDock={openDock}
+                  onClose={() => setSelection(undefined)}
+                />
+              )}
+              {!showPaying && link && (
+                <ChannelInspector
+                  link={link}
+                  payable={canPay(link)}
+                  closable={canClose(link)}
+                  onAct={(type) => setChannelDialog({ type, link })}
+                  {...routes}
+                  onClose={() => setSelection(undefined)}
+                />
+              )}
+            </aside>
+          )}
+        </div>
+        {dock.tabs.length > 0 && (
+          <Dock
+            network={name}
+            nodes={nodes}
+            {...dock}
+            onActivate={(active) => setDock((d) => ({ ...d, active }))}
+            onClose={closeDock}
+          />
+        )}
+        {connecting && (
+          <OpenChannelDialog
+            network={name}
+            nodes={nodes}
+            from={connecting.from}
+            to={connecting.to}
+            ends={connecting.ends}
+            onClose={() => setConnecting(undefined)}
+          />
+        )}
+        {channelDialog?.type === "pay" && (
+          <PayPeerDialog
+            network={name}
+            link={channelDialog.link}
+            onPaid={setShown}
+            onClose={() => setChannelDialog(undefined)}
+          />
+        )}
+        {channelDialog?.type === "close" && (
+          <CloseChannelDialog
+            network={name}
+            link={channelDialog.link}
+            onClose={() => setChannelDialog(undefined)}
+          />
+        )}
+        {adding && (
+          <AddNodeDialog
+            network={name}
+            chain={chain}
+            initial={adding}
+            running={running}
+            onClose={() => setAdding(undefined)}
+            onAdded={(node) => {
+              setAdding(undefined);
+              select({ type: "node", id: node });
+            }}
+          />
+        )}
+        {menu && (menuNode || menuLink) && (
+          <Menu
+            label={menuNode?.name ?? `Channel ${menuLink!.from} → ${menuLink!.to}`}
+            at={menu.at}
+            groups={menuNode ? menuGroups(menuNode) : channelMenu(menuLink!)}
+            onClose={() => setMenu(undefined)}
+          />
+        )}
+        {dialog?.type === "lnc" ? (
+          <LncDialog
             network={name}
             node={dialog.node}
-            peers={peersOf(dialog.node)}
-            holds={
-              !!network?.nodes.find((n) => n.name === dialog.node)?.capabilities?.hold_invoices
-            }
-            onPaid={setShown}
+            builtIn={nodes.find((n) => n.name === dialog.node)?.capabilities?.lnc_built_in}
             onClose={() => setDialog(undefined)}
           />
-        )
-      )}
-    </main>
+        ) : dialog?.type === "remove" ? (
+          <RemoveNodeDialog
+            network={name}
+            node={dialog.node}
+            onClose={() => setDialog(undefined)}
+          />
+        ) : dialog?.type === "rename" ? (
+          <RenameNodeDialog
+            network={name}
+            node={dialog.node}
+            running={nodes.some((n) => n.name === dialog.node && n.status !== "stopped")}
+            taken={nodes.map((n) => n.name)}
+            onClose={() => setDialog(undefined)}
+            onRename={(to) => canvas.current?.follow(dialog.node, to)}
+            onRenamed={(to) => {
+              canvas.current?.forget(dialog.node);
+              // Its terminals ended with the old container.
+              setDock(({ tabs, active }) => {
+                const rest = tabs.filter((t) => t.node !== dialog.node);
+                return { tabs: rest, active: active?.node === dialog.node ? rest.at(-1) : active };
+              });
+              setSelection((s) =>
+                s?.type === "node" && s.id === dialog.node ? { type: "node", id: to } : s,
+              );
+            }}
+          />
+        ) : (
+          dialog && (
+            <ActionDialog
+              key={dialog.type}
+              action={dialog.type}
+              network={name}
+              node={dialog.node}
+              peers={peersOf(dialog.node)}
+              holds={
+                !!network?.nodes.find((n) => n.name === dialog.node)?.capabilities?.hold_invoices
+              }
+              onPaid={setShown}
+              onClose={() => setDialog(undefined)}
+            />
+          )
+        )}
+      </main>
+    </ChainContext>
   );
 }

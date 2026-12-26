@@ -8,14 +8,14 @@ import {
   Unplug,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { NodeState } from "../bindings/NodeState";
 import type { Route } from "../bindings/Route";
 import type { WebInterface } from "../bindings/WebInterface";
 import { flow, isOpen, type Link, touched } from "../graph";
 import { portName } from "../ports";
-import { useAction, useCredentials, useTor, useTunnel } from "../store";
+import { useAction, useCredentials, usePublicChain, useTor, useTunnel } from "../store";
 import {
   Amount,
   Button,
@@ -36,6 +36,7 @@ import { OpenHoldInvoices } from "./Hold";
 import { LightningNodeConnect } from "./Lnc";
 import { PaymentList } from "./Payments";
 import { QrToggle } from "./Qr";
+import { SeedPhrase } from "./Seed";
 import { TorIcon } from "./TorIcon";
 
 const tabs = ["info", "connect", "actions", "payments", "config"] as const;
@@ -57,6 +58,9 @@ interface InspectorProps extends NodeProps, RouteProps {
   /** Other Lightning nodes of the network. */
   peers: string[];
   links: Link[];
+  /** Its channels with nodes outside this network. */
+  outside: Link[];
+  onCloseChannel: (link: Link) => void;
   tab: InspectorTab;
   onTab: (tab: InspectorTab) => void;
   onChannel: (id: string) => void;
@@ -70,6 +74,8 @@ export function NodeInspector({
   node,
   peers,
   links,
+  outside,
+  onCloseChannel,
   tab: picked,
   onTab,
   onChannel,
@@ -109,7 +115,18 @@ export function NodeInspector({
             {node.error}
           </p>
         )}
-        {tab === "info" && <Info node={node} links={links} onChannel={onChannel} />}
+        {tab === "info" && (
+          <>
+            <Info node={node} links={links} onChannel={onChannel}>
+              {outside.length > 0 && (
+                <OutsideChannels links={outside} running={running} onClose={onCloseChannel} />
+              )}
+            </Info>
+            {node.capabilities?.seed_phrase && (
+              <SeedPhrase network={network} node={node.name} running={running} />
+            )}
+          </>
+        )}
         {tab === "config" && (
           <Config network={network} node={node.name} running={node.status !== "stopped"} />
         )}
@@ -143,7 +160,15 @@ export function NodeInspector({
   );
 }
 
-function Info({ node, links, onChannel }: Pick<InspectorProps, "node" | "links" | "onChannel">) {
+function Info({
+  node,
+  links,
+  onChannel,
+  children,
+}: Pick<InspectorProps, "node" | "links" | "onChannel"> & {
+  /** Shown after the channels. */
+  children?: ReactNode;
+}) {
   return (
     <>
       <Section title="Balance">
@@ -185,6 +210,7 @@ function Info({ node, links, onChannel }: Pick<InspectorProps, "node" | "links" 
           )}
         </Section>
       )}
+      {children}
       <Section title="Node">
         <Row label="Implementation">{kinds[node.kind].label}</Row>
         <Row label="Status">{node.status}</Row>
@@ -193,6 +219,45 @@ function Info({ node, links, onChannel }: Pick<InspectorProps, "node" | "links" 
         {node.info && <CopyRow label="Public key" value={node.info.pubkey} />}
       </Section>
     </>
+  );
+}
+
+/** The canvas has no place for these, because it only shows this network. */
+function OutsideChannels({
+  links,
+  running,
+  onClose,
+}: {
+  links: Link[];
+  running: boolean;
+  onClose: (link: Link) => void;
+}) {
+  return (
+    <Section title="Channels outside this network">
+      <ul className="flex flex-col gap-1">
+        {links.map((link) => (
+          <li key={link.id} className="flex h-8 items-center gap-2">
+            <span
+              title={link.channel.peer_pubkey}
+              className="flex-1 truncate font-mono text-[12px]"
+            >
+              {link.to}
+            </span>
+            <span className="text-muted tabular-nums">
+              {link.channel.state === "active"
+                ? `${sats(link.channel.local_msat / 1000)} / ${sats(link.channel.capacity_sat)}`
+                : link.channel.state}
+            </span>
+            <IconButton
+              icon={Unplug}
+              label={`Close channel with ${link.to}`}
+              disabled={!running || !isOpen(link.channel) || !link.channel.funding_outpoint}
+              onClick={() => onClose(link)}
+            />
+          </li>
+        ))}
+      </ul>
+    </Section>
   );
 }
 
@@ -402,6 +467,7 @@ export function ChannelInspector({
   onClose,
 }: ChannelProps) {
   const { channel, from, to } = link;
+  const isPublic = usePublicChain();
   const share = channel.capacity_sat ? channel.local_msat / 10 / channel.capacity_sat : 0;
   return (
     <div className="overflow-y-auto">
@@ -437,7 +503,13 @@ export function ChannelInspector({
         </div>
         {channel.state === "closing" && (
           <p className="text-muted">
-            It goes away once the money is back on-chain. Mine more blocks if it stays.
+            It goes away once the money is back on-chain.
+            {!isPublic && " Mine more blocks if it stays."}
+          </p>
+        )}
+        {isPublic && channel.state === "pending" && (
+          <p className="text-muted">
+            It opens after a few blocks. Mutinynet has one every 30 seconds.
           </p>
         )}
         {isOpen(channel) && !closable && (

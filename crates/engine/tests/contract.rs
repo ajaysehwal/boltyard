@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use boltyard_core::{ChannelState, NetworkSpec, NodeKind, NodeSpec};
+use boltyard_core::{Chain, ChannelState, NetworkSpec, NodeKind, NodeSpec};
 use boltyard_engine::{Engine, NodeState, NodeStatus};
 use futures_util::StreamExt;
 
@@ -29,6 +29,7 @@ async fn contract(name: &str, first: NodeKind, second: NodeKind) {
     engine
         .create(&NetworkSpec {
             name: network.clone(),
+            chain: Default::default(),
             mine_every: None,
             payments: None,
             nodes,
@@ -208,7 +209,7 @@ async fn overlap(
     network: &str,
     kinds: &[(NodeKind, usize)],
 ) -> boltyard_core::Result<()> {
-    engine.create(&engine.draft(network, kinds)?)?;
+    engine.create(&engine.draft(network, Chain::Regtest, kinds)?)?;
     engine.up(network).await?;
     engine.fund(network, "alice", 10_000_000).await?;
     engine.fund(network, "bob", 10_000_000).await?;
@@ -255,7 +256,7 @@ async fn nodes_can_be_added_configured_and_removed() {
 }
 
 async fn edit(engine: &Engine, network: &str) -> boltyard_core::Result<()> {
-    engine.create(&engine.draft(network, &[(NodeKind::Lnd, 1)])?)?;
+    engine.create(&engine.draft(network, Chain::Regtest, &[(NodeKind::Lnd, 1)])?)?;
     engine.up(network).await?;
     let bob = engine.draft_node(NodeKind::Cln, &["bitcoind".into(), "alice".into()])?;
     assert_eq!(bob.name, "bob");

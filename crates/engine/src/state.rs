@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use boltyard_adapters::default_version;
 use boltyard_core::{
-    AutoPay, Balance, Capabilities, Channel, NodeInfo, NodeKind, NodeSpec, WebInterface,
+    AutoPay, Balance, Capabilities, Chain, Channel, NodeInfo, NodeKind, NodeSpec, WebInterface,
 };
 use serde::Serialize;
 use ts_rs::TS;
@@ -53,6 +53,8 @@ impl From<&boltyard_runtime::MovedPort> for MovedPort {
 #[ts(export)]
 pub struct NetworkSummary {
     pub name: String,
+    /// Regtest if its file cannot be used.
+    pub chain: Chain,
     pub nodes: usize,
     pub running: usize,
     /// Why its file cannot be used. The network can do nothing until that is fixed.
@@ -63,6 +65,7 @@ pub struct NetworkSummary {
 #[ts(export)]
 pub struct NetworkState {
     pub name: String,
+    pub chain: Chain,
     /// Seconds between blocks that are mined automatically, if they are.
     pub mine_every: Option<u32>,
     /// When the next one comes, in milliseconds since 1970. Only known to the client that mines them.

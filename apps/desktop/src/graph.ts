@@ -50,6 +50,24 @@ export function links({ nodes }: NetworkState): Link[] {
   return result;
 }
 
+/** Enough of a public key to recognize it. */
+const shortKey = (pubkey: string) => `${pubkey.slice(0, 8)}…${pubkey.slice(-6)}`;
+
+/** A node's channels with nodes outside this network, whoever opened them, from its own side. */
+export function outsideLinks({ nodes }: NetworkState, name: string): Link[] {
+  const own = new Set(nodes.map((n) => n.info?.pubkey));
+  const channels = nodes.find((n) => n.name === name)?.channels ?? [];
+  return channels
+    .filter((c) => !own.has(c.peer_pubkey))
+    .map((channel, index) => ({
+      id: channel.funding_outpoint ?? channel.id,
+      from: name,
+      to: shortKey(channel.peer_pubkey),
+      channel,
+      index,
+    }));
+}
+
 export interface Opening {
   from: string;
   to: string;

@@ -402,7 +402,7 @@ impl Engine {
                 return Ok(None);
             }
             let read = answer(&node.name, async {
-                let connection = self.connect(&spec.name, node).await?;
+                let connection = self.connect(spec, node).await?;
                 tokio::try_join!(connection.info(), connection.channels())
             });
             Ok(read.await.ok().map(|(info, channels)| Party {

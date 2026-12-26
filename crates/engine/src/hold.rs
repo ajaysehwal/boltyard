@@ -95,7 +95,7 @@ impl Engine {
         });
         let find = holders.map(|n| async move {
             let look = async {
-                let node = self.connect(&spec.name, n).await?;
+                let node = self.connect(spec, n).await?;
                 let invoices = node.hold_invoices().await?;
                 Ok((node, invoices))
             };
