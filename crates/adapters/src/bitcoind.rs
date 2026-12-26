@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use boltyard_core::{ContainerSpec, Credential, Error, NodeAccess, NodeSpec, Result};
+use boltyard_core::{ContainerSpec, Credential, Error, NodeAccess, NodeSpec, Result, Startup};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -15,6 +15,43 @@ pub const RPC_PASSWORD: &str = "boltyard";
 
 const WALLET: &str = "boltyard";
 
+pub fn startup() -> Startup {
+    let mut options: Vec<String> = [
+        "-regtest",
+        "-server",
+        "-txindex",
+        "-rpcbind=0.0.0.0",
+        "-rpcallowip=0.0.0.0/0",
+        "-fallbackfee=0.00001",
+        // Every Lightning node keeps connections open, and the default of 16 runs out quickly.
+        "-rpcthreads=16",
+        "-rpcworkqueue=256",
+        "-rpcuser={{rpcUser}}",
+        "-rpcpassword={{rpcPass}}",
+    ]
+    .map(String::from)
+    .into();
+    options.extend([
+        format!("-zmqpubrawblock=tcp://0.0.0.0:{ZMQ_BLOCK_PORT}"),
+        format!("-zmqpubrawtx=tcp://0.0.0.0:{ZMQ_TX_PORT}"),
+    ]);
+    let required = [
+        ("-regtest", ""),
+        ("-server", ""),
+        ("-rpcbind", ""),
+        ("-rpcallowip", ""),
+        ("-rpcuser", RPC_USER),
+        ("-rpcpassword", RPC_PASSWORD),
+        ("-zmqpubrawblock", ":28334"),
+        ("-zmqpubrawtx", ":28335"),
+    ];
+    Startup {
+        program: "bitcoind",
+        options,
+        required: required.map(|(o, end)| (o.into(), end)).into(),
+    }
+}
+
 /// The miner and faucet of a network.
 pub struct Bitcoind {
     name: String,
@@ -23,34 +60,17 @@ pub struct Bitcoind {
 }
 
 impl Bitcoind {
-    pub fn container(spec: &NodeSpec) -> ContainerSpec {
-        let mut cmd: Vec<String> = [
-            "-regtest",
-            "-server",
-            "-txindex",
-            "-rpcbind=0.0.0.0",
-            "-rpcallowip=0.0.0.0/0",
-            "-fallbackfee=0.00001",
-            // Every Lightning node keeps connections open, and the default of 16 runs out quickly.
-            "-rpcthreads=16",
-            "-rpcworkqueue=256",
-        ]
-        .map(String::from)
-        .into();
-        cmd.extend([
-            format!("-rpcuser={RPC_USER}"),
-            format!("-rpcpassword={RPC_PASSWORD}"),
-            format!("-zmqpubrawblock=tcp://0.0.0.0:{ZMQ_BLOCK_PORT}"),
-            format!("-zmqpubrawtx=tcp://0.0.0.0:{ZMQ_TX_PORT}"),
-        ]);
+    /// Fails if the node has a startup command that cannot work.
+    pub fn container(spec: &NodeSpec) -> Result<ContainerSpec> {
+        let mut cmd = crate::options(spec, &spec.name)?;
         cmd.extend(spec.args.iter().cloned());
-        ContainerSpec {
+        Ok(ContainerSpec {
             image: crate::image(spec),
             cmd,
             env: BTreeMap::clone(&spec.env),
             ports: vec![RPC_PORT, ZMQ_BLOCK_PORT, ZMQ_TX_PORT],
             data_dir: "/home/bitcoin/.bitcoin".into(),
-        }
+        })
     }
 
     pub fn credentials() -> Vec<Credential> {

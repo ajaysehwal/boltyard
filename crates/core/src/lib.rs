@@ -2,11 +2,13 @@
 //!
 //! This crate knows nothing about Docker, HTTP or any UI, so everything else can depend on it.
 
+mod command;
 mod driver;
 mod error;
 mod model;
 mod network;
 
+pub use command::Startup;
 pub use driver::{ContainerSpec, Driver, LightningNode, NodeAccess, NodeContext, TorAccess};
 pub use error::{Error, Result};
 pub use model::{

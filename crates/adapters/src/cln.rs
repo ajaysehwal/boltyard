@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use boltyard_core::{
     Balance, Capabilities, Channel, ChannelState, ContainerSpec, Credential, Driver, Error,
     FailedHop, Failure, FailureReason, Forward, Hop, Invoice, LightningNode, NodeAccess,
-    NodeContext, NodeInfo, Outcome, Payment, Result, SentPayment,
+    NodeContext, NodeInfo, Outcome, Payment, Result, SentPayment, Startup,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -43,13 +43,8 @@ impl Driver for Cln {
         }
     }
 
-    fn container(&self, ctx: &NodeContext<'_>) -> ContainerSpec {
-        let NodeContext {
-            spec,
-            bitcoind_host,
-            tor,
-        } = ctx;
-        let mut cmd: Vec<String> = [
+    fn startup(&self) -> Startup {
+        let mut options: Vec<String> = [
             // The defaults poll for blocks every 30 seconds and batch gossip for minutes.
             "--developer",
             "--dev-bitcoind-poll=1",
@@ -60,20 +55,43 @@ impl Driver for Cln {
             "--force-feerates=7000",
             "--clnrest-host=0.0.0.0",
             "--grpc-host=0.0.0.0",
+            "--alias={{name}}",
         ]
         .map(String::from)
         .into();
-        cmd.extend([
-            format!("--alias={}", spec.name),
+        options.extend([
             format!("--clnrest-port={REST_PORT}"),
             format!("--grpc-port={GRPC_PORT}"),
-            format!("--bitcoin-rpcconnect={bitcoind_host}"),
+            "--bitcoin-rpcconnect={{backendName}}".into(),
             format!("--bitcoin-rpcport={}", bitcoind::RPC_PORT),
-            format!("--bitcoin-rpcuser={}", bitcoind::RPC_USER),
-            format!("--bitcoin-rpcpassword={}", bitcoind::RPC_PASSWORD),
+            "--bitcoin-rpcuser={{rpcUser}}".into(),
+            "--bitcoin-rpcpassword={{rpcPass}}".into(),
+            format!("--addr=0.0.0.0:{P2P_PORT}"),
         ]);
-        match tor {
-            Some(tor) => cmd.extend([
+        let required = [
+            ("--clnrest-host", ""),
+            ("--clnrest-port", "3010"),
+            ("--grpc-host", ""),
+            ("--grpc-port", "9736"),
+            ("--bitcoin-rpcconnect", ""),
+            ("--bitcoin-rpcuser", bitcoind::RPC_USER),
+            ("--bitcoin-rpcpassword", bitcoind::RPC_PASSWORD),
+            ("--addr", ":9735"),
+        ];
+        Startup {
+            program: "lightningd",
+            options,
+            required: required.map(|(o, end)| (o.into(), end)).into(),
+        }
+    }
+
+    fn container(&self, ctx: &NodeContext<'_>) -> Result<ContainerSpec> {
+        let spec = ctx.spec;
+        let mut cmd = crate::options(spec, ctx.bitcoind_host)?;
+        if let Some(tor) = ctx.tor {
+            // It announces its onion address instead.
+            cmd.retain(|option| !option.starts_with("--addr="));
+            cmd.extend([
                 format!("--bind-addr=0.0.0.0:{P2P_PORT}"),
                 format!("--proxy={}:{}", tor.host, tor.socks_port),
                 format!("--tor-service-password={}", tor.password),
@@ -82,28 +100,38 @@ impl Driver for Cln {
                     "--addr=statictor:{}:{}/torport={P2P_PORT}",
                     tor.host, tor.control_port
                 ),
-            ]),
-            None => cmd.push(format!("--addr=0.0.0.0:{P2P_PORT}")),
+            ]);
         }
         cmd.extend(spec.args.iter().cloned());
         let mut env = spec.env.clone();
         env.insert("LIGHTNINGD_NETWORK".into(), "regtest".into());
-        ContainerSpec {
+        Ok(ContainerSpec {
             image: crate::image(spec),
             cmd,
             env,
             ports: vec![P2P_PORT, REST_PORT, GRPC_PORT],
             data_dir: DATA_DIR.into(),
-        }
+        })
     }
 
     async fn connect(&self, name: &str, access: &dyn NodeAccess) -> Result<Arc<dyn LightningNode>> {
         let starting = |e| Error::unreachable(name, e);
-        let cert = access.read_file(CERT_PATH).await.map_err(starting)?;
+        let files = async {
+            let cert = access.read_file(CERT_PATH).await?;
+            Ok((cert, rune(access).await?))
+        };
+        let (cert, rune) = match files.await {
+            Ok(files) => files,
+            Err(error) => {
+                // Fails when the container has stopped by now, which is what this is for.
+                let _ = access.exec(&["sh", "-c", GIVE_UP]).await;
+                return Err(starting(error));
+            }
+        };
         let node = ClnNode {
             name: name.into(),
             url: format!("https://127.0.0.1:{}", access.host_port(REST_PORT)?),
-            rune: rune(access).await.map_err(starting)?,
+            rune,
             http: http::pinned_client(name, &cert).map_err(starting)?,
         };
         node.info().await.map_err(starting)?;
@@ -135,6 +163,19 @@ impl Driver for Cln {
         Ok((link, Credential::new("Rune", rune)))
     }
 }
+
+/// Stops the container if CLN has exited.
+///
+/// When its data exists already, the image waits for CLN to start, even if that refused its
+/// configuration and will never do so. Without the wait, the image stops by itself.
+const GIVE_UP: &str = r#"
+runs() { grep -qsx "$1" /proc/[0-9]*/comm; }
+gone() { runs inotifywait && ! runs lightningd; }
+gone && sleep 0.5 && gone || exit 0
+for process in /proc/[0-9]*; do
+  if grep -qsx inotifywait "$process/comm"; then kill "${process#/proc/}"; fi
+done
+"#;
 
 /// CLN's API token. Reuses an unrestricted one, so reconnecting does not pile up new ones.
 async fn rune(access: &dyn NodeAccess) -> Result<String> {

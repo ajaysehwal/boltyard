@@ -10,6 +10,7 @@ import type { NetworkSpec } from "./bindings/NetworkSpec";
 import type { NetworkState } from "./bindings/NetworkState";
 import type { NewLncSession } from "./bindings/NewLncSession";
 import type { NodeKind } from "./bindings/NodeKind";
+import type { NodeSpec } from "./bindings/NodeSpec";
 import type { PlannedChannel } from "./bindings/PlannedChannel";
 import type { SetupProgress } from "./bindings/SetupProgress";
 import type { Route } from "./bindings/Route";
@@ -35,6 +36,109 @@ const macaroon = {
 };
 const walletLink = (host: string) =>
   `lndconnect://${host}?macaroon=AgEDbG5kAvgBAwoQ${base64("macaroon", 180)}`;
+
+const commands: Record<NodeKind, string> = {
+  bitcoind: `bitcoind
+  -regtest
+  -server
+  -txindex
+  -rpcbind=0.0.0.0
+  -rpcallowip=0.0.0.0/0
+  -fallbackfee=0.00001
+  -rpcthreads=16
+  -rpcworkqueue=256
+  -rpcuser={{rpcUser}}
+  -rpcpassword={{rpcPass}}
+  -zmqpubrawblock=tcp://0.0.0.0:28334
+  -zmqpubrawtx=tcp://0.0.0.0:28335
+`,
+  lnd: `lnd
+  --bitcoin.regtest
+  --bitcoin.node=bitcoind
+  --noseedbackup
+  --accept-keysend
+  --debuglevel=info
+  --trickledelay=500
+  --keep-failed-payment-attempts
+  --nobootstrap
+  --alias={{name}}
+  --tlsextradomain={{name}}
+  --listen=0.0.0.0:9735
+  --rpclisten=0.0.0.0:10009
+  --restlisten=0.0.0.0:8080
+  --bitcoind.rpchost={{backendName}}:18443
+  --bitcoind.rpcuser={{rpcUser}}
+  --bitcoind.rpcpass={{rpcPass}}
+  --bitcoind.zmqpubrawblock=tcp://{{backendName}}:28334
+  --bitcoind.zmqpubrawtx=tcp://{{backendName}}:28335
+  --externalip={{name}}:9735
+`,
+  cln: `lightningd
+  --developer
+  --dev-bitcoind-poll=1
+  --dev-fast-gossip
+  --dev-fast-reconnect
+  --force-feerates=7000
+  --clnrest-host=0.0.0.0
+  --grpc-host=0.0.0.0
+  --alias={{name}}
+  --clnrest-port=3010
+  --grpc-port=9736
+  --bitcoin-rpcconnect={{backendName}}
+  --bitcoin-rpcport=18443
+  --bitcoin-rpcuser={{rpcUser}}
+  --bitcoin-rpcpassword={{rpcPass}}
+  --addr=0.0.0.0:9735
+`,
+  litd: `litd
+  --network=regtest
+  --lnd-mode=integrated
+  --taproot-assets-mode=integrated
+  --loop-mode=disable
+  --pool-mode=disable
+  --autopilot.disable
+  --faraday.faradaydir=/root/.lnd/faraday
+  --taproot-assets.tapddir=/root/.lnd/tapd
+  --lit-dir=/root/.lnd/lit
+  --httpslisten=0.0.0.0:8443
+  --insecure-httplisten=0.0.0.0:8444
+  --uipassword=boltyard
+  --lnd.bitcoin.regtest
+  --lnd.bitcoin.node=bitcoind
+  --lnd.noseedbackup
+  --lnd.accept-keysend
+  --lnd.debuglevel=info
+  --lnd.trickledelay=500
+  --lnd.keep-failed-payment-attempts
+  --lnd.nobootstrap
+  --lnd.alias={{name}}
+  --lnd.tlsextradomain={{name}}
+  --lnd.listen=0.0.0.0:9735
+  --lnd.rpclisten=0.0.0.0:10009
+  --lnd.restlisten=0.0.0.0:8080
+  --lnd.bitcoind.rpchost={{backendName}}:18443
+  --lnd.bitcoind.rpcuser={{rpcUser}}
+  --lnd.bitcoind.rpcpass={{rpcPass}}
+  --lnd.bitcoind.zmqpubrawblock=tcp://{{backendName}}:28334
+  --lnd.bitcoind.zmqpubrawtx=tcp://{{backendName}}:28335
+  --lnd.externalip={{name}}:9735
+`,
+  "ldk-server": `ldk-server
+  --node-network=regtest
+  --node-alias={{name}}
+  --node-anchor-per-channel-reserve-sats=0
+  --log-to-file=false
+  --node-listening-addresses=0.0.0.0:9735
+  --node-announcement-addresses={{name}}:9735
+  --node-grpc-service-address=0.0.0.0:3536
+  --bitcoind-rpc-address={{backendName}}:18443
+  --bitcoind-rpc-user={{rpcUser}}
+  --bitcoind-rpc-password={{rpcPass}}
+  --storage-dir-path=/data
+`,
+};
+/** Commands of nodes that do not use the one of Boltyard. */
+const changedCommands = new Map<string, string>();
 
 const versions: Record<NodeKind, string> = {
   bitcoind: "31.3",
@@ -590,6 +694,7 @@ mockIPC(
       name,
       kind,
       version: versions[kind],
+      ...(changedCommands.has(name) && { command: changedCommands.get(name) }),
       tor: false,
       lnc: false,
       args: [],
@@ -679,6 +784,16 @@ mockIPC(
           "grace",
         kind,
       );
+    }
+    if (cmd === "default_command") return commands[(args as { kind: NodeKind }).kind];
+    if (cmd === "configure_node") {
+      const { name, kind, command = "" } = (args as { node: NodeSpec }).node;
+      const missing = ["--noseedbackup", "--restlisten"].find((o) => !command.includes(o));
+      if (kind === "lnd" && missing)
+        throw `the command of ${name} needs \`${missing}\`, or Boltyard cannot use the node`;
+      if (command === commands[kind]) changedCommands.delete(name);
+      else changedCommands.set(name, command);
+      return null;
     }
     if (cmd === "spec") return { name: "demo", node: nodes.map((n) => spec(n.name, n.kind)) };
     if (cmd === "images")

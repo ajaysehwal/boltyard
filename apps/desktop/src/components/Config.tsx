@@ -3,18 +3,11 @@ import { useState } from "react";
 import { api } from "../api";
 import type { NodeSpec } from "../bindings/NodeSpec";
 import { formatEnv, formatLines, parseEnv, parseLines } from "../config";
-import { useAction, useSpec } from "../store";
+import { useAction, useDefaultCommand, useSpec } from "../store";
 import { Button, kinds, Section, TextArea } from "../ui";
 import { RemoveNodeDialog } from "./Dialogs";
+import { StartupCommand } from "./StartupCommand";
 import { VersionDialog } from "./VersionDialog";
-
-const examples: Record<NodeSpec["kind"], string> = {
-  bitcoind: "-blockmaxweight=1000000",
-  lnd: "--debuglevel=debug",
-  cln: "--log-level=debug",
-  litd: "--lnd.debuglevel=debug",
-  "ldk-server": "--node-alias=custom",
-};
 
 export function Config({
   network,
@@ -26,25 +19,66 @@ export function Config({
   running: boolean;
 }) {
   const spec = useSpec(network).data?.node.find((n) => n.name === node);
-  // Remounting on a new saved value resets the form to what is really on disk.
-  return spec ? (
-    <Editor key={JSON.stringify(spec)} network={network} spec={spec} running={running} />
+  return spec ? <Loaded key={node} network={network} spec={spec} running={running} /> : null;
+}
+
+interface LoadedProps {
+  network: string;
+  spec: NodeSpec;
+  running: boolean;
+}
+
+function Loaded(props: LoadedProps) {
+  const original = useDefaultCommand(props.spec.kind).data;
+  const [problem, setProblem] = useState<string>();
+  // Remounting on a new saved value resets the form to what is really on disk. The problem stays,
+  // because a node can refuse what was just saved.
+  return original ? (
+    <Editor
+      key={JSON.stringify(props.spec)}
+      {...props}
+      original={original}
+      problem={problem}
+      onProblem={setProblem}
+    />
   ) : null;
 }
 
-function Editor({ network, spec, running }: { network: string; spec: NodeSpec; running: boolean }) {
+function Editor({
+  network,
+  spec,
+  running,
+  original,
+  problem,
+  onProblem,
+}: LoadedProps & {
+  original: string;
+  problem?: string;
+  onProblem: (problem?: string) => void;
+}) {
   const [version, setVersion] = useState(spec.version ?? "");
+  const saved = spec.command ?? original;
+  const [command, setCommand] = useState(saved);
   const [args, setArgs] = useState(formatLines(spec.args));
   const [env, setEnv] = useState(formatEnv(spec.env));
   const [picking, setPicking] = useState(false);
   const [removing, setRemoving] = useState(false);
+  // One that refused its last command has stopped, and is meant to run.
+  const starts = running || !!problem;
   const save = useAction(async (node: NodeSpec) => {
-    await api.configureNode(network, node);
-    if (running) await api.startNode(network, node.name);
+    onProblem();
+    try {
+      await api.configureNode(network, node);
+      if (starts) await api.startNode(network, node.name);
+    } catch (error) {
+      onProblem(String(error));
+      throw error;
+    }
   }, `${spec.name} updated`);
   const parsed = parseEnv(env);
   const changed =
     version !== (spec.version ?? "") ||
+    command !== saved ||
     args !== formatLines(spec.args) ||
     env !== formatEnv(spec.env);
   return (
@@ -54,7 +88,13 @@ function Editor({ network, spec, running }: { network: string; spec: NodeSpec; r
         onSubmit={(e) => {
           e.preventDefault();
           save.run([
-            { ...spec, ...(version && { version }), args: parseLines(args), env: parsed.env },
+            {
+              ...spec,
+              ...(version && { version }),
+              command,
+              args: parseLines(args),
+              env: parsed.env,
+            },
           ]);
         }}
       >
@@ -74,13 +114,32 @@ function Editor({ network, spec, running }: { network: string; spec: NodeSpec; r
               </Button>
             )}
           </div>
-          <TextArea
-            label="Extra arguments"
-            hint={`Passed to ${kinds[spec.kind].label} at startup, one per line.`}
-            placeholder={examples[spec.kind]}
-            value={args}
-            onChange={setArgs}
+          <StartupCommand
+            node={spec.name}
+            original={original}
+            problem={problem}
+            value={command}
+            onChange={setCommand}
           />
+          {(spec.tor || spec.lnc) && (
+            <p className="text-muted">
+              Boltyard adds the options for{" "}
+              {spec.tor && spec.lnc
+                ? "Tor and Lightning Node Connect"
+                : spec.tor
+                  ? "Tor"
+                  : "Lightning Node Connect"}{" "}
+              to this command.
+            </p>
+          )}
+          {!!spec.args?.length && (
+            <TextArea
+              label="Extra arguments"
+              hint={`Added to the command of ${kinds[spec.kind].label}, one per line.`}
+              value={args}
+              onChange={setArgs}
+            />
+          )}
           <TextArea
             label="Environment variables"
             hint="One per line."
@@ -90,7 +149,7 @@ function Editor({ network, spec, running }: { network: string; spec: NodeSpec; r
             onChange={setEnv}
           />
           <Button type="submit" variant="primary" busy={save.pending} disabled={!changed}>
-            {running ? "Save and restart node" : "Save"}
+            {running ? "Save and restart node" : starts ? "Save and start node" : "Save"}
           </Button>
           <p className="text-muted">
             The node keeps its data. An older version may refuse to open data written by a newer

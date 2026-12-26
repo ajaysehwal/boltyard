@@ -388,7 +388,7 @@ impl Engine {
             };
             let container = match new.kind.is_lightning() {
                 true => lightning_container(new, &restored.bitcoind()?.name)?,
-                false => Bitcoind::container(new),
+                false => Bitcoind::container(new)?,
             };
             self.runtime
                 .replace_data(network, &new.name, new.volume(), &container)

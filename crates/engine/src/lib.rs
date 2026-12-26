@@ -29,7 +29,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use boltyard_adapters::{Bitcoind, LIT_DIR, P2P_PORT, cli, driver, image, litcli};
+use boltyard_adapters::{Bitcoind, LIT_DIR, P2P_PORT, cli, driver, image, litcli, startup};
 use boltyard_core::{
     Channel, ChannelState, ContainerSpec, Credential, Driver, Error, Invoice, LightningNode,
     NetworkSpec, NodeAccess, NodeContext, NodeKind, NodeSpec, Payment, Result, WebInterface,
@@ -149,13 +149,22 @@ fn lightning_driver(spec: &NodeSpec) -> Result<&'static dyn Driver> {
         .ok_or_else(|| Error::invalid(format!("`{}` is not a Lightning node", spec.name)))
 }
 
+/// Fails if a node has a startup command that cannot work.
+fn check_command(node: &NodeSpec, bitcoind_host: &str) -> Result<()> {
+    match node.kind.is_lightning() {
+        true => lightning_container(node, bitcoind_host),
+        false => Bitcoind::container(node),
+    }
+    .map(drop)
+}
+
 fn lightning_container(node: &NodeSpec, bitcoind_host: &str) -> Result<ContainerSpec> {
     let tor_host = Helper::Tor.host(&node.name);
-    Ok(lightning_driver(node)?.container(&NodeContext {
+    lightning_driver(node)?.container(&NodeContext {
         spec: node,
         bitcoind_host,
         tor: node.tor.then(|| tor::access(&tor_host)),
-    }))
+    })
 }
 
 /// The port of the API that can be used from outside this computer.
@@ -338,17 +347,28 @@ impl Engine {
             let current = spec.node(&node.name)?;
             // Not a setting: pointing it elsewhere would lose the node's wallet.
             node.volume = current.volume.clone();
+            // One that is not changed gets better with new versions of Boltyard.
+            node.command = node.command.take().filter(|command| {
+                let command = command.trim();
+                !command.is_empty() && command != startup(node.kind).text().trim()
+            });
             if current.kind != node.kind {
                 return Err(Error::invalid(format!(
                     "`{}` cannot become another implementation, because its data would not fit",
                     node.name
                 )));
             }
+            check_command(&node, &spec.bitcoind()?.name)?;
             for existing in spec.nodes.iter_mut().filter(|n| n.name == node.name) {
                 *existing = node.clone();
             }
             Ok(())
         })
+    }
+
+    /// The command that nodes of this kind start with, unless they have their own.
+    pub fn default_command(&self, kind: NodeKind) -> String {
+        startup(kind).text()
     }
 
     pub fn set_node_version(&self, network: &str, node: &str, version: &str) -> Result<()> {
@@ -558,6 +578,10 @@ impl Engine {
     /// Starts bitcoind and the given Lightning nodes, and waits until they and their channels work.
     async fn start(&self, spec: &NetworkSpec, nodes: &[&NodeSpec]) -> Result<()> {
         let network = &spec.name;
+        for node in [spec.bitcoind()?].iter().chain(nodes) {
+            // Before anything stops.
+            check_command(node, &spec.bitcoind()?.name)?;
+        }
         self.check_copies(network).await?;
         self.runtime.ensure_network(network).await?;
         if nodes.iter().any(|n| n.tor) {
@@ -573,7 +597,7 @@ impl Engine {
 
         let bitcoind = spec.bitcoind()?;
         self.emit(network, &bitcoind.name, NodeStatus::Starting);
-        let container = Bitcoind::container(bitcoind);
+        let container = Bitcoind::container(bitcoind)?;
         let started = self
             .runtime
             .start_node(network, &bitcoind.name, bitcoind.volume(), &container)

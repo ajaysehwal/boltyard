@@ -137,7 +137,7 @@ export function ConfirmButton({ onDismiss, ...props }: ButtonProps & { onDismiss
   );
 }
 
-const control =
+export const control =
   "h-8 w-full rounded-md border border-line-strong bg-canvas px-3 select-text placeholder:text-muted/70 focus:border-accent focus:outline-none";
 
 interface FieldProps extends ComponentProps<"input"> {
@@ -221,7 +221,7 @@ interface TextAreaProps {
   label: string;
   hint: string;
   value: string;
-  placeholder: string;
+  placeholder?: string;
   problem?: string;
   onChange: (value: string) => void;
 }
