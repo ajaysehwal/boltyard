@@ -19,6 +19,10 @@ const REST_PORT: u16 = 3010;
 const GRPC_PORT: u16 = 9736;
 const DATA_DIR: &str = "/root/.lightning";
 const CERT_PATH: &str = "/root/.lightning/regtest/server.pem";
+/// Signed the certificates of both APIs. They are valid for `localhost`, but not for `127.0.0.1`.
+const CA_PATH: &str = "/root/.lightning/regtest/ca.pem";
+const CLIENT_CERT_PATH: &str = "/root/.lightning/regtest/client.pem";
+const CLIENT_KEY_PATH: &str = "/root/.lightning/regtest/client-key.pem";
 const PAYMENT_TIMEOUT_SECS: u32 = 60;
 /// Where failed payments are kept in the node's own database, because CLN forgets why they failed,
 /// and forgets those that never left the node altogether.
@@ -107,11 +111,16 @@ impl Driver for Cln {
     }
 
     async fn credentials(&self, access: &dyn NodeAccess) -> Result<Vec<Credential>> {
-        let cert = access.read_file(CERT_PATH).await?;
-        Ok(vec![
-            Credential::new("Rune", rune(access).await?),
-            Credential::new("TLS certificate", String::from_utf8_lossy(&cert).trim()),
-        ])
+        let mut credentials = vec![Credential::new("Rune (REST)", rune(access).await?)];
+        for (label, path) in [
+            ("CA certificate (REST and gRPC)", CA_PATH),
+            ("Client certificate (gRPC)", CLIENT_CERT_PATH),
+            ("Client key (gRPC)", CLIENT_KEY_PATH),
+        ] {
+            let pem = access.read_file(path).await?;
+            credentials.push(Credential::new(label, String::from_utf8_lossy(&pem).trim()));
+        }
+        Ok(credentials)
     }
 
     async fn wallet_link(
