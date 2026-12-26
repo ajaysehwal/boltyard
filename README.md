@@ -350,10 +350,33 @@ args = ["--debuglevel=debug"]
 | `kind` | `bitcoind`, `lnd`, `cln`, `litd` or `ldk-server` |
 | `version` | Tag of the official image |
 | `image` | Full image name, to run a build of your own instead |
-| `args` | Arguments added to the node's command line |
+| `command` | The node's whole startup command, if it has its own |
+| `args` | Arguments added to that command |
 | `env` | Environment variables |
 | `tor` | Whether the node uses Tor. Not for `bitcoind` and `ldk-server` |
 | `lnc` | Whether apps can use Lightning Node Connect. LND only, because it is always on in Lightning Terminal |
+
+### Startup commands
+
+The **Config** tab of a node shows the whole command it starts with. Change any option, delete its line to turn
+it off, or add more.
+
+<img alt="The Config tab of alice with its startup command, one option per line" src="docs/startup-command.webp">
+
+The same from a terminal:
+
+```bash
+boltyard command demo alice                    # print the command
+boltyard command demo alice --from lnd.txt     # use the one in this file
+boltyard command demo alice --reset
+```
+
+- `{{name}}` stands for the node, `{{backendName}}` for Bitcoin Core, and `{{rpcUser}}` and `{{rpcPass}}` for its
+  login. Polar uses the same names, so LND commands can be copied from there.
+- Quote values with spaces, such as `--alias="my node"`. Lines that start with `#` are left out.
+- Boltyard refuses a command without the ports and logins it needs to use the node. When the node itself refuses
+  one, Boltyard shows its message. Wallets and channels stay.
+- A node with its own command does not get later changes to Boltyard's defaults, until you reset it.
 
 ## Remote access
 
