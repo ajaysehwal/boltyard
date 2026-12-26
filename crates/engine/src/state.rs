@@ -1,9 +1,13 @@
 use std::collections::BTreeMap;
 
 use boltyard_adapters::default_version;
-use boltyard_core::{Balance, Capabilities, Channel, NodeInfo, NodeKind, NodeSpec, WebInterface};
+use boltyard_core::{
+    AutoPay, Balance, Capabilities, Channel, NodeInfo, NodeKind, NodeSpec, WebInterface,
+};
 use serde::Serialize;
 use ts_rs::TS;
+
+use crate::AutoPayTally;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "lowercase")]
@@ -64,6 +68,10 @@ pub struct NetworkState {
     /// When the next one comes, in milliseconds since 1970. Only known to the client that mines them.
     #[ts(type = "number | null")]
     pub next_block_at: Option<u64>,
+    /// Payments that are made automatically, if there are any.
+    pub payments: Option<AutoPay>,
+    /// How they went so far. Only known to the client that makes them.
+    pub payment_tally: Option<AutoPayTally>,
     pub nodes: Vec<NodeState>,
 }
 

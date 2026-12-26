@@ -79,6 +79,7 @@ async fn in_network(
         .create(&NetworkSpec {
             name: network.clone(),
             mine_every: None,
+            payments: None,
             nodes: specs,
         })
         .unwrap();

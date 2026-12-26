@@ -125,6 +125,7 @@ mod tests {
         let spec = NetworkSpec {
             name: "demo".into(),
             mine_every: None,
+            payments: None,
             nodes,
         };
 

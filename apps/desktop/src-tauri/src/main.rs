@@ -12,7 +12,7 @@ use std::{
 };
 
 use boltyard_core::{
-    Channel, Credential, HoldInvoice, Invoice, NetworkSpec, NodeKind, NodeSpec, Payment,
+    AutoPay, Channel, Credential, HoldInvoice, Invoice, NetworkSpec, NodeKind, NodeSpec, Payment,
 };
 use boltyard_engine::{
     DOWNLOADS, Engine, Exported, ImageSettings, ImportPlan, Imported, LncSession, NetworkState,
@@ -57,6 +57,8 @@ impl App {
             let engine = Arc::new(Engine::new(&default_home()?).await?);
             let miner = engine.clone();
             tauri::async_runtime::spawn(async move { miner.auto_mine().await });
+            let payer = engine.clone();
+            tauri::async_runtime::spawn(async move { payer.auto_pay().await });
             let mut events = engine.subscribe();
             let handle = handle.clone();
             tauri::async_runtime::spawn(async move {
@@ -720,6 +722,19 @@ async fn set_auto_mine(
 }
 
 #[tauri::command]
+async fn set_auto_pay(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    payments: Option<AutoPay>,
+) -> CommandResult<()> {
+    app.engine(&handle)
+        .await?
+        .set_auto_pay(&network, payments)
+        .map_err(message)
+}
+
+#[tauri::command]
 async fn fund(
     app: State<'_, App>,
     handle: AppHandle,
@@ -1052,6 +1067,7 @@ fn main() {
             remove,
             mine,
             set_auto_mine,
+            set_auto_pay,
             fund,
             open_channel,
             close_channel,

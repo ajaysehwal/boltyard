@@ -1,5 +1,6 @@
 import { Channel as Stream, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import type { AutoPay } from "./bindings/AutoPay";
 import type { Channel } from "./bindings/Channel";
 import type { Credential } from "./bindings/Credential";
 import type { Event } from "./bindings/Event";
@@ -66,6 +67,9 @@ export const api = {
   /** Mines a block again and again, `every` so many seconds, or stops with `null`. */
   setAutoMine: (network: string, every: number | null) =>
     invoke<void>("set_auto_mine", { network, every }),
+  /** Sends payments between random nodes while the app is open, or stops with `null`. */
+  setAutoPay: (network: string, payments: AutoPay | null) =>
+    invoke<void>("set_auto_pay", { network, payments }),
   fund: (network: string, node: string, sats: number) =>
     invoke<void>("fund", { network, node, sats }),
   openChannel: (network: string, from: string, to: string, sats: number) =>

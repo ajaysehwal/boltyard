@@ -27,6 +27,7 @@ async fn lightning_terminal_routes_and_keeps_its_data() {
     let spec = NetworkSpec {
         name: network.clone(),
         mine_every: None,
+        payments: None,
         nodes,
     };
     engine.create(&spec).unwrap();

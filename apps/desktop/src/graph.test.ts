@@ -63,6 +63,8 @@ test("each channel is listed once, from its opener", () => {
     name: "n",
     mine_every: null,
     next_block_at: null,
+    payments: null,
+    payment_tally: null,
     nodes: [
       node("a", [channel("1", "pk-b", true), channel("2", "pk-b", false)]),
       node("b", [channel("1", "pk-a", false), channel("2", "pk-a", true)]),
@@ -80,6 +82,8 @@ test("channels to nodes outside the network are skipped", () => {
       name: "n",
       mine_every: null,
       next_block_at: null,
+      payments: null,
+      payment_tally: null,
       nodes: [node("a", [channel("1", "pk-x", true)])],
     }),
   ).toEqual([]);
@@ -90,6 +94,8 @@ test("a payment flows through its own channels only, in its own direction", () =
     name: "n",
     mine_every: null,
     next_block_at: null,
+    payments: null,
+    payment_tally: null,
     nodes: [
       node("a", [channel("1", "pk-b", true)]),
       node("b", []),
@@ -239,7 +245,17 @@ test("default positions never overlap", () => {
   nodes.push({ ...node("btc", []), kind: "bitcoind" });
   const spots = nodes.map((n) =>
     JSON.stringify(
-      defaultPosition({ name: "n", mine_every: null, next_block_at: null, nodes }, n.name),
+      defaultPosition(
+        {
+          name: "n",
+          mine_every: null,
+          next_block_at: null,
+          payments: null,
+          payment_tally: null,
+          nodes,
+        },
+        n.name,
+      ),
     ),
   );
   expect(new Set(spots).size).toBe(spots.length);
@@ -290,6 +306,8 @@ const network = (pairs: [string, string][], alone: string[] = []): NetworkState 
     name: "n",
     mine_every: null,
     next_block_at: null,
+    payments: null,
+    payment_tally: null,
     nodes: [...nodes, { ...node("btc", []), kind: "bitcoind" }],
   };
 };

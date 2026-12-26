@@ -14,4 +14,6 @@ pub use model::{
     Forward, HoldInvoice, HoldStatus, Hop, Invoice, NodeInfo, Outcome, Payment, SentPayment,
     WebInterface,
 };
-pub use network::{NetworkSpec, NodeKind, NodeSpec, next_name, validate_name, validate_tag};
+pub use network::{
+    AutoPay, NetworkSpec, NodeKind, NodeSpec, next_name, validate_name, validate_tag,
+};

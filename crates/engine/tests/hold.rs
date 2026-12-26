@@ -25,6 +25,7 @@ async fn held_payments_can_be_settled_and_canceled() {
     let spec = NetworkSpec {
         name: network.clone(),
         mine_every: None,
+        payments: None,
         nodes: nodes.map(|(n, kind)| NodeSpec::new(n, kind)).into(),
     };
     engine.create(&spec).unwrap();

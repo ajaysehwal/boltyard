@@ -39,6 +39,7 @@ import {
   actionNames,
   actions as nodeActions,
 } from "./components/Actions";
+import { AutoPayButton, AutoPayPanel, useAutoPay } from "./components/AutoPay";
 import { AutoMine, intervals, useAutoMine } from "./components/AutoMine";
 import { Canvas, type CanvasHandle, type Selection } from "./components/Canvas";
 import { CloseChannelDialog, OpenChannelDialog, PayPeerDialog } from "./components/Channels";
@@ -434,6 +435,14 @@ function Workspace({
   const mine = useAction(api.mine, (height) => `Mined to height ${height}`);
   const autoMine = useAutoMine();
   const mineEvery = network?.mine_every ?? null;
+  const autoPay = useAutoPay();
+  const autoPaying = !!network?.payments;
+  /** Whether the panel shows automatic payments, instead of what is selected. */
+  const [paying, setPaying] = useState(false);
+  const select = useCallback((target?: Selection) => {
+    setSelection(target);
+    if (target) setPaying(false);
+  }, []);
 
   const nodes = network?.nodes ?? [];
   const running = nodes.some((n) => n.status !== "stopped");
@@ -506,7 +515,7 @@ function Workspace({
       {
         label: "Show details",
         icon: Info,
-        run: () => setSelection({ type: "channel", id: link.id }),
+        run: () => select({ type: "channel", id: link.id }),
       },
       ...(link.channel.funding_outpoint
         ? [
@@ -555,7 +564,7 @@ function Workspace({
     const lightning = kind !== "bitcoind";
     const show = (tab: InspectorTab) => {
       setTab(tab);
-      setSelection({ type: "node", id: node });
+      select({ type: "node", id: node });
     };
     return [
       status !== "running"
@@ -635,6 +644,9 @@ function Workspace({
         : [],
     ];
   };
+  const payers = nodes.filter((n) => n.kind !== "bitcoind").map((n) => n.name);
+  const canAutoPay = running && payers.length > 1;
+  const showPaying = paying && canAutoPay;
   const nodeNames = nodes.map((n) => n.name).join(" ");
 
   useEffect(() => {
@@ -667,11 +679,23 @@ function Workspace({
             },
           ]
         : []),
+      ...(canAutoPay
+        ? [{ group: name, label: "Automatic payments", run: () => setPaying(true) }]
+        : []),
+      ...(running && autoPaying
+        ? [
+            {
+              group: name,
+              label: "Stop automatic payments",
+              run: () => autoPay.run([name, null]),
+            },
+          ]
+        : []),
       ...nodeNames
         .split(" ")
         .filter(Boolean)
         .flatMap((n) => [
-          { group: name, label: `Inspect ${n}`, run: () => setSelection({ type: "node", id: n }) },
+          { group: name, label: `Inspect ${n}`, run: () => select({ type: "node", id: n }) },
           { group: name, label: `Logs of ${n}`, run: () => openDock("logs", n) },
           ...(running
             ? [{ group: name, label: `Terminal in ${n}`, run: () => openDock("terminal", n) }]
@@ -697,6 +721,10 @@ function Workspace({
     running,
     nodeNames,
     mineEvery,
+    canAutoPay,
+    autoPaying,
+    autoPay,
+    select,
     onActions,
     onDelete,
     onSnapshots,
@@ -750,6 +778,15 @@ function Workspace({
               disabled={busy}
             />
           </div>
+        )}
+        {canAutoPay && (
+          <AutoPayButton
+            payments={network?.payments ?? null}
+            tally={network?.payment_tally ?? null}
+            open={paying}
+            disabled={busy}
+            onClick={() => setPaying(!paying)}
+          />
         )}
         {changing && !["starting", "stopping", "restarting"].includes(changing) ? (
           <Button busy className="capitalize">
@@ -808,7 +845,7 @@ function Workspace({
               network={network}
               selection={selection}
               route={route}
-              onSelect={setSelection}
+              onSelect={select}
               opening={opening}
               closing={closing}
               onConnect={(from, to, ends) => setConnecting({ from, to, ends })}
@@ -816,7 +853,7 @@ function Workspace({
             />
           )}
         </div>
-        {(node || link) && (
+        {(showPaying || node || link) && (
           <aside
             aria-label="Inspector"
             style={{ width: panelWidth }}
@@ -830,7 +867,16 @@ function Workspace({
               max={720}
               onResize={(size) => update({ panelWidth: size })}
             />
-            {node && (
+            {showPaying && (
+              <AutoPayPanel
+                network={name}
+                nodes={payers}
+                payments={network?.payments ?? null}
+                tally={network?.payment_tally ?? null}
+                onClose={() => setPaying(false)}
+              />
+            )}
+            {!showPaying && node && (
               <NodeInspector
                 key={node.name}
                 network={name}
@@ -839,14 +885,14 @@ function Workspace({
                 tab={tab}
                 onTab={setTab}
                 links={allLinks.filter((l) => l.from === node.name || l.to === node.name)}
-                onChannel={(id) => setSelection({ type: "channel", id })}
+                onChannel={(id) => select({ type: "channel", id })}
                 onPaid={setShown}
                 {...routes}
                 onDock={openDock}
                 onClose={() => setSelection(undefined)}
               />
             )}
-            {link && (
+            {!showPaying && link && (
               <ChannelInspector
                 link={link}
                 payable={canPay(link)}
@@ -901,7 +947,7 @@ function Workspace({
           onClose={() => setAdding(undefined)}
           onAdded={(node) => {
             setAdding(undefined);
-            setSelection({ type: "node", id: node });
+            select({ type: "node", id: node });
           }}
         />
       )}

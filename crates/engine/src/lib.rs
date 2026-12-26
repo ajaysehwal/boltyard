@@ -3,6 +3,7 @@
 //! The CLI and the desktop app are both thin layers over [`Engine`].
 
 mod automine;
+mod autopay;
 mod export;
 mod hold;
 mod import;
@@ -44,6 +45,7 @@ use tokio::{
     time::{Instant, sleep, timeout, timeout_at},
 };
 
+pub use autopay::{AutoPayOutcome, AutoPayTally, AutoPayment};
 pub use export::Exported;
 pub use import::{ImportNote, ImportPlan, ImportSource, Imported, ImportedNode, NoteKind};
 pub use lnc::{LncAccess, LncSession, LncStatus, MAILBOX as LNC_MAILBOX, NewLncSession};
@@ -96,6 +98,9 @@ pub struct Engine {
     auto_mine_schedule: std::sync::Mutex<automine::Schedule>,
     /// Wakes [`Engine::auto_mine`] up when an interval was changed.
     auto_mine_changed: Notify,
+    auto_payments: std::sync::Mutex<autopay::Payments>,
+    /// Wakes [`Engine::auto_pay`] up when the settings of a network were changed.
+    auto_pay_changed: Notify,
     shutting_down: watch::Sender<bool>,
 }
 
@@ -233,6 +238,8 @@ impl Engine {
             opening: Mutex::default(),
             auto_mine_schedule: std::sync::Mutex::default(),
             auto_mine_changed: Notify::new(),
+            auto_payments: std::sync::Mutex::default(),
+            auto_pay_changed: Notify::new(),
             shutting_down: watch::Sender::new(false),
         })
     }
@@ -368,7 +375,7 @@ impl Engine {
             .await
             .remove(&(network.into(), node.into()));
         self.store.update(network, |spec| {
-            spec.nodes.retain(|n| n.name != node);
+            spec.remove(node);
             Ok(())
         })?;
         self.memory.forget(network, node);
@@ -1279,6 +1286,8 @@ impl Engine {
             name: spec.name,
             mine_every: spec.mine_every,
             next_block_at: self.next_block_at(network),
+            payments: spec.payments,
+            payment_tally: self.auto_pay_tally(network),
             nodes,
         })
     }

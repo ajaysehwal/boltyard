@@ -26,8 +26,11 @@ impl NodeKind {
     }
 }
 
-/// How many seconds can pass between blocks that are mined automatically.
-const MINE_EVERY: RangeInclusive<u32> = 1..=24 * 60 * 60;
+/// How many seconds can pass between blocks, or payments, that are made automatically.
+const EVERY: RangeInclusive<u32> = 1..=24 * 60 * 60;
+
+/// 21 million bitcoin.
+const ALL_SATS: u64 = 2_100_000_000_000_000;
 
 /// The desired state of a network. Its TOML form is meant to be committed and shared.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -39,8 +42,31 @@ pub struct NetworkSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub mine_every: Option<u32>,
+    /// Payments that are made automatically while the app is open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub payments: Option<AutoPay>,
     #[serde(rename = "node")]
     pub nodes: Vec<NodeSpec>,
+}
+
+/// Payments between random nodes, with a random amount.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct AutoPay {
+    /// Seconds between payments.
+    pub every: u32,
+    #[ts(type = "number")]
+    pub min_sat: u64,
+    #[ts(type = "number")]
+    pub max_sat: u64,
+    /// Names of the nodes that pay. Every Lightning node if empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub from: Vec<String>,
+    /// Names of the nodes that are paid. Every Lightning node if empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub to: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -115,6 +141,7 @@ impl NetworkSpec {
         Self {
             name: name.into(),
             mine_every: None,
+            payments: None,
             nodes,
         }
     }
@@ -132,10 +159,13 @@ impl NetworkSpec {
 
     pub fn validate(&self) -> Result<()> {
         validate_name(&self.name)?;
-        if self.mine_every.is_some_and(|s| !MINE_EVERY.contains(&s)) {
+        if self.mine_every.is_some_and(|s| !EVERY.contains(&s)) {
             return Err(Error::invalid(
                 "the time between blocks must be between 1 second and 24 hours",
             ));
+        }
+        if let Some(payments) = &self.payments {
+            self.validate_payments(payments)?;
         }
         let mut seen = HashSet::new();
         let mut volumes = HashSet::new();
@@ -189,6 +219,73 @@ impl NetworkSpec {
         }
     }
 
+    /// Whether these payments can be made between nodes of this network.
+    pub fn validate_payments(&self, payments: &AutoPay) -> Result<()> {
+        if !EVERY.contains(&payments.every) {
+            return Err(Error::invalid(
+                "the time between payments must be between 1 second and 24 hours",
+            ));
+        }
+        if payments.min_sat == 0 || payments.min_sat > payments.max_sat {
+            return Err(Error::invalid(
+                "the smallest payment must be at least 1 sat and no more than the largest",
+            ));
+        }
+        if payments.max_sat > ALL_SATS {
+            return Err(Error::invalid("there are not that many bitcoin"));
+        }
+        for name in payments.from.iter().chain(&payments.to) {
+            if !self.node(name)?.kind.is_lightning() {
+                return Err(Error::invalid(format!("`{name}` is not a Lightning node")));
+            }
+        }
+        if self.pairs(payments).is_empty() {
+            return Err(Error::invalid(
+                "automatic payments need a node that pays and another one that is paid",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Every sender with every receiver.
+    pub fn pairs(&self, payments: &AutoPay) -> Vec<(&str, &str)> {
+        let chosen = |names: &[String]| {
+            self.lightning_nodes()
+                .map(|n| n.name.as_str())
+                .filter(|name| names.is_empty() || names.iter().any(|n| n == name))
+                .collect::<Vec<_>>()
+        };
+        let receivers = chosen(&payments.to);
+        chosen(&payments.from)
+            .into_iter()
+            .flat_map(|from| receivers.iter().map(move |to| (from, *to)))
+            .filter(|(from, to)| from != to)
+            .collect()
+    }
+
+    /// Removes a node. Automatic payments that were only for this node are turned off, instead of
+    /// going to the others.
+    pub fn remove(&mut self, name: &str) {
+        self.nodes.retain(|n| n.name != name);
+        let Some(payments) = &mut self.payments else {
+            return;
+        };
+        let mut emptied = false;
+        for names in [&mut payments.from, &mut payments.to] {
+            let chosen = !names.is_empty();
+            names.retain(|n| n != name);
+            emptied |= chosen && names.is_empty();
+        }
+        if emptied
+            || self
+                .payments
+                .as_ref()
+                .is_some_and(|p| self.pairs(p).is_empty())
+        {
+            self.payments = None;
+        }
+    }
+
     /// Adds a node. It gets a volume of its own even if a renamed node still uses this name's.
     pub fn add(&mut self, mut node: NodeSpec) -> Result<()> {
         let used = |volume: &str| self.nodes.iter().any(|n| n.volume() == volume);
@@ -211,6 +308,10 @@ impl NetworkSpec {
             let volume = node.volume().to_owned();
             node.name = to.into();
             node.volume = (volume != to).then_some(volume);
+        }
+        if let Some(payments) = &mut renamed.payments {
+            let names = payments.from.iter_mut().chain(&mut payments.to);
+            names.filter(|n| *n == from).for_each(|n| *n = to.into());
         }
         renamed.validate()?;
         *self = renamed;
@@ -301,8 +402,78 @@ mod tests {
         NetworkSpec {
             name: "demo".into(),
             mine_every: None,
+            payments: None,
             nodes,
         }
+    }
+
+    fn payments(from: &[&str], to: &[&str]) -> AutoPay {
+        let names = |names: &[&str]| names.iter().map(|&n| n.into()).collect();
+        AutoPay {
+            every: 5,
+            min_sat: 1,
+            max_sat: 10,
+            from: names(from),
+            to: names(to),
+        }
+    }
+
+    #[test]
+    fn payments_go_between_the_chosen_nodes() {
+        let mut spec = NetworkSpec::generate("demo", &[(NodeKind::Lnd, 3)]);
+        assert_eq!(spec.pairs(&payments(&[], &[])).len(), 6);
+        let chosen = payments(&["alice", "bob"], &["bob"]);
+        assert_eq!(spec.pairs(&chosen), [("alice", "bob")]);
+        for (valid, payments) in [
+            (true, chosen.clone()),
+            (false, payments(&["bob"], &["bob"])),
+            (false, payments(&["dave"], &[])),
+            (false, payments(&["bitcoind"], &[])),
+            (
+                false,
+                AutoPay {
+                    every: 0,
+                    ..payments(&[], &[])
+                },
+            ),
+            (
+                false,
+                AutoPay {
+                    min_sat: 0,
+                    ..payments(&[], &[])
+                },
+            ),
+            (
+                false,
+                AutoPay {
+                    min_sat: 11,
+                    ..payments(&[], &[])
+                },
+            ),
+            (
+                false,
+                AutoPay {
+                    max_sat: u64::MAX,
+                    ..payments(&[], &[])
+                },
+            ),
+        ] {
+            assert_eq!(
+                spec.validate_payments(&payments).is_ok(),
+                valid,
+                "{payments:?}"
+            );
+        }
+
+        spec.payments = Some(chosen);
+        spec.rename("alice", "shop").unwrap();
+        assert_eq!(spec.payments.as_ref().unwrap().from, ["shop", "bob"]);
+        spec.remove("carol");
+        assert!(spec.payments.is_some());
+        // Nobody is left to be paid, which must not come to mean everybody.
+        spec.remove("bob");
+        assert_eq!(spec.payments, None);
+        spec.validate().unwrap();
     }
 
     #[test]
@@ -313,7 +484,9 @@ mod tests {
         lnd.args.push("--debuglevel=debug".into());
         lnd.env.insert("A".into(), "b".into());
         let mut spec = spec(vec![NodeSpec::new("bitcoind", NodeKind::Bitcoind), lnd]);
+        spec.nodes.push(NodeSpec::new("bob", NodeKind::Cln));
         spec.mine_every = Some(30);
+        spec.payments = Some(payments(&["alice"], &[]));
         assert_eq!(
             NetworkSpec::from_toml(&spec.to_toml().unwrap()).unwrap(),
             spec
