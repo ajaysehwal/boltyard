@@ -8,8 +8,8 @@ use rustls::{
     pki_types::{CertificateDer, ServerName, UnixTime},
 };
 
-/// Longer than anything a node is asked to do, such as a payment that runs into its own timeout, so
-/// that only a node that hangs reaches it.
+/// Longer than anything a node is asked to do, so that only a node that hangs reaches it. Payments
+/// through LND can take longer, and set their own.
 const CALL_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// Accepts exactly one certificate, the one read out of the node's own container.

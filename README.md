@@ -485,8 +485,8 @@ Polar is mature and does more. Boltyard focuses on being small, quick and script
   it. For those made by other software, and for BOLT 12 offers, only what the nodes on the way report is
   shown. LND and Lightning Terminal nodes that have been running since before an update to this version
   need a restart to keep the whole route.
-- **Payments that LND splits.** If some parts arrive and others fail, the ones that arrived are held for a
-  minute, so it takes that long until the payment fails.
+- **Payments that LND splits.** If some parts arrive and others fail, the receiver holds the ones that arrived
+  for two minutes, so it takes that long until the payment fails.
 - **Automatic payments.** They are part of a node's latest payments, so many of them push yours out of that list.
 - **Statistics.** LND reports payments it passed on up to 15 seconds later, so **Routed** and **Earned** follow
   behind. LDK Server does not report its payments yet. If a node sends thousands of payments within seconds,

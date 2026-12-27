@@ -3,7 +3,7 @@
 //!
 //! Needs Docker: `cargo test -p boltyard-engine --test routes -- --ignored`
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use boltyard_core::{Error, NetworkSpec, NodeKind, NodeSpec, Result};
 use boltyard_engine::{Engine, Route};
@@ -62,6 +62,18 @@ async fn failures_at_a_core_lightning_node_are_explained() {
         ("carol", NodeKind::Cln),
     ];
     in_network("failures-cln", &nodes, fail).await;
+}
+
+/// Takes over two minutes, because that is how long LND holds the parts that arrived.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker"]
+async fn split_payments_that_arrive_in_part_fail_with_the_reason() {
+    let nodes = [
+        ("alice", NodeKind::Lnd),
+        ("carol", NodeKind::Cln),
+        ("bob", NodeKind::Lnd),
+    ];
+    in_network("split", &nodes, arrive_in_part).await;
 }
 
 /// Runs a test in a network of its own, and removes it whatever happens.
@@ -157,6 +169,42 @@ async fn refuse(engine: &Engine, network: &str) -> Result<()> {
         );
         assert!(payment.complete && failure.at.is_none(), "{payment:?}");
     }
+    Ok(())
+}
+
+/// `alice` pays `bob` through `carol`, who can pass on only a part of it.
+async fn arrive_in_part(engine: &Engine, network: &str) -> Result<()> {
+    engine.up(network).await?;
+    for (from, to) in [("alice", "carol"), ("carol", "bob")] {
+        engine.fund(network, from, 10_000_000).await?;
+        engine.open_channel(network, from, to, 1_000_000).await?;
+    }
+    pay(engine, network, &["carol", "bob"], 740_000_000).await?;
+    // Afterwards alice has heard of every channel.
+    pay(engine, network, &["alice", "carol", "bob"], 1_000_000).await?;
+
+    let invoice = engine
+        .create_invoice(network, "bob", 400_000_000, "split")
+        .await?;
+    let started = Instant::now();
+    let paid = engine.pay_invoice(network, "alice", &invoice.bolt11).await;
+    // Otherwise no part has arrived, and there was nothing to wait for.
+    assert!(started.elapsed() > Duration::from_secs(100), "{paid:?}");
+    let Err(Error::Node { message, .. }) = &paid else {
+        panic!("not the answer of the node: {paid:?}");
+    };
+    assert!(message.starts_with("payment failed: "), "{message}");
+
+    // It is over by then, so it is listed with the cause.
+    let payments = engine.payments(network).await?;
+    let failed = payments
+        .iter()
+        .find(|p| p.payment_hash == invoice.payment_hash);
+    let failure = failed.and_then(|p| p.failure.as_ref());
+    assert_eq!(
+        failure.expect("it is listed as failed").reason,
+        "carol did not have enough balance to pass this on"
+    );
     Ok(())
 }
 

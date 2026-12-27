@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
     sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use async_trait::async_trait;
@@ -24,6 +24,9 @@ const CA_PATH: &str = "/root/.lightning/regtest/ca.pem";
 const CLIENT_CERT_PATH: &str = "/root/.lightning/regtest/client.pem";
 const CLIENT_KEY_PATH: &str = "/root/.lightning/regtest/client-key.pem";
 const PAYMENT_TIMEOUT_SECS: u32 = 60;
+/// How long to wait for the outcome of a payment. Shorter than any call may take. CLN reports a
+/// failure without waiting for the parts that arrived, so only a node that hangs reaches it.
+const OUTCOME_TIMEOUT: Duration = Duration::from_secs(80);
 /// Where failed payments are kept in the node's own database, because CLN forgets why they failed,
 /// and forgets those that never left the node altogether.
 const FAILED: [&str; 2] = ["boltyard", "failed"];
@@ -642,7 +645,8 @@ impl LightningNode for ClnNode {
     async fn pay_invoice(&self, bolt11: &str) -> Result<Payment> {
         let invoice = self.call("decode", json!({ "string": bolt11 })).await?;
         let params = json!({ "invstring": bolt11, "retry_for": PAYMENT_TIMEOUT_SECS });
-        let paid = match self.call("xpay", params).await {
+        let paid = self.call("xpay", params);
+        let paid = match crate::outcome(&self.name, OUTCOME_TIMEOUT, paid).await {
             Err(Error::Node { node, message }) => {
                 // Failing to save it must not hide why the payment failed.
                 let _ = self.note_failure(&invoice, &message).await;
