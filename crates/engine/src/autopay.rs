@@ -8,7 +8,10 @@ use std::{
     time::Duration,
 };
 
-use boltyard_core::{AutoPay, Channel, ChannelState, Error, NetworkSpec, NodeKind, Result};
+use boltyard_core::{
+    AutoPay, Channel, ChannelState, Error, FailureReason, LightningNode, NetworkSpec, NodeKind,
+    Result, SentPayment,
+};
 use futures_util::{
     StreamExt,
     future::{join_all, try_join_all},
@@ -29,6 +32,8 @@ const BUSY_INTERVAL: Duration = Duration::from_secs(1);
 const WATCH_INTERVAL: Duration = Duration::from_secs(1);
 /// Longer than nodes try by themselves. Only one that hangs takes this long.
 const PAYMENT_TIMEOUT: Duration = Duration::from_secs(90);
+/// Where to look for a payment that just failed. Other software can have made some since.
+const LATEST: usize = 20;
 /// What a channel keeps back for its commitment transaction, next to its reserve.
 const COMMITMENT_MSAT: u64 = 10_000_000;
 
@@ -218,6 +223,23 @@ fn random(end: u64) -> u64 {
     RandomState::new().hash_one(()) % end.max(1)
 }
 
+/// Whether a node gave up on a payment before anything left it.
+///
+/// Nodes remember where payments failed, also because a node on the way was stopped, and then find
+/// no route there for a while, although everything runs again.
+async fn never_sent(payer: &dyn LightningNode, payment_hash: &str) -> bool {
+    let Ok(sent) = payer.sent_payments(LATEST).await else {
+        return false;
+    };
+    let payment = sent.iter().find(|p| p.payment_hash == payment_hash);
+    payment.is_some_and(is_unsent)
+}
+
+fn is_unsent(payment: &SentPayment) -> bool {
+    let failure = payment.failure.as_ref();
+    payment.paths.is_empty() && failure.is_some_and(|f| f.reason == Some(FailureReason::NoRoute))
+}
+
 impl Engine {
     /// Starts automatic payments, changes them, or stops them. They are saved with the network and
     /// only made while a client runs [`Engine::auto_pay`].
@@ -281,6 +303,7 @@ impl Engine {
     /// Fails only if there is nothing to try, such as while the network is stopped. How the payment
     /// went is part of the result.
     pub async fn simulate_payment(&self, network: &str, payments: &AutoPay) -> Result<AutoPayment> {
+        let changes = self.changes(network).await;
         let spec = self.store.load(network)?;
         spec.validate_payments(payments)?;
         let parties = self.parties(&spec).await?;
@@ -319,8 +342,15 @@ impl Engine {
             let invoice = self
                 .create_invoice(network, to, amount_sat * 1000, "Automatic payment")
                 .await?;
-            self.pay_invoice(network, from, &invoice.bolt11).await?;
-            Ok::<_, Error>(None)
+            match self.pay_invoice(network, from, &invoice.bolt11).await {
+                Err(Error::Node { .. }) if never_sent(&*payer, &invoice.payment_hash).await => {
+                    Ok(Some(format!(
+                        "{from} did not send it, which happens for a while after a payment failed \
+                         on the same way"
+                    )))
+                }
+                result => result.map(|_| None),
+            }
         };
         let nodes: Vec<_> = [from]
             .into_iter()
@@ -342,7 +372,8 @@ impl Engine {
         if let Some(name) = self.stopped(network, &nodes).await {
             return skipped(format!("{name} was stopped meanwhile"));
         }
-        if self.try_change(network).await.is_none() {
+        // Also if it runs again by now, because a restart can be over before the payment fails.
+        if changes.is_none() || self.changes(network).await != changes {
             return skipped("the network was changed meanwhile".into());
         }
         Ok(result(AutoPayOutcome::Failed, Some(error)))
@@ -435,6 +466,8 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
+    use boltyard_core::Failure;
+
     use super::*;
 
     const SECOND: Duration = Duration::from_secs(1);
@@ -551,6 +584,27 @@ mod tests {
         assert_eq!(find(&parties, "c", "a", 400_000), None);
         parties[1].channels[1].state = ChannelState::Inactive;
         assert_eq!(find(&parties, "a", "c", 50_000), None);
+    }
+
+    #[test]
+    fn only_payments_that_never_left_are_unsent() {
+        let payment = |reason, paths| SentPayment {
+            payment_hash: "hash".into(),
+            destination: "bob".into(),
+            created_at: 0,
+            amount_msat: 1,
+            fee_msat: 0,
+            paths,
+            failure: Some(Failure { reason, at: None }),
+        };
+        assert!(is_unsent(&payment(Some(FailureReason::NoRoute), vec![])));
+        // It was on its way, even if it did not get through its first channel.
+        assert!(!is_unsent(&payment(
+            Some(FailureReason::NoRoute),
+            vec![vec![]]
+        )));
+        assert!(!is_unsent(&payment(Some(FailureReason::Refused), vec![])));
+        assert!(!is_unsent(&payment(None, vec![])));
     }
 
     #[test]

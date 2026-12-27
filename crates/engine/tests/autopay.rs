@@ -2,7 +2,13 @@
 //!
 //! Needs Docker: `cargo test -p boltyard-engine --test autopay -- --ignored`
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use boltyard_core::{AutoPay, NetworkSpec, NodeKind, Result};
 use boltyard_engine::{AutoPayOutcome, AutoPayTally, Engine};
@@ -115,6 +121,8 @@ async fn run(engine: &Engine, network: &str) -> Result<()> {
     let tally = wait_for(engine, network, |t| t.paid > stopped.paid).await?;
     assert_eq!(tally.failed, 0, "{tally:?}");
 
+    restarts_are_not_failures(engine, network).await?;
+
     // Off means off, but the numbers stay until the next time.
     engine.set_auto_pay(network, None)?;
     sleep(Duration::from_secs(2)).await;
@@ -122,6 +130,40 @@ async fn run(engine: &Engine, network: &str) -> Result<()> {
     sleep(Duration::from_secs(3)).await;
     assert_eq!(tally_of(engine, network).await?, ended);
     assert_eq!(engine.state(network).await?.payments, None);
+    Ok(())
+}
+
+/// Payments fail when a node on their way stops, and LND then avoids that way for a while.
+async fn restarts_are_not_failures(engine: &Engine, network: &str) -> Result<()> {
+    engine.set_auto_pay(network, None)?;
+    let direct = payments(&["alice"], &["carol"], 1_000, 1_000);
+    let restarted = AtomicBool::new(false);
+    let restart = async {
+        let result = engine.restart_node(network, "carol").await;
+        restarted.store(true, Ordering::Relaxed);
+        result
+    };
+    let pay = async {
+        while !restarted.load(Ordering::Relaxed) {
+            if let Ok(payment) = engine.simulate_payment(network, &direct).await {
+                assert_ne!(payment.outcome, AutoPayOutcome::Failed, "{payment:?}");
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::join!(restart, pay).0?;
+
+    let invoice = engine
+        .create_invoice(network, "bob", 1_000_000, "while bob is stopped")
+        .await?;
+    engine.stop_node(network, "bob").await?;
+    let paid = engine.pay_invoice(network, "alice", &invoice.bolt11).await;
+    assert!(paid.is_err(), "{paid:?}");
+    engine.start_node(network, "bob").await?;
+    // At least as much, which is what LND does not even try.
+    let same_way = payments(&["alice"], &["bob"], 1_000, 1_000);
+    let payment = engine.simulate_payment(network, &same_way).await?;
+    assert_ne!(payment.outcome, AutoPayOutcome::Failed, "{payment:?}");
     Ok(())
 }
 
