@@ -9,8 +9,8 @@ use std::{
 };
 
 use boltyard_core::{
-    AutoPay, Channel, ChannelState, Error, FailureReason, LightningNode, NetworkSpec, NodeKind,
-    Result, SentPayment,
+    AutoPay, Channel, ChannelState, Error, FailureReason, Invoice, LightningNode, NetworkSpec,
+    NodeKind, Payment, Result, SentPayment,
 };
 use futures_util::{
     StreamExt,
@@ -36,6 +36,11 @@ const PAYMENT_TIMEOUT: Duration = Duration::from_secs(90);
 const LATEST: usize = 20;
 /// What a channel keeps back for its commitment transaction, next to its reserve.
 const COMMITMENT_MSAT: u64 = 10_000_000;
+
+/// What LND answers to an invoice whose signed bytes can also be read as another one.
+const AMBIGUOUS_INVOICE: &str = "ambiguous invoice signature boundary";
+/// How many invoices to create for one payment. About one in a thousand is ambiguous.
+const INVOICE_TRIES: usize = 3;
 
 /// How one automatic payment went.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -240,6 +245,32 @@ fn is_unsent(payment: &SentPayment) -> bool {
     payment.paths.is_empty() && failure.is_some_and(|f| f.reason == Some(FailureReason::NoRoute))
 }
 
+fn is_ambiguous(error: &Error) -> bool {
+    matches!(error, Error::Node { message, .. } if message == AMBIGUOUS_INVOICE)
+}
+
+/// Creates an invoice and pays it, and returns it with how that went.
+///
+/// LND refuses a few valid invoices of Core Lightning before it sends anything. Which ones is up to
+/// chance, so another invoice is likely to work.
+async fn pay_new_invoice<C, P>(
+    create: impl Fn() -> C,
+    pay: impl Fn(String) -> P,
+) -> Result<(Invoice, Result<Payment>)>
+where
+    C: Future<Output = Result<Invoice>>,
+    P: Future<Output = Result<Payment>>,
+{
+    let mut tries = 1;
+    loop {
+        let invoice = create().await?;
+        match pay(invoice.bolt11.clone()).await {
+            Err(e) if is_ambiguous(&e) && tries < INVOICE_TRIES => tries += 1,
+            paid => return Ok((invoice, paid)),
+        }
+    }
+}
+
 impl Engine {
     /// Starts automatic payments, changes them, or stops them. They are saved with the network and
     /// only made while a client runs [`Engine::auto_pay`].
@@ -339,10 +370,12 @@ impl Engine {
             if known.contains(&false) {
                 return Ok(Some(format!("{from} has not heard of every channel yet")));
             }
-            let invoice = self
-                .create_invoice(network, to, amount_sat * 1000, "Automatic payment")
-                .await?;
-            match self.pay_invoice(network, from, &invoice.bolt11).await {
+            let (invoice, paid) = pay_new_invoice(
+                || self.create_invoice(network, to, amount_sat * 1000, "Automatic payment"),
+                |bolt11| async move { self.pay_invoice(network, from, &bolt11).await },
+            )
+            .await?;
+            match paid {
                 Err(Error::Node { .. }) if never_sent(&*payer, &invoice.payment_hash).await => {
                     Ok(Some(format!(
                         "{from} did not send it, which happens for a while after a payment failed \
@@ -466,6 +499,11 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        cell::{Cell, RefCell},
+        future::ready,
+    };
+
     use boltyard_core::Failure;
 
     use super::*;
@@ -605,6 +643,68 @@ mod tests {
         )));
         assert!(!is_unsent(&payment(Some(FailureReason::Refused), vec![])));
         assert!(!is_unsent(&payment(None, vec![])));
+    }
+
+    /// Pays with these answers in turn. Returns the last invoice, how it went, and how many invoices
+    /// there were.
+    async fn pay_with(answers: Vec<Result<Payment>>) -> (String, Result<Payment>, usize) {
+        let created = Cell::new(0);
+        let answers = RefCell::new(VecDeque::from(answers));
+        let create = || async {
+            created.set(created.get() + 1);
+            Ok(Invoice {
+                bolt11: format!("invoice {}", created.get()),
+                payment_hash: format!("hash {}", created.get()),
+            })
+        };
+        let pay = |bolt11| {
+            // Never the same one again.
+            assert_eq!(bolt11, format!("invoice {}", created.get()));
+            ready(answers.borrow_mut().pop_front().unwrap())
+        };
+        let (invoice, paid) = pay_new_invoice(create, pay).await.unwrap();
+        (invoice.payment_hash, paid, created.get())
+    }
+
+    #[tokio::test]
+    async fn only_ambiguous_invoices_are_replaced() {
+        let paid = || {
+            Ok(Payment {
+                payment_hash: "hash".into(),
+                amount_msat: 1,
+                fee_msat: 0,
+                held: false,
+            })
+        };
+        let ambiguous = || Err(Error::node("alice", "ambiguous invoice signature boundary"));
+
+        let (hash, result, created) = pay_with(vec![paid()]).await;
+        assert_eq!(
+            (hash.as_str(), result.is_ok(), created),
+            ("hash 1", true, 1)
+        );
+        let (hash, result, created) = pay_with(vec![ambiguous(), ambiguous(), paid()]).await;
+        assert_eq!(
+            (hash.as_str(), result.is_ok(), created),
+            ("hash 3", true, 3)
+        );
+
+        // Not forever.
+        let always = (0..9).map(|_| ambiguous()).collect();
+        let (hash, result, created) = pay_with(always).await;
+        assert!(is_ambiguous(&result.unwrap_err()));
+        assert_eq!((hash.as_str(), created), ("hash 3", 3));
+
+        for other in [
+            Error::node("alice", "payment failed: no route could carry it"),
+            Error::node("alice", "invoice expired"),
+            Error::unreachable("alice", "ambiguous invoice signature boundary"),
+        ] {
+            let message = other.to_string();
+            let (_, result, created) = pay_with(vec![Err(other), paid()]).await;
+            assert_eq!(result.unwrap_err().to_string(), message);
+            assert_eq!(created, 1);
+        }
     }
 
     #[test]
