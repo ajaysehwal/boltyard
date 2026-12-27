@@ -1,4 +1,5 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
+import { sampleEvents } from "./sampleEvents";
 import type { AutoPay } from "./bindings/AutoPay";
 import type { AutoPayTally } from "./bindings/AutoPayTally";
 import type { ConnectInfo } from "./bindings/ConnectInfo";
@@ -616,6 +617,7 @@ let miner: ReturnType<typeof setInterval> | undefined;
 let autoPay: AutoPay | null = null;
 let tally: AutoPayTally | null = null;
 let payer: ReturnType<typeof setInterval> | undefined;
+const events = sampleEvents(hex);
 let counted: Statistics | null = null;
 let countedSince = 0;
 function addPayment(from: string, to: string, msat: number, failed: boolean) {
@@ -712,6 +714,10 @@ mockIPC(
         miner = setInterval(() => (mineOne(), plan()), every * 1000);
       }
     }
+    if (cmd === "network_events")
+      return events.after((args as { seen: [number, number] | null }).seen);
+    if (cmd === "clear_events") events.clear();
+    if (cmd === "export_events") return (args as { ids: number[] }).ids.length;
     if (cmd === "reset_statistics") counted = null;
     if (cmd === "statistics") {
       if (!counted) countedSince = Date.now();

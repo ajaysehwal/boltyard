@@ -16,9 +16,9 @@ use boltyard_core::{
     Payment,
 };
 use boltyard_engine::{
-    DOWNLOADS, Engine, Exported, ImageSettings, ImportPlan, Imported, LncSession, NetworkState,
-    NetworkSummary, NewLncSession, PlannedChannel, Route, SetupProgress, Snapshot, Statistics,
-    Template, Terminal, TerminalInput, Tor, Tunnel, default_home, docs, newer_version,
+    DOWNLOADS, Engine, Exported, ImageSettings, ImportPlan, Imported, LncSession, NetworkEvents,
+    NetworkState, NetworkSummary, NewLncSession, PlannedChannel, Route, SetupProgress, Snapshot,
+    Statistics, Template, Terminal, TerminalInput, Tor, Tunnel, default_home, docs, newer_version,
 };
 use futures_util::StreamExt;
 use tauri::{
@@ -60,6 +60,8 @@ impl App {
             tauri::async_runtime::spawn(async move { miner.auto_mine().await });
             let watcher = engine.clone();
             tauri::async_runtime::spawn(async move { watcher.watch_statistics().await });
+            let recorder = engine.clone();
+            tauri::async_runtime::spawn(async move { recorder.watch_events(None).await });
             let payer = engine.clone();
             tauri::async_runtime::spawn(async move { payer.auto_pay().await });
             let mut events = engine.subscribe();
@@ -486,12 +488,17 @@ async fn remove_snapshot(
         .map_err(message)
 }
 
+/// Types of files, with their ending.
+const NETWORKS: (&str, &str) = ("Network", "zip");
+const EVENTS: (&str, &str) = ("Events", "json");
+
 /// Shows a system dialog for a file, and waits until the user picks one or cancels.
 async fn pick(
     handle: &AppHandle,
+    (kind, extension): (&str, &str),
     show: impl FnOnce(FileDialogBuilder<tauri::Wry>, Box<dyn FnOnce(Option<FilePath>) + Send>),
 ) -> CommandResult<Option<PathBuf>> {
-    let mut dialog = handle.dialog().file().add_filter("Network", &["zip"]);
+    let mut dialog = handle.dialog().file().add_filter(kind, &[extension]);
     if let Some(window) = handle.get_webview_window("main") {
         dialog = dialog.set_parent(&window);
     }
@@ -509,7 +516,7 @@ async fn pick_export(
     handle: AppHandle,
     network: String,
 ) -> CommandResult<bool> {
-    let path = pick(&handle, |dialog, done| {
+    let path = pick(&handle, NETWORKS, |dialog, done| {
         dialog
             .set_title(format!("Export {network}"))
             .set_file_name(format!("{network}.boltyard.zip"))
@@ -542,7 +549,7 @@ async fn export(
 #[tauri::command]
 async fn pick_import(app: State<'_, App>, handle: AppHandle) -> CommandResult<Option<ImportPlan>> {
     let engine = app.engine(&handle).await?;
-    let path = pick(&handle, |dialog, done| {
+    let path = pick(&handle, NETWORKS, |dialog, done| {
         dialog
             .set_title("Choose an export of Boltyard or Polar")
             .pick_file(done)
@@ -963,6 +970,53 @@ async fn reset_statistics(
     Ok(())
 }
 
+/// What happened since the last answer, whose epoch and revision these are.
+#[tauri::command]
+async fn network_events(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    seen: Option<(u64, u64)>,
+) -> CommandResult<NetworkEvents> {
+    app.engine(&handle)
+        .await?
+        .network_events(&network, seen)
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn clear_events(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+) -> CommandResult<()> {
+    app.engine(&handle).await?.clear_events(&network);
+    Ok(())
+}
+
+/// Asks where to save these events, and does. Returns how many, or `None` if the user cancels.
+#[tauri::command]
+async fn export_events(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    ids: Vec<u64>,
+) -> CommandResult<Option<usize>> {
+    let path = pick(&handle, EVENTS, |dialog, done| {
+        dialog
+            .set_title(format!("Export events of {network}"))
+            .set_file_name(format!("{network}.events.json"))
+            .save_file(done)
+    })
+    .await?;
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    let engine = app.engine(&handle).await?;
+    let count = engine.export_events(&network, Some(&ids), &path);
+    count.map(Some).map_err(message)
+}
+
 #[tauri::command]
 async fn payments(
     app: State<'_, App>,
@@ -1177,6 +1231,9 @@ fn main() {
             set_auto_pay,
             statistics,
             reset_statistics,
+            network_events,
+            clear_events,
+            export_events,
             fund,
             open_channel,
             close_channel,
