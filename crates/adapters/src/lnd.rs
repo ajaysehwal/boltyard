@@ -29,6 +29,10 @@ const DATA_DIR: &str = "/root/.lnd";
 const CERT_PATH: &str = "/root/.lnd/tls.cert";
 const MACAROON_PATH: &str = "/root/.lnd/data/chain/bitcoin/regtest/admin.macaroon";
 const PAYMENT_TIMEOUT_SECS: u32 = 60;
+/// How long to wait for the outcome of a payment. LND only knows it once every part is back, and a
+/// receiver holds the parts that arrived for two minutes before it gives up on the others. The last
+/// one can arrive just before LND stops trying.
+const OUTCOME_TIMEOUT: Duration = Duration::from_secs(200);
 
 pub struct Lnd;
 
@@ -660,7 +664,9 @@ impl LightningNode for LndNode {
             "fee_limit_sat": "100000",
             "no_inflight_updates": true,
         }));
-        let result = self.first(request).await?;
+        // The wait for the outcome ends first, and says what that means.
+        let request = request.timeout(OUTCOME_TIMEOUT * 2);
+        let result = crate::outcome(&self.name, OUTCOME_TIMEOUT, self.first(request)).await?;
         if result["status"] != "SUCCEEDED" {
             let reason = match result["failure_reason"].as_str().unwrap_or_default() {
                 "FAILURE_REASON_INSUFFICIENT_BALANCE" => "not enough balance in active channels",

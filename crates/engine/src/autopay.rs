@@ -30,8 +30,8 @@ const LOOK_INTERVAL: Duration = Duration::from_secs(5);
 const BUSY_INTERVAL: Duration = Duration::from_secs(1);
 /// How often to look whether the nodes on the way of a payment still run.
 const WATCH_INTERVAL: Duration = Duration::from_secs(1);
-/// Longer than nodes try by themselves. Only one that hangs takes this long.
-const PAYMENT_TIMEOUT: Duration = Duration::from_secs(90);
+/// Longer than nodes take to say how a payment ended. Only one that hangs takes this long.
+const PAYMENT_TIMEOUT: Duration = Duration::from_secs(230);
 /// Where to look for a payment that just failed. Other software can have made some since.
 const LATEST: usize = 20;
 /// What a channel keeps back for its commitment transaction, next to its reserve.

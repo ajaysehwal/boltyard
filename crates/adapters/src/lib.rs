@@ -8,7 +8,10 @@ mod litd;
 mod lnd;
 mod preimage;
 
-use boltyard_core::{Driver, NodeKind, NodeSpec, Result, Startup};
+use std::time::Duration;
+
+use boltyard_core::{Driver, Error, NodeKind, NodeSpec, Result, Startup};
+use tokio::time::timeout;
 
 pub use bitcoind::Bitcoind;
 pub use litd::{LIT_DIR, holds_sessions, litcli, sub_servers};
@@ -110,10 +113,35 @@ pub fn cli(kind: NodeKind) -> &'static [(&'static str, &'static str)] {
     }
 }
 
+/// Waits for a node to say how a payment ended, but not forever. The node goes on with it when
+/// nobody waits any more, so running out of time does not mean that it failed.
+async fn outcome<T>(
+    node: &str,
+    limit: Duration,
+    pay: impl Future<Output = Result<T>>,
+) -> Result<T> {
+    timeout(limit, pay).await.unwrap_or_else(|_| {
+        Err(Error::Timeout(format!(
+            "{node} to finish the payment, which may still be on its way"
+        )))
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    use std::{future::pending, time::Duration};
+
     use async_trait::async_trait;
     use boltyard_core::{Error, NodeAccess, NodeContext, NodeKind, NodeSpec, Result, TorAccess};
+
+    #[tokio::test]
+    async fn a_payment_without_an_outcome_is_not_reported_as_failed() {
+        let error = super::outcome::<()>("alice", Duration::ZERO, pending()).await;
+        assert_eq!(
+            error.unwrap_err().to_string(),
+            "timed out waiting for alice to finish the payment, which may still be on its way"
+        );
+    }
 
     /// A node that has created its files, but not written them yet.
     struct HalfStarted;
