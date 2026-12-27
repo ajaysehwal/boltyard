@@ -12,6 +12,9 @@ use rustls::{
 /// through LND can take longer, and set their own.
 const CALL_TIMEOUT: Duration = Duration::from_secs(90);
 
+/// For calls that answer when something happens, however long that takes.
+pub const ENDLESS: Duration = Duration::from_secs(10 * 365 * 24 * 60 * 60);
+
 /// Accepts exactly one certificate, the one read out of the node's own container.
 ///
 /// Nodes use self-signed certificates that rustls refuses as end-entity certificates. Pinning the

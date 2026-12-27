@@ -3,8 +3,9 @@ use std::{collections::BTreeMap, sync::Arc};
 use async_trait::async_trait;
 
 use crate::{
-    Balance, Capabilities, Channel, ConnectInfo, Credential, Error, Forward, HoldInvoice, Invoice,
-    NodeInfo, NodeSpec, Offer, Payment, Result, SentPayment, Startup, WebInterface,
+    Activity, Balance, Capabilities, Channel, ConnectInfo, Credential, Error, Forward, HoldInvoice,
+    Invoice, Micros, NodeInfo, NodeSpec, Offer, Payment, Result, SentPayment, Startup,
+    WebInterface,
 };
 
 /// A container to run, described without reference to any container engine.
@@ -84,6 +85,9 @@ fn cannot_pay_offers() -> Error {
     Error::invalid("this node cannot pay BOLT 12 offers. Core Lightning nodes can")
 }
 
+/// Takes what a node reports.
+pub type Report<'a> = dyn Fn(Activity) + Send + Sync + 'a;
+
 /// The operations every Lightning node supports, whatever its implementation.
 #[async_trait]
 pub trait LightningNode: Send + Sync {
@@ -153,5 +157,11 @@ pub trait LightningNode: Send + Sync {
     /// implementations leave out those that failed.
     async fn forwards(&self) -> Result<Vec<Forward>> {
         Ok(Vec::new())
+    }
+    /// Tells `report` what happens on this node, and first what happened `since`, until the node
+    /// stops answering. Can report the same thing again. Waits forever if the implementation has no
+    /// way to say it.
+    async fn follow(&self, _since: Micros, _report: &Report<'_>) -> Result<()> {
+        std::future::pending().await
     }
 }

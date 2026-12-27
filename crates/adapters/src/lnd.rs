@@ -12,14 +12,14 @@ use base64::{
 use boltyard_core::{
     Balance, Capabilities, Channel, ChannelState, ConnectInfo, ContainerSpec, Credential, Driver,
     Error, FailedHop, Failure, FailureReason, Forward, HoldInvoice, HoldStatus, Hop, Invoice,
-    LightningNode, Login, NodeAccess, NodeContext, NodeInfo, NodeSpec, Offer, Outcome, Payment,
-    Result, SentPayment, Startup, TorAccess,
+    LightningNode, Login, Micros, NodeAccess, NodeContext, NodeInfo, NodeSpec, Offer, Outcome,
+    Payment, Report, Result, SentPayment, Startup, TorAccess,
 };
 use reqwest::Method;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
-use crate::{P2P_PORT, bitcoind, connect, http, preimage};
+use crate::{P2P_PORT, bitcoind, connect, http, lnd_events, preimage};
 
 const REST_PORT: u16 = 8080;
 const GRPC_PORT: u16 = 10009;
@@ -344,8 +344,8 @@ pub fn container(spec: &NodeSpec, cmd: Vec<String>) -> ContainerSpec {
     }
 }
 
-struct LndNode {
-    name: String,
+pub(crate) struct LndNode {
+    pub(crate) name: String,
     url: String,
     macaroon: String,
     http: reqwest::Client,
@@ -355,24 +355,39 @@ struct LndNode {
     receivers: Mutex<HashMap<String, String>>,
 }
 
+#[cfg(test)]
+impl LndNode {
+    /// One that cannot be reached.
+    pub(crate) fn for_test() -> Self {
+        Self {
+            name: "alice".into(),
+            url: String::new(),
+            macaroon: String::new(),
+            http: reqwest::Client::new(),
+            routable: Mutex::default(),
+            receivers: Mutex::default(),
+        }
+    }
+}
+
 /// LND encodes 64-bit integers as JSON strings and 32-bit ones as numbers.
-fn uint(value: &Value) -> u64 {
+pub(crate) fn uint(value: &Value) -> u64 {
     value
         .as_u64()
         .or_else(|| value.as_str()?.parse().ok())
         .unwrap_or(0)
 }
 
-fn text(value: &Value) -> String {
+pub(crate) fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_owned()
 }
 
-fn array(value: &Value) -> &[Value] {
+pub(crate) fn array(value: &Value) -> &[Value] {
     value.as_array().map_or(&[], Vec::as_slice)
 }
 
 /// LND packs the three parts of a short channel ID into one number.
-fn short_id(chan_id: &str) -> String {
+pub(crate) fn short_id(chan_id: &str) -> String {
     let id: u64 = chan_id.parse().unwrap_or(0);
     format!("{}x{}x{}", id >> 40, (id >> 16) & 0xff_ffff, id & 0xffff)
 }
@@ -400,7 +415,7 @@ fn path(htlc: &Value) -> Vec<Hop> {
 }
 
 /// `None` for a payment that is still on its way. The destination is empty if LND does not say it.
-fn sent(payment: &Value) -> Option<SentPayment> {
+pub(crate) fn sent(payment: &Value) -> Option<SentPayment> {
     let htlcs = array(&payment["htlcs"]);
     let (paths, destination, failure) = match payment["status"].as_str()? {
         "SUCCEEDED" => {
@@ -424,6 +439,17 @@ fn sent(payment: &Value) -> Option<SentPayment> {
         paths,
         failure,
     })
+}
+
+/// What a code of the Lightning protocol means.
+pub(crate) fn reason(code: &str) -> FailureReason {
+    match code {
+        "TEMPORARY_CHANNEL_FAILURE" => FailureReason::Balance,
+        "UNKNOWN_NEXT_PEER" | "CHANNEL_DISABLED" => FailureReason::Offline,
+        "INCORRECT_OR_UNKNOWN_PAYMENT_DETAILS" => FailureReason::Refused,
+        "MPP_TIMEOUT" => FailureReason::Timeout,
+        code => FailureReason::Other(code.to_lowercase().replace('_', " ")),
+    }
 }
 
 /// How far a failed payment got, where it was going, and why it failed.
@@ -451,13 +477,7 @@ fn failure(payment: &Value) -> (Option<Vec<Hop>>, Option<String>, Failure) {
         };
         return (None, None, Failure { reason, at: None });
     };
-    let reason = match attempt["failure"]["code"].as_str().unwrap_or_default() {
-        "TEMPORARY_CHANNEL_FAILURE" => FailureReason::Balance,
-        "UNKNOWN_NEXT_PEER" | "CHANNEL_DISABLED" => FailureReason::Offline,
-        "INCORRECT_OR_UNKNOWN_PAYMENT_DETAILS" => FailureReason::Refused,
-        "MPP_TIMEOUT" => FailureReason::Timeout,
-        code => FailureReason::Other(code.to_lowercase().replace('_', " ")),
-    };
+    let reason = reason(attempt["failure"]["code"].as_str().unwrap_or_default());
     let mut path = path(attempt);
     let destination = path.last().and_then(|h| h.to.clone());
     // Counts the nodes, starting with the sender, so it is also the place of the next channel.
@@ -497,7 +517,7 @@ fn hold_invoice(raw: &Value, secret: &str) -> Option<HoldInvoice> {
 }
 
 impl LndNode {
-    fn request(&self, method: Method, path: &str) -> reqwest::RequestBuilder {
+    pub(crate) fn request(&self, method: Method, path: &str) -> reqwest::RequestBuilder {
         self.http
             .request(method, format!("{}{path}", self.url))
             .header("Grpc-Metadata-macaroon", &self.macaroon)
@@ -517,7 +537,7 @@ impl LndNode {
     }
 
     /// Unwraps LND's error shapes: `{message}` for unary calls and `{error: {message}}` in streams.
-    fn check(&self, body: Value, failed: bool) -> Result<Value> {
+    pub(crate) fn check(&self, body: Value, failed: bool) -> Result<Value> {
         let error = body
             .get("error")
             .and_then(|e| e.get("message"))
@@ -531,7 +551,7 @@ impl LndNode {
         }
     }
 
-    async fn get(&self, path: &str) -> Result<Value> {
+    pub(crate) async fn get(&self, path: &str) -> Result<Value> {
         self.send(self.request(Method::GET, path)).await
     }
 
@@ -576,7 +596,7 @@ impl LndNode {
     }
 
     /// Who gets the money of an invoice. Empty if there is no invoice.
-    async fn receiver(&self, bolt11: &str) -> Result<String> {
+    pub(crate) async fn receiver(&self, bolt11: &str) -> Result<String> {
         if bolt11.is_empty() {
             return Ok(String::new());
         }
@@ -851,6 +871,10 @@ impl LightningNode for LndNode {
             payments.push(payment);
         }
         Ok(payments)
+    }
+
+    async fn follow(&self, since: Micros, report: &Report<'_>) -> Result<()> {
+        lnd_events::follow(self, since, report).await
     }
 
     async fn forwards(&self) -> Result<Vec<Forward>> {

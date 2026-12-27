@@ -1,4 +1,5 @@
 use std::{
+    collections::{BTreeMap, HashSet},
     io::{self, IsTerminal, Write},
     path::PathBuf,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -9,9 +10,9 @@ use boltyard_core::{
     AutoPay, ConnectInfo, HoldInvoice, Login, NetworkSpec, NodeKind, NodeSpec, Offer,
 };
 use boltyard_engine::{
-    AutoPayOutcome, AutoPayTally, AutoPayment, Engine, ImportPlan, ImportSource, LncAccess,
-    LncSession, LncStatus, NetworkState, NewLncSession, NodeStatus, NoteKind, Route, SetupProgress,
-    Snapshot, Statistics, default_home,
+    AutoPayOutcome, AutoPayTally, AutoPayment, Engine, EventTopic, ImportPlan, ImportSource,
+    LncAccess, LncSession, LncStatus, NetworkEvent, NetworkState, NewLncSession, NodeStatus,
+    NoteKind, Route, SetupProgress, Snapshot, Statistics, default_home, event_file,
 };
 use clap::{Parser, Subcommand};
 use futures_util::StreamExt;
@@ -357,6 +358,21 @@ enum Command {
     Payments { network: String },
     /// Watch payments, routing fees, processor and memory use, until Ctrl+C.
     ///
+    /// Shows what happens in a network from now on: payments on every node, invoices, channels,
+    /// blocks, and nodes that start or stop. With --json, everything is printed at the end, in the
+    /// format that the app exports.
+    Events {
+        network: String,
+        /// Only events on this node. Can be given several times.
+        #[arg(long)]
+        node: Vec<String>,
+        /// Only events of this type. Can be given several times.
+        #[arg(long = "type", value_name = "TYPE", value_parser = parse_topic)]
+        topics: Vec<EventTopic>,
+        /// Stops after this time, as in 30s or 5m. Otherwise it goes on until Ctrl+C.
+        #[arg(long = "for", value_parser = parse_interval)]
+        duration: Option<Duration>,
+    },
     /// Counts every payment between the network's nodes from now on, whoever makes it. With --json,
     /// only the numbers at the end are printed.
     Stats {
@@ -473,6 +489,84 @@ async fn simulate(
         bail!("no payment was made");
     }
     Ok(())
+}
+
+/// How long an event waits for others that are reported later but happened before.
+const EVENT_DELAY: Duration = Duration::from_millis(500);
+
+/// Prints what happens, and with `json` all of it at the end.
+async fn events(
+    engine: &Engine,
+    network: &str,
+    shown: impl Fn(&NetworkEvent) -> bool,
+    duration: Option<Duration>,
+    json: bool,
+) -> anyhow::Result<()> {
+    let mut known = BTreeMap::new();
+    let mut printed = HashSet::new();
+    let mut print = |known: &BTreeMap<u64, NetworkEvent>, until: u64| -> anyhow::Result<()> {
+        let mut new: Vec<_> = known
+            .values()
+            .filter(|e| e.at_us <= until && !printed.contains(&e.id))
+            .collect();
+        new.sort_by_key(|e| (e.at_us, e.id));
+        for event in new {
+            printed.insert(event.id);
+            writeln!(std::io::stdout(), "{}", render_event(event))?;
+        }
+        Ok(())
+    };
+    let end = duration.map(|d| Instant::now() + d);
+    let work = async {
+        let mut turns = tokio::time::interval(Duration::from_millis(200));
+        let mut seen = None;
+        loop {
+            turns.tick().await;
+            let news = engine.network_events(network, seen)?;
+            seen = Some((news.epoch, news.revision));
+            known.extend(news.events.into_iter().filter(&shown).map(|e| (e.id, e)));
+            if !json {
+                let delay = u64::try_from(EVENT_DELAY.as_micros())?;
+                print(&known, boltyard_core::now().saturating_sub(delay))?;
+            }
+            if end.is_some_and(|end| Instant::now() >= end) {
+                return anyhow::Ok(());
+            }
+        }
+    };
+    tokio::select! {
+        ended = work => ended?,
+        () = engine.watch_events(Some(network)) => {}
+        _ = tokio::signal::ctrl_c() => {}
+    }
+    if !json {
+        return print(&known, u64::MAX);
+    }
+    let mut events: Vec<_> = known.into_values().collect();
+    events.sort_by_key(|e| (e.at_us, e.id));
+    write!(std::io::stdout(), "{}", event_file(network, &events)?)?;
+    Ok(())
+}
+
+fn render_event(event: &NetworkEvent) -> String {
+    // The date is only of interest in files.
+    let time = event.time.get(11..23).unwrap_or(&event.time);
+    let amount = event.amount_msat.map(|a| format!("{} sat", a / 1000));
+    let fee = event.fee_msat.map(|f| format!("fee {f} msat"));
+    let extra: Vec<_> = [amount, fee].into_iter().flatten().collect();
+    let line = format!(
+        "{time}Z  {:<14} {:<18} {:<44} {}",
+        event.node,
+        event.title,
+        event.detail,
+        extra.join(", ")
+    );
+    line.trim_end().into()
+}
+
+fn parse_topic(text: &str) -> Result<EventTopic, String> {
+    serde_json::from_value(text.into())
+        .map_err(|_| "expected payments, invoices, channels, blocks or nodes".into())
 }
 
 async fn stats(
@@ -1211,6 +1305,21 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
                 let lines: Vec<_> = payments.iter().map(render_route).collect();
                 lines.join("\n")
             })
+        }
+        Command::Events {
+            network,
+            node,
+            topics,
+            duration,
+        } => {
+            let shown = |e: &NetworkEvent| {
+                (node.is_empty() || node.contains(&e.node))
+                    && (topics.is_empty() || topics.contains(&e.topic))
+            };
+            for node in &node {
+                engine.spec(&network)?.node(node)?;
+            }
+            events(engine, &network, shown, duration, json).await
         }
         Command::Stats { network, duration } => stats(engine, &network, duration, json).await,
         Command::Logs {

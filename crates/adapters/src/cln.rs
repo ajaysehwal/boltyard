@@ -8,14 +8,14 @@ use async_trait::async_trait;
 use base64::{Engine, engine::general_purpose::URL_SAFE};
 use boltyard_core::{
     Balance, Capabilities, Channel, ChannelState, ConnectInfo, ContainerSpec, Credential, Driver,
-    Error, FailedHop, Failure, FailureReason, Forward, Hop, Invoice, LightningNode, Login,
-    NodeAccess, NodeContext, NodeInfo, NodeSpec, Offer, Outcome, Payment, Result, SentPayment,
-    Startup,
+    Error, FailedHop, Failure, FailureReason, Forward, Hop, Invoice, LightningNode, Login, Micros,
+    NodeAccess, NodeContext, NodeInfo, NodeSpec, Offer, Outcome, Payment, Report, Result,
+    SentPayment, Startup,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{P2P_PORT, bitcoind, connect, http, lnd::unless_syncing};
+use crate::{P2P_PORT, bitcoind, cln_events, connect, http, lnd::unless_syncing};
 
 const REST_PORT: u16 = 3010;
 const GRPC_PORT: u16 = 9736;
@@ -33,7 +33,7 @@ const OFFER_TIMEOUT_SECS: u64 = 20;
 const OUTCOME_TIMEOUT: Duration = Duration::from_secs(80);
 /// Where failed payments are kept in the node's own database, because CLN forgets why they failed,
 /// and forgets those that never left the node altogether.
-const FAILED: [&str; 2] = ["boltyard", "failed"];
+pub(crate) const FAILED: [&str; 2] = ["boltyard", "failed"];
 
 /// The certificates are valid for this name of the computer, but not for its IP address.
 const HOST: &str = "localhost";
@@ -328,22 +328,22 @@ fn conditions(rune: &Value) -> Vec<Vec<String>> {
         .collect()
 }
 
-struct ClnNode {
-    name: String,
+pub(crate) struct ClnNode {
+    pub(crate) name: String,
     url: String,
     rune: String,
     http: reqwest::Client,
 }
 
-fn text(value: &Value) -> String {
+pub(crate) fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_owned()
 }
 
-fn array(value: &Value) -> &[Value] {
+pub(crate) fn array(value: &Value) -> &[Value] {
     value.as_array().map_or(&[], Vec::as_slice)
 }
 
-fn msat(value: &Value) -> u64 {
+pub(crate) fn msat(value: &Value) -> u64 {
     value.as_u64().unwrap_or(0)
 }
 
@@ -450,12 +450,12 @@ fn hop(htlc: &Value) -> Hop {
 
 /// What Boltyard saves about a payment that failed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct Note {
-    payment_hash: String,
-    destination: String,
-    amount_msat: u64,
+pub(crate) struct Note {
+    pub(crate) payment_hash: String,
+    pub(crate) destination: String,
+    pub(crate) amount_msat: u64,
     /// In seconds since 1970.
-    failed_at: u64,
+    pub(crate) failed_at: u64,
     /// In CLN's own words.
     message: String,
     /// The public keys of both ends of the channel that failed.
@@ -480,7 +480,7 @@ impl Note {
         })
     }
 
-    fn failure(&self) -> Failure {
+    pub(crate) fn failure(&self) -> Failure {
         let blamed = blamed_channel(&self.message);
         if blamed.is_some() && self.ends.is_none() {
             // Without its ends, nobody can be named.
@@ -552,14 +552,22 @@ fn refusal(answer: &str) -> String {
     format!("the receiver did not send an invoice for this offer: {words}")
 }
 
-/// `None` for a payment that is still on its way.
-fn forwarded(raw: &Value) -> Option<Forward> {
+/// Where a payment came from, and where it was passed on to.
+pub(crate) fn hops(raw: &Value) -> (Hop, Hop) {
     let hop = |channel: &str, htlc: &str, amount: &str| Hop {
         channel: text(&raw[channel]),
         htlc: raw[htlc].as_u64(),
         amount_msat: msat(&raw[amount]),
         to: None,
     };
+    (
+        hop("in_channel", "in_htlc_id", "in_msat"),
+        hop("out_channel", "out_htlc_id", "out_msat"),
+    )
+}
+
+/// `None` for a payment that is still on its way.
+pub(crate) fn forwarded(raw: &Value) -> Option<Forward> {
     let outcome = match raw["status"].as_str()? {
         "settled" => Outcome::Settled,
         "failed" => Outcome::Returned,
@@ -576,20 +584,33 @@ fn forwarded(raw: &Value) -> Option<Forward> {
         }),
         _ => return None,
     };
+    let (incoming, outgoing) = hops(raw);
     Some(Forward {
-        incoming: hop("in_channel", "in_htlc_id", "in_msat"),
-        outgoing: hop("out_channel", "out_htlc_id", "out_msat"),
+        incoming,
+        outgoing,
         outcome,
     })
 }
 
 impl ClnNode {
-    async fn call(&self, method: &str, params: Value) -> Result<Value> {
-        let request = self
-            .http
+    fn request(&self, method: &str, params: &Value) -> reqwest::RequestBuilder {
+        self.http
             .post(format!("{}/v1/{method}", self.url))
             .header("Rune", &self.rune)
-            .json(&params);
+            .json(params)
+    }
+
+    pub(crate) async fn call(&self, method: &str, params: Value) -> Result<Value> {
+        self.send(method, self.request(method, &params)).await
+    }
+
+    /// Answers when something happens that has at least the given number.
+    pub(crate) async fn wait(&self, params: Value) -> Result<Value> {
+        self.send("wait", self.request("wait", &params).timeout(http::ENDLESS))
+            .await
+    }
+
+    async fn send(&self, method: &str, request: reqwest::RequestBuilder) -> Result<Value> {
         let response = request
             .send()
             .await
@@ -863,6 +884,10 @@ impl LightningNode for ClnNode {
             "amount_msat": invoice["invoice_amount_msat"],
         });
         self.pay(&bolt12, &invoice).await
+    }
+
+    async fn follow(&self, since: Micros, report: &Report<'_>) -> Result<()> {
+        cln_events::follow(self, since, report).await
     }
 
     async fn sent_payments(&self, _latest: usize) -> Result<Vec<SentPayment>> {
