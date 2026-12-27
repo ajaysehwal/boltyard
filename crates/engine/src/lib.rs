@@ -225,16 +225,19 @@ fn quitting() -> Error {
     Error::invalid("Boltyard is quitting")
 }
 
-type Turns = Mutex<HashMap<String, Arc<Mutex<()>>>>;
+/// Whose turn it is on each network, and how many turns there were.
+type Turns = Mutex<HashMap<String, Arc<Mutex<u64>>>>;
 
-async fn turn(turns: &Turns, network: &str) -> Arc<Mutex<()>> {
+async fn turn(turns: &Turns, network: &str) -> Arc<Mutex<u64>> {
     let mut turns = turns.lock().await;
     turns.entry(network.into()).or_default().clone()
 }
 
 /// Waits for its turn on a network.
-async fn lock(turns: &Turns, network: &str) -> OwnedMutexGuard<()> {
-    turn(turns, network).await.lock_owned().await
+async fn lock(turns: &Turns, network: &str) -> OwnedMutexGuard<u64> {
+    let mut guard = turn(turns, network).await.lock_owned().await;
+    *guard += 1;
+    guard
 }
 
 impl Engine {
@@ -266,13 +269,19 @@ impl Engine {
 
     /// Waits for other changes to the network's containers to finish, so that adding several nodes
     /// in a row never creates the same container twice.
-    async fn change(&self, network: &str) -> OwnedMutexGuard<()> {
+    async fn change(&self, network: &str) -> OwnedMutexGuard<u64> {
         lock(&self.changing, network).await
     }
 
     /// Like [`Engine::change`], but gives up when a change is being made right now.
-    async fn try_change(&self, network: &str) -> Option<OwnedMutexGuard<()>> {
+    async fn try_change(&self, network: &str) -> Option<OwnedMutexGuard<u64>> {
         turn(&self.changing, network).await.try_lock_owned().ok()
+    }
+
+    /// How many changes were made so far, to notice one that began and ended meanwhile. `None`
+    /// while one is being made.
+    async fn changes(&self, network: &str) -> Option<u64> {
+        self.try_change(network).await.map(|count| *count)
     }
 
     fn emit(&self, network: &str, node: &str, status: NodeStatus) {
