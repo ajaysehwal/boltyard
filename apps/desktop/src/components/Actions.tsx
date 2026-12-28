@@ -9,8 +9,9 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { api } from "../api";
+import type { Capabilities } from "../bindings/Capabilities";
 import { usePreferences } from "../preferences";
-import { useAction, useOpenChannel, useStored, useToast } from "../store";
+import { useAction, useOffer, useOpenChannel, useStored, useToast } from "../store";
 import { Amount, Button, Dialog, Field, Fold, Segmented, Select, sats } from "../ui";
 import { QrToggle } from "./Qr";
 
@@ -45,8 +46,8 @@ interface ActionProps {
   node: string;
   /** Other Lightning nodes of the network. */
   peers: string[];
-  /** Whether the node can create hold invoices. */
-  holds: boolean;
+  /** What the implementation of the node supports. */
+  can?: Capabilities | null;
   /** Called with the payment hash of a paid invoice. */
   onPaid?: (hash: string) => void;
   /** Called when there is nothing left to do or to show. */
@@ -97,9 +98,24 @@ export function ActionDialog({
   );
 }
 
-function Pay({ network, node, onPaid, onDone }: ActionProps) {
-  const [bolt11, setBolt11] = useState("");
-  const pay = useAction(api.payInvoice, (p) =>
+/** Pays an invoice or an offer. The amount is for an offer that leaves it open. */
+const payRequest = (network: string, node: string, request: string, amount: number | null) =>
+  isOffer(request)
+    ? api.payOffer(network, node, request, amount)
+    : api.payInvoice(network, node, request);
+
+const isOffer = (request: string) => /^lno1/i.test(request);
+
+function Pay({ network, node, can, onPaid, onDone }: ActionProps) {
+  const [{ invoiceSat }] = usePreferences();
+  const [text, setText] = useState("");
+  const [amount, setAmount] = useState(invoiceSat);
+  const request = text.trim();
+  const offered = isOffer(request);
+  const refused = offered && !can?.pay_offers;
+  const { data: offer, error } = useOffer(network, node, offered && !refused ? request : "");
+  const open = !!offer && offer.amount_msat === null;
+  const pay = useAction(payRequest, (p) =>
     p.held
       ? `${sats(p.amount_msat / 1000)} sat on hold until the receiver settles or cancels`
       : `Paid ${sats(p.amount_msat / 1000)} sat, fee ${sats(p.fee_msat)} msat`,
@@ -108,20 +124,43 @@ function Pay({ network, node, onPaid, onDone }: ActionProps) {
     <ActionForm
       submit="Pay"
       busy={pay.pending}
-      disabled={!bolt11.trim()}
+      disabled={!request || (offered && !offer)}
       onSubmit={() =>
         pay.run(
-          [network, node, bolt11.trim()],
-          (p) => (setBolt11(""), p.held || onPaid?.(p.payment_hash), onDone?.()),
+          [network, node, request, open ? amount : null],
+          (p) => (setText(""), p.held || onPaid?.(p.payment_hash), onDone?.()),
         )
       }
     >
       <Field
-        label="Invoice"
-        placeholder="lnbcrt…"
-        value={bolt11}
-        onChange={(e) => setBolt11(e.target.value)}
+        label={can?.pay_offers ? "Invoice or offer" : "Invoice"}
+        placeholder={can?.pay_offers ? "lnbcrt… or lno1…" : "lnbcrt…"}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
       />
+      {refused && (
+        <p role="status" className="text-warn">
+          This is a BOLT 12 offer, which {node} cannot pay. Core Lightning nodes can.
+        </p>
+      )}
+      {offered && error && (
+        <p role="status" className="break-words text-warn">
+          {String(error)}
+        </p>
+      )}
+      {offer && (
+        <p role="status">
+          <span className="font-semibold tabular-nums">
+            {offer.amount_msat === null
+              ? "Offer for any amount"
+              : `Offer for ${sats(offer.amount_msat / 1000)} sat`}
+          </span>
+          {offer.description && (
+            <span className="block break-words text-muted">{offer.description}</span>
+          )}
+        </p>
+      )}
+      {open && <Amount label="Amount" value={amount} onChange={setAmount} />}
     </ActionForm>
   );
 }
@@ -129,8 +168,16 @@ function Pay({ network, node, onPaid, onDone }: ActionProps) {
 /** How long to show that something was copied before closing what it was copied from. */
 const COPIED_MS = 800;
 
-/** Copies the invoice and says so. Has the focus, so Enter creates an invoice and Enter again copies it. */
-function CopyInvoice({ bolt11, onDone }: { bolt11: string; onDone?: () => void }) {
+/** Copies an invoice or offer and says so. Has the focus, so Enter creates it and Enter again copies it. */
+function CopyCreated({
+  what,
+  value,
+  onDone,
+}: {
+  what: string;
+  value: string;
+  onDone?: () => void;
+}) {
   const toast = useToast();
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -140,7 +187,7 @@ function CopyInvoice({ bolt11, onDone }: { bolt11: string; onDone?: () => void }
     // Renders of the parent must not restart the timer.
   }, [copied]);
   const copy = () =>
-    navigator.clipboard.writeText(bolt11).then(
+    navigator.clipboard.writeText(value).then(
       () => setCopied(true),
       (e) => toast(String(e), true),
     );
@@ -152,60 +199,101 @@ function CopyInvoice({ bolt11, onDone }: { bolt11: string; onDone?: () => void }
       autoFocus
       onClick={copy}
     >
-      {copied ? "Copied" : "Copy invoice"}
+      {copied ? "Copied" : `Copy ${what}`}
     </Button>
   );
 }
 
-const invoiceTypes = ["standard", "hold"] as const;
+type InvoiceType = "standard" | "hold" | "offer";
 
-function Receive({ network, node, holds, onDone }: ActionProps) {
+const amounts = ["fixed", "any"] as const;
+
+const create = async (
+  network: string,
+  node: string,
+  type: InvoiceType,
+  amount: number | null,
+  memo: string,
+) =>
+  type === "offer"
+    ? (await api.createOffer(network, node, amount, memo)).bolt12
+    : (await api.createInvoice(network, node, amount!, memo, type === "hold")).bolt11;
+
+function Receive({ network, node, can, onDone }: ActionProps) {
   const [{ invoiceSat }] = usePreferences();
   const [amount, setAmount] = useState(invoiceSat);
   const [memo, setMemo] = useState("");
-  const [type, setType] = useState<(typeof invoiceTypes)[number]>("standard");
-  const hold = holds && type === "hold";
+  const types: InvoiceType[] = [
+    "standard",
+    ...(can?.hold_invoices ? ["hold" as const] : []),
+    ...(can?.create_offers ? ["offer" as const] : []),
+  ];
+  const [picked, setPicked] = useState<InvoiceType>("standard");
+  // The panel keeps this form while another node is selected, which may not have the type.
+  const type = types.includes(picked) ? picked : "standard";
+  const hold = type === "hold";
+  const [amountType, setAmountType] = useState<(typeof amounts)[number]>("fixed");
+  const open = type === "offer" && amountType === "any";
+  const what = type === "offer" ? "offer" : "invoice";
   const [created, setCreated] = useState<string>();
-  const invoice = useAction(api.createInvoice);
+  const creation = useAction(create);
   if (created) {
     return (
       <div className="flex flex-col gap-3">
         <p>
-          <span className="font-semibold tabular-nums">{sats(amount)} sat</span> to {node}
+          <span className="font-semibold tabular-nums">
+            {open ? "Any amount" : `${sats(amount)} sat`}
+          </span>{" "}
+          to {node}
           {hold && ", on hold"}
+          {type === "offer" && ", as often as you like"}
           {memo && <span className="block break-words text-muted">{memo}</span>}
         </p>
         <p className="truncate rounded-md border border-line bg-canvas px-3 py-2 font-mono text-[12px] select-text">
           {created}
         </p>
-        {/* Uppercase makes a coarser code that scans more easily. Invoices ignore case. */}
+        {/* Uppercase makes a coarser code that scans more easily. Both kinds ignore case. */}
         <QrToggle
-          label={`QR code of an invoice for ${sats(amount)} sat`}
+          label={`QR code of an ${what} for ${open ? "any amount" : `${sats(amount)} sat`}`}
           value={created.toUpperCase()}
         >
-          <CopyInvoice bolt11={created} onDone={onDone} />
+          <CopyCreated what={what} value={created} onDone={onDone} />
         </QrToggle>
-        <Button onClick={() => setCreated(undefined)}>New invoice</Button>
+        <Button onClick={() => setCreated(undefined)}>New {what}</Button>
       </div>
     );
   }
   return (
     <ActionForm
-      submit="Create invoice"
-      busy={invoice.pending}
-      onSubmit={() => invoice.run([network, node, amount, memo, hold], (i) => setCreated(i.bolt11))}
+      submit={`Create ${what}`}
+      busy={creation.pending}
+      onSubmit={() => creation.run([network, node, type, open ? null : amount, memo], setCreated)}
     >
-      {holds && (
+      {types.length > 1 && (
         <div className="flex flex-col gap-1.5">
-          <Segmented label="Invoice type" options={invoiceTypes} value={type} onChange={setType} />
+          <Segmented label="Invoice type" options={types} value={type} onChange={setPicked} />
           {hold && (
             <p className="text-muted">
               The payment stays on hold until you settle or cancel it in the Actions tab.
             </p>
           )}
+          {type === "offer" && (
+            <p className="text-muted">
+              A BOLT 12 offer can be paid many times, by nodes that support offers.
+            </p>
+          )}
         </div>
       )}
-      <Amount label="Amount" value={amount} onChange={setAmount} />
+      {type === "offer" && (
+        <Segmented
+          label="Amount of the offer"
+          options={amounts}
+          names={{ fixed: "Fixed amount", any: "Any amount" }}
+          value={amountType}
+          onChange={setAmountType}
+        />
+      )}
+      {!open && <Amount label="Amount" value={amount} onChange={setAmount} />}
       <Field
         label="Memo (optional)"
         value={memo}

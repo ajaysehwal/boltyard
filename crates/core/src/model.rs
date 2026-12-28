@@ -5,7 +5,9 @@ use ts_rs::TS;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Capabilities {
-    pub bolt12: bool,
+    /// Whether it can receive payments through BOLT 12 offers. Some nodes need an option for that.
+    pub create_offers: bool,
+    pub pay_offers: bool,
     pub splicing: bool,
     /// Whether it can keep a payment waiting until someone decides about it.
     pub hold_invoices: bool,
@@ -81,6 +83,25 @@ pub struct Channel {
 pub struct Invoice {
     pub bolt11: String,
     pub payment_hash: String,
+}
+
+/// A BOLT 12 offer. Unlike an invoice, it can be paid many times.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Offer {
+    pub bolt12: String,
+    /// `None` if whoever pays decides.
+    #[ts(type = "number | null")]
+    pub amount_msat: Option<u64>,
+    pub description: String,
+}
+
+impl Offer {
+    /// Whether a text is an offer, rather than an invoice.
+    pub fn is(text: &str) -> bool {
+        let start = text.trim_start().get(..4);
+        start.is_some_and(|start| start.eq_ignore_ascii_case("lno1"))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

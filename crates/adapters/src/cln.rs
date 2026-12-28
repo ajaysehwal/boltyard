@@ -9,7 +9,8 @@ use base64::{Engine, engine::general_purpose::URL_SAFE};
 use boltyard_core::{
     Balance, Capabilities, Channel, ChannelState, ConnectInfo, ContainerSpec, Credential, Driver,
     Error, FailedHop, Failure, FailureReason, Forward, Hop, Invoice, LightningNode, Login,
-    NodeAccess, NodeContext, NodeInfo, Outcome, Payment, Result, SentPayment, Startup,
+    NodeAccess, NodeContext, NodeInfo, NodeSpec, Offer, Outcome, Payment, Result, SentPayment,
+    Startup,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -25,6 +26,8 @@ const CA_PATH: &str = "/root/.lightning/regtest/ca.pem";
 const CLIENT_CERT_PATH: &str = "/root/.lightning/regtest/client.pem";
 const CLIENT_KEY_PATH: &str = "/root/.lightning/regtest/client-key.pem";
 const PAYMENT_TIMEOUT_SECS: u32 = 60;
+/// How long to wait for the receiver of an offer to answer with an invoice.
+const OFFER_TIMEOUT_SECS: u64 = 20;
 /// How long to wait for the outcome of a payment. Shorter than any call may take. CLN reports a
 /// failure without waiting for the parts that arrived, so only a node that hangs reaches it.
 const OUTCOME_TIMEOUT: Duration = Duration::from_secs(80);
@@ -91,9 +94,10 @@ pub struct Cln;
 
 #[async_trait]
 impl Driver for Cln {
-    fn capabilities(&self) -> Capabilities {
+    fn capabilities(&self, _spec: &NodeSpec) -> Capabilities {
         Capabilities {
-            bolt12: true,
+            create_offers: true,
+            pay_offers: true,
             splicing: false,
             hold_invoices: false,
             remote_port: Some(REST_PORT),
@@ -539,6 +543,15 @@ fn reason(message: &str) -> FailureReason {
     }
 }
 
+/// Why the receiver of an offer did not send an invoice. It repeats the whole request first.
+fn refusal(answer: &str) -> String {
+    let words = match answer.split_once(": ") {
+        Some((request, words)) if request.starts_with("lnr1") => words,
+        _ => answer,
+    };
+    format!("the receiver did not send an invoice for this offer: {words}")
+}
+
 /// `None` for a payment that is still on its way.
 fn forwarded(raw: &Value) -> Option<Forward> {
     let hop = |channel: &str, htlc: &str, amount: &str| Hop {
@@ -589,9 +602,11 @@ impl ClnNode {
         if ok {
             return Ok(body);
         }
-        let message = body["message"]
-            .as_str()
-            .map_or_else(|| body.to_string(), String::from);
+        let message = match (body["data"]["error"].as_str(), body["message"].as_str()) {
+            (Some(answer), _) if method == "fetchinvoice" => refusal(answer),
+            (_, Some(message)) => message.into(),
+            _ => body.to_string(),
+        };
         Err(Error::node(&self.name, message))
     }
 
@@ -614,6 +629,28 @@ impl ClnNode {
             "mode": "create-or-replace",
         });
         self.call("datastore", params).await.map(drop)
+    }
+
+    /// Pays an invoice of either kind. `invoice` is what it says.
+    async fn pay(&self, invstring: &str, invoice: &Value) -> Result<Payment> {
+        let params = json!({ "invstring": invstring, "retry_for": PAYMENT_TIMEOUT_SECS });
+        let paid = self.call("xpay", params);
+        let paid = match crate::outcome(&self.name, OUTCOME_TIMEOUT, paid).await {
+            Err(Error::Node { node, message }) => {
+                // Failing to save it must not hide why the payment failed.
+                let _ = self.note_failure(invoice, &message).await;
+                return Err(Error::Node { node, message });
+            }
+            result => result?,
+        };
+        let amount_msat = msat(&paid["amount_msat"]);
+        let sent = msat(&paid["amount_sent_msat"]);
+        Ok(Payment {
+            payment_hash: text(&invoice["payment_hash"]),
+            amount_msat,
+            fee_msat: sent.saturating_sub(amount_msat),
+            held: false,
+        })
     }
 }
 
@@ -770,24 +807,62 @@ impl LightningNode for ClnNode {
 
     async fn pay_invoice(&self, bolt11: &str) -> Result<Payment> {
         let invoice = self.call("decode", json!({ "string": bolt11 })).await?;
-        let params = json!({ "invstring": bolt11, "retry_for": PAYMENT_TIMEOUT_SECS });
-        let paid = self.call("xpay", params);
-        let paid = match crate::outcome(&self.name, OUTCOME_TIMEOUT, paid).await {
-            Err(Error::Node { node, message }) => {
-                // Failing to save it must not hide why the payment failed.
-                let _ = self.note_failure(&invoice, &message).await;
-                return Err(Error::Node { node, message });
-            }
-            result => result?,
-        };
-        let amount_msat = msat(&paid["amount_msat"]);
-        let sent = msat(&paid["amount_sent_msat"]);
-        Ok(Payment {
-            payment_hash: text(&invoice["payment_hash"]),
+        self.pay(bolt11, &invoice).await
+    }
+
+    async fn create_offer(&self, amount_msat: Option<u64>, description: &str) -> Result<Offer> {
+        let amount = amount_msat.map_or_else(|| json!("any"), |msat| json!(msat));
+        let params = json!({ "amount": amount, "description": description });
+        let reply = self.call("offer", params).await?;
+        Ok(Offer {
+            bolt12: text(&reply["bolt12"]),
             amount_msat,
-            fee_msat: sent.saturating_sub(amount_msat),
-            held: false,
+            description: description.into(),
         })
+    }
+
+    async fn decode_offer(&self, bolt12: &str) -> Result<Offer> {
+        let offer = self.call("decode", json!({ "string": bolt12 })).await?;
+        if offer["type"] != "bolt12 offer" || offer["valid"] != true {
+            return Err(Error::invalid("this is not a valid BOLT 12 offer"));
+        }
+        if let Some(currency) = offer["offer_currency"].as_str() {
+            return Err(Error::invalid(format!(
+                "this offer asks for {currency}, but only offers in bitcoin can be paid"
+            )));
+        }
+        Ok(Offer {
+            bolt12: bolt12.into(),
+            amount_msat: offer["offer_amount_msat"].as_u64(),
+            description: text(&offer["offer_description"]),
+        })
+    }
+
+    async fn pay_offer(&self, bolt12: &str, amount_msat: Option<u64>) -> Result<Payment> {
+        // Paying the offer itself would not tell the payment hash.
+        let mut params = json!({ "offer": bolt12, "timeout": OFFER_TIMEOUT_SECS });
+        if let Some(amount) = amount_msat {
+            params["amount_msat"] = json!(amount);
+        }
+        let silent = |message: &str| {
+            message.contains("Timeout waiting") || message.contains("unknown next peer")
+        };
+        let reply = self.call("fetchinvoice", params).await;
+        let reply = reply.map_err(|e| match e {
+            Error::Node { node, message } if silent(&message) => Error::node(
+                &node,
+                "the receiver of this offer did not answer. It may be stopped",
+            ),
+            e => e,
+        })?;
+        let bolt12 = text(&reply["invoice"]);
+        let invoice = self.call("decode", json!({ "string": bolt12 })).await?;
+        let invoice = json!({
+            "payment_hash": invoice["invoice_payment_hash"],
+            "payee": invoice["invoice_node_id"],
+            "amount_msat": invoice["invoice_amount_msat"],
+        });
+        self.pay(&bolt12, &invoice).await
     }
 
     async fn sent_payments(&self, _latest: usize) -> Result<Vec<SentPayment>> {
@@ -840,6 +915,15 @@ mod tests {
             "payment_hash": hash, "status": status, "destination": "dave", "created_at": 10,
             "amount_msat": 500, "amount_sent_msat": 501,
         })
+    }
+
+    #[test]
+    fn a_refused_offer_says_why() {
+        let end = "for this offer: Amount must be at least 10000msat";
+        for request in ["", "lnr1qqgdnjc8: "] {
+            let words = refusal(&format!("{request}Amount must be at least 10000msat"));
+            assert!(words.ends_with(end), "{words}");
+        }
     }
 
     #[test]

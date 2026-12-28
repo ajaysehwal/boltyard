@@ -79,6 +79,8 @@ pub(crate) struct History {
     pub channels: Vec<Channel>,
     pub sent: Vec<SentPayment>,
     pub forwards: Vec<Forward>,
+    /// The hashes of payments to its offers, if it hides from the sender who it is.
+    pub paid_offers: Vec<String>,
 }
 
 /// The way of every payment that these nodes sent, latest first.
@@ -94,6 +96,10 @@ pub(crate) fn trace(nodes: &[History]) -> Vec<Route> {
 
 fn route(nodes: &[History], sender: &History, payment: &SentPayment) -> Route {
     let name = |pubkey: &str| name(nodes, pubkey);
+    let mut payment = payment.clone();
+    if let Some(receiver) = paid_through_offer(nodes, &payment) {
+        payment.destination.clone_from(&receiver.pubkey);
+    }
     let mut failure = payment.failure.clone();
     let mut complete = !payment.paths.is_empty();
     let mut paths = Vec::new();
@@ -152,8 +158,18 @@ fn route(nodes: &[History], sender: &History, payment: &SentPayment) -> Route {
         fee_msat: payment.fee_msat,
         paths,
         complete,
-        failure: failure.map(|f| explain(nodes, sender, payment, f)),
+        failure: failure.map(|f| explain(nodes, sender, &payment, f)),
     }
+}
+
+/// Some receivers of offers hide behind a key that nobody knows. They still know what they got.
+pub(crate) fn paid_through_offer<'a>(
+    nodes: impl IntoIterator<Item = &'a History>,
+    payment: &SentPayment,
+) -> Option<&'a History> {
+    nodes
+        .into_iter()
+        .find(|n| n.paid_offers.contains(&payment.payment_hash))
 }
 
 /// A node that is not running is shown by its public key.
@@ -267,6 +283,7 @@ mod tests {
             channels: channels.iter().map(channel).collect(),
             sent: Vec::new(),
             forwards: Vec::new(),
+            paid_offers: Vec::new(),
         }
     }
 
@@ -306,6 +323,20 @@ mod tests {
     fn names(route: &Route) -> Vec<(&str, &str)> {
         let hops = route.paths.iter().flatten();
         hops.map(|h| (&*h.from, &*h.to)).collect()
+    }
+
+    #[test]
+    fn a_receiver_that_hides_behind_an_offer_is_named() {
+        let mut nodes = network();
+        nodes[0].sent[0].destination = "a key that nobody knows".into();
+        let route = &trace(&nodes)[0];
+        assert_eq!(
+            (&*route.to, route.complete),
+            ("a key that nobody knows", false)
+        );
+        nodes[3].paid_offers = vec!["hash".into()];
+        let route = &trace(&nodes)[0];
+        assert_eq!((&*route.to, route.complete), ("d", true));
     }
 
     #[test]

@@ -168,6 +168,17 @@ export const useHoldInvoices = (network: string, node: string) =>
     refetchInterval: 2000,
   });
 
+/** What an offer asks for, as `node` reads it. Pass an empty text for none. */
+export const useOffer = (network: string, node: string, bolt12: string) =>
+  useQuery({
+    queryKey: ["offer", network, node, bolt12],
+    queryFn: () => api.decodeOffer(network, node, bolt12),
+    enabled: !!bolt12,
+    // An offer never changes, and a wrong one stays wrong.
+    staleTime: Infinity,
+    retry: false,
+  });
+
 export const useSnapshots = (network: string) =>
   useQuery({ queryKey: ["snapshots", network], queryFn: () => api.snapshots(network) });
 

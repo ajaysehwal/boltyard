@@ -3,19 +3,23 @@ use std::{sync::Arc, time::Duration};
 use async_trait::async_trait;
 use boltyard_core::{
     Balance, Capabilities, Channel, ChannelState, ConnectInfo, ContainerSpec, Driver, Error,
-    Invoice, LightningNode, Login, NodeAccess, NodeContext, NodeInfo, Payment, Result, Startup,
+    Invoice, LightningNode, Login, NodeAccess, NodeContext, NodeInfo, NodeSpec, Offer, Payment,
+    Result, Startup,
 };
 use ldk_server_client::{
     client::LdkServerClient,
     error::{LdkServerError, LdkServerErrorCode},
     ldk_server_grpc::{
         api::{
-            Bolt11ReceiveRequest, Bolt11SendRequest, CloseChannelRequest, ConnectPeerRequest,
-            ForceCloseChannelRequest, GetBalancesRequest, GetNodeInfoRequest,
-            GetPaymentDetailsRequest, ListChannelsRequest, OnchainReceiveRequest,
-            OpenChannelRequest, open_channel_request,
+            Bolt11ReceiveRequest, Bolt11SendRequest, Bolt12ReceiveRequest, Bolt12SendRequest,
+            CloseChannelRequest, ConnectPeerRequest, DecodeOfferRequest, ForceCloseChannelRequest,
+            GetBalancesRequest, GetNodeInfoRequest, GetPaymentDetailsRequest, ListChannelsRequest,
+            OnchainReceiveRequest, OpenChannelRequest, open_channel_request,
         },
-        types::{Bolt11InvoiceDescription, PaymentStatus, bolt11_invoice_description},
+        types::{
+            Bolt11InvoiceDescription, PaymentStatus, bolt11_invoice_description, offer_amount,
+            payment_kind,
+        },
     },
 };
 use tokio::time::{Instant, sleep};
@@ -31,9 +35,10 @@ pub struct LdkServer;
 
 #[async_trait]
 impl Driver for LdkServer {
-    fn capabilities(&self) -> Capabilities {
+    fn capabilities(&self, _spec: &NodeSpec) -> Capabilities {
         Capabilities {
-            bolt12: true,
+            create_offers: true,
+            pay_offers: true,
             splicing: true,
             // It has them, but Boltyard does not use them yet.
             hold_invoices: false,
@@ -163,6 +168,46 @@ impl LdkNode {
             LdkServerErrorCode::InternalError => Error::unreachable(&self.name, e.message),
             _ => Error::node(&self.name, e.message),
         }
+    }
+}
+
+impl LdkNode {
+    /// Waits for the final outcome of a payment.
+    async fn finished(&self, id: String) -> Result<Payment> {
+        let deadline = Instant::now() + PAYMENT_TIMEOUT;
+        while Instant::now() < deadline {
+            let request = GetPaymentDetailsRequest {
+                payment_id: id.clone(),
+            };
+            let reply = self
+                .client
+                .get_payment_details(request)
+                .await
+                .map_err(|e| self.err(e))?;
+            if let Some(payment) = reply.payment {
+                if payment.status == PaymentStatus::Succeeded as i32 {
+                    let hash = match payment.kind.and_then(|k| k.kind) {
+                        Some(payment_kind::Kind::Bolt12Offer(offer)) => offer.hash,
+                        _ => None,
+                    };
+                    return Ok(Payment {
+                        // For BOLT 11 payments, the ID is the hash.
+                        payment_hash: hash.unwrap_or(id),
+                        amount_msat: payment.amount_msat.unwrap_or(0),
+                        fee_msat: payment.fee_paid_msat.unwrap_or(0),
+                        held: false,
+                    });
+                }
+                if payment.status == PaymentStatus::Failed as i32 {
+                    return Err(Error::node(&self.name, "payment failed"));
+                }
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+        Err(Error::Timeout(format!(
+            "{} to complete the payment",
+            self.name
+        )))
     }
 }
 
@@ -326,35 +371,51 @@ impl LightningNode for LdkNode {
             .await
             .map_err(|e| self.err(e))?
             .payment_id;
-        let deadline = Instant::now() + PAYMENT_TIMEOUT;
-        while Instant::now() < deadline {
-            let request = GetPaymentDetailsRequest {
-                payment_id: id.clone(),
-            };
-            let reply = self
-                .client
-                .get_payment_details(request)
-                .await
-                .map_err(|e| self.err(e))?;
-            if let Some(payment) = reply.payment {
-                if payment.status == PaymentStatus::Succeeded as i32 {
-                    return Ok(Payment {
-                        // For BOLT11 payments, these are the same.
-                        payment_hash: id,
-                        amount_msat: payment.amount_msat.unwrap_or(0),
-                        fee_msat: payment.fee_paid_msat.unwrap_or(0),
-                        held: false,
-                    });
-                }
-                if payment.status == PaymentStatus::Failed as i32 {
-                    return Err(Error::node(&self.name, "payment failed"));
-                }
+        self.finished(id).await
+    }
+
+    async fn create_offer(&self, amount_msat: Option<u64>, description: &str) -> Result<Offer> {
+        let request = Bolt12ReceiveRequest {
+            description: description.into(),
+            amount_msat,
+            ..Default::default()
+        };
+        let reply = self.client.bolt12_receive(request).await;
+        Ok(Offer {
+            bolt12: reply.map_err(|e| self.err(e))?.offer,
+            amount_msat,
+            description: description.into(),
+        })
+    }
+
+    async fn decode_offer(&self, bolt12: &str) -> Result<Offer> {
+        let request = DecodeOfferRequest {
+            offer: bolt12.into(),
+        };
+        let reply = self.client.decode_offer(request).await;
+        let offer = reply.map_err(|e| self.err(e))?;
+        let amount_msat = match offer.amount.and_then(|a| a.amount) {
+            None => None,
+            Some(offer_amount::Amount::BitcoinAmountMsats(msat)) => Some(msat),
+            Some(offer_amount::Amount::CurrencyAmount(_)) => {
+                return Err(Error::invalid("only offers in bitcoin can be paid"));
             }
-            sleep(Duration::from_millis(100)).await;
-        }
-        Err(Error::Timeout(format!(
-            "{} to complete the payment",
-            self.name
-        )))
+        };
+        Ok(Offer {
+            bolt12: bolt12.into(),
+            amount_msat,
+            description: offer.description.unwrap_or_default(),
+        })
+    }
+
+    async fn pay_offer(&self, bolt12: &str, amount_msat: Option<u64>) -> Result<Payment> {
+        let request = Bolt12SendRequest {
+            offer: bolt12.into(),
+            amount_msat,
+            ..Default::default()
+        };
+        let reply = self.client.bolt12_send(request).await;
+        self.finished(reply.map_err(|e| self.err(e))?.payment_id)
+            .await
     }
 }

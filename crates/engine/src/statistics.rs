@@ -218,8 +218,10 @@ impl Watch {
                 self.amount_msat += payment.amount_msat;
                 self.fee_msat += payment.fee_msat;
                 self.nodes.entry(history.name.clone()).or_default().sent += 1;
-                let mut others = reading.histories.iter();
-                if let Some((to, _)) = others.find(|(h, _)| h.pubkey == payment.destination) {
+                let others = || reading.histories.iter().map(|(history, _)| history);
+                let to = routes::paid_through_offer(others(), payment)
+                    .or_else(|| others().find(|h| h.pubkey == payment.destination));
+                if let Some(to) = to {
                     self.nodes.entry(to.name.clone()).or_default().received += 1;
                 }
             }
@@ -487,6 +489,7 @@ mod tests {
                 channels: Vec::new(),
                 sent,
                 forwards,
+                paid_offers: Vec::new(),
             };
             (history, 100)
         };
@@ -497,6 +500,21 @@ mod tests {
             ],
             usage: HashMap::new(),
         }
+    }
+
+    #[test]
+    fn a_receiver_that_hides_behind_an_offer_is_counted() {
+        let start = Instant::now();
+        let mut watch = Watch::new(start);
+        watch.update(&spec(), reading(vec![], vec![]), start);
+        let mut hidden = payment(1, false);
+        hidden.destination = "a key that nobody knows".into();
+        let mut reading = reading(vec![hidden], vec![]);
+        reading.histories[1].0.paid_offers = vec!["1".into()];
+        watch.update(&spec(), reading, start);
+        let numbers = watch.statistics(&spec(), start);
+        let received: Vec<_> = numbers.nodes.iter().map(|n| n.received).collect();
+        assert_eq!((numbers.paid, received), (1, vec![0, 1]));
     }
 
     #[test]

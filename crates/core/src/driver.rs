@@ -4,7 +4,7 @@ use async_trait::async_trait;
 
 use crate::{
     Balance, Capabilities, Channel, ConnectInfo, Credential, Error, Forward, HoldInvoice, Invoice,
-    NodeInfo, NodeSpec, Payment, Result, SentPayment, Startup, WebInterface,
+    NodeInfo, NodeSpec, Offer, Payment, Result, SentPayment, Startup, WebInterface,
 };
 
 /// A container to run, described without reference to any container engine.
@@ -51,7 +51,8 @@ pub trait NodeAccess: Send + Sync {
 /// Knows how to run one Lightning implementation and how to talk to it.
 #[async_trait]
 pub trait Driver: Send + Sync {
-    fn capabilities(&self) -> Capabilities;
+    /// What a node with these settings can do. Some of it depends on its startup command.
+    fn capabilities(&self, spec: &NodeSpec) -> Capabilities;
     fn startup(&self) -> Startup;
     /// Fails if the node has a startup command that cannot work.
     fn container(&self, ctx: &NodeContext<'_>) -> Result<ContainerSpec>;
@@ -77,6 +78,10 @@ pub trait Driver: Send + Sync {
 
 fn no_hold_invoices() -> Error {
     Error::invalid("only LND and Lightning Terminal nodes can create hold invoices")
+}
+
+fn cannot_pay_offers() -> Error {
+    Error::invalid("this node cannot pay BOLT 12 offers. Core Lightning nodes can")
 }
 
 /// The operations every Lightning node supports, whatever its implementation.
@@ -122,6 +127,23 @@ pub trait LightningNode: Send + Sync {
     }
     /// Pays an invoice and waits for the final outcome.
     async fn pay_invoice(&self, bolt11: &str) -> Result<Payment>;
+    /// Creates a BOLT 12 offer. Without an amount, whoever pays it decides.
+    async fn create_offer(&self, _amount_msat: Option<u64>, _description: &str) -> Result<Offer> {
+        Err(Error::invalid("this node cannot create BOLT 12 offers"))
+    }
+    /// Reads an offer that this node is about to pay.
+    async fn decode_offer(&self, _bolt12: &str) -> Result<Offer> {
+        Err(cannot_pay_offers())
+    }
+    /// Pays an offer and waits for the final outcome. `amount_msat` is for offers without one.
+    async fn pay_offer(&self, _bolt12: &str, _amount_msat: Option<u64>) -> Result<Payment> {
+        Err(cannot_pay_offers())
+    }
+    /// The payment hashes of the latest payments to offers of this node. Only for nodes that hide
+    /// from the sender who they are. Without this, nobody could tell who was paid.
+    async fn paid_offers(&self) -> Result<Vec<String>> {
+        Ok(Vec::new())
+    }
     /// Payments this node sent, without those still on their way. At least the `latest` ones, if there
     /// are that many. Empty if the implementation does not say how they went.
     async fn sent_payments(&self, _latest: usize) -> Result<Vec<SentPayment>> {

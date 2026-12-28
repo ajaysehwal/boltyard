@@ -128,7 +128,7 @@ export function NodeInspector({
                 network={network}
                 node={node.name}
                 peers={peers}
-                holds={holds}
+                can={node.capabilities}
                 onPaid={onPaid}
               />
             </>

@@ -29,6 +29,7 @@ built with Rust and Tauri.
 - **Automatic payments.** Let nodes pay each other at an interval, with random amounts, to give your software live traffic.
 - **Live statistics.** See payments, failures and routing fees as they happen, and the processor and memory use of every node.
 - **Hold invoices.** Keep a payment waiting on an LND or Lightning Terminal node, then settle it or send it back.
+- **BOLT 12 offers.** Create one with a fixed or an open amount, and pay it as often as you like.
 - **Payment routes.** See the way a payment went on the canvas, hop by hop, with amounts and fees.
 - **Failed payments.** See why a payment failed in plain words, and the channel where it stopped.
 - **Ready to connect.** Copy a macaroon or rune with just the rights you need, as hex, base64, a file, `.env` lines or a `curl` command.
@@ -155,6 +156,8 @@ boltyard open demo alice bob
 boltyard invoice demo bob 5000
 boltyard pay demo alice <invoice>
 boltyard invoice demo bob 5000 --hold   # then hold-ls, settle or cancel
+boltyard offer demo carol 5000          # a BOLT 12 offer, without a number for any amount
+boltyard pay demo dave lno1… --amount 2000
 boltyard payments demo                  # the latest payments, their routes, and why some failed
 boltyard status demo --json
 boltyard connect demo alice             # addresses, macaroons and certificates
@@ -369,6 +372,28 @@ args = ["--debuglevel=debug"]
 | `tor` | Whether the node uses Tor. Not for `bitcoind` and `ldk-server` |
 | `lnc` | Whether apps can use Lightning Node Connect. LND only, because it is always on in Lightning Terminal |
 
+### BOLT 12 offers
+
+An offer is like an invoice that can be paid many times. Choose **Offer** in **Create invoice**, and paste offers
+into **Pay invoice**.
+
+| | Create offers | Pay offers |
+| --- | --- | --- |
+| Core Lightning | Yes | Yes |
+| LND, Lightning Terminal | With options, from LND 0.22 | No |
+
+LND needs these lines in the startup command of a **new** node, before its first start. It does not move the data of
+an existing node to SQLite, and such a node no longer starts with them:
+
+```
+--db.backend=sqlite
+--db.use-native-sql
+--protocol.bolt12-offers
+```
+
+A node that is added to a running network starts at once, so stop the network first. In Lightning Terminal, the
+options start with `--lnd.` instead of `--`.
+
 ### Startup commands
 
 The **Config** tab of a node shows the whole command it starts with. Change any option, delete its line to turn
@@ -492,12 +517,15 @@ Polar is mature and does more. Boltyard focuses on being small, quick and script
 - **Hold invoices.** Only LND and Lightning Terminal nodes can create them, because Core Lightning needs a
   plugin that its image does not include. Any node can pay them. Those created by other software can only
   be cancelled here.
+- **Offers.** Core Lightning ignores a node that asks for invoices more than once in 250 ms, so paying offers in
+  quick succession can fail. LND nodes name themselves in the offers that Boltyard creates. Those of `lncli` hide
+  the node, and need a neighbor with other channels.
 - **Payment routes.** LND reports payments it passed on up to 15 seconds later, so a route can appear in
   steps. Routes need every node on the way to be running, and LDK Server does not report its part yet.
 - **Failed payments.** Core Lightning does not keep the reason, so Boltyard saves it for payments made with
-  it. For those made by other software, and for BOLT 12 offers, only what the nodes on the way report is
-  shown. LND and Lightning Terminal nodes that have been running since before an update to this version
-  need a restart to keep the whole route.
+  it. For those made by other software, only what the nodes on the way report is shown. LND and Lightning
+  Terminal nodes that have been running since before an update to this version need a restart to keep the
+  whole route.
 - **Payments that LND splits.** If some parts arrive and others fail, the receiver holds the ones that arrived
   for two minutes, so it takes that long until the payment fails.
 - **Automatic payments.** They are part of a node's latest payments, so many of them push yours out of that list.

@@ -3,7 +3,11 @@
 /**
  * What a node implementation supports. Clients branch on these, never on the node kind.
  */
-export type Capabilities = { bolt12: boolean, splicing: boolean, 
+export type Capabilities = { 
+/**
+ * Whether it can receive payments through BOLT 12 offers. Some nodes need an option for that.
+ */
+create_offers: boolean, pay_offers: boolean, splicing: boolean, 
 /**
  * Whether it can keep a payment waiting until someone decides about it.
  */

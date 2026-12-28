@@ -91,7 +91,7 @@ impl Engine {
     ) -> Option<(Arc<dyn LightningNode>, HoldInvoice)> {
         let holders = spec.lightning_nodes().filter(|n| {
             let driver = lightning_driver(n);
-            driver.is_ok_and(|d| d.capabilities().hold_invoices)
+            driver.is_ok_and(|d| d.capabilities(n).hold_invoices)
         });
         let find = holders.map(|n| async move {
             let look = async {

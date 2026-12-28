@@ -7,7 +7,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use async_trait::async_trait;
 use boltyard_core::{
     Capabilities, ConnectInfo, ContainerSpec, Credential, Driver, Error, LightningNode, Login,
-    NodeAccess, NodeContext, Result, Startup, WebInterface,
+    NodeAccess, NodeContext, NodeSpec, Result, Startup, WebInterface,
 };
 use serde::Deserialize;
 
@@ -67,10 +67,10 @@ pub struct Litd;
 
 #[async_trait]
 impl Driver for Litd {
-    fn capabilities(&self) -> Capabilities {
+    fn capabilities(&self, spec: &NodeSpec) -> Capabilities {
         Capabilities {
             lnc_built_in: true,
-            ..Lnd.capabilities()
+            ..Lnd.capabilities(spec)
         }
     }
 
