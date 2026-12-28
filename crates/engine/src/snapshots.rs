@@ -277,6 +277,12 @@ impl Engine {
 
         let running = self.running_nodes(network).await?;
         let switched = async {
+            // Of the nodes that go away. The others keep their files, which may be in use.
+            for node in &current.nodes {
+                if restored.node(&node.name).is_err() {
+                    self.saved_keys.delete(network, Some(&node.name))?;
+                }
+            }
             self.pause(&current).await?;
             self.store.update(network, |spec| {
                 *spec = restored.clone();

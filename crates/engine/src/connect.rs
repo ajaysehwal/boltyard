@@ -37,6 +37,10 @@ impl SavedKeys {
         for secret in secrets {
             let Some(file) = &secret.file else { continue };
             let path = dir.join(file);
+            // Something may be reading it right now.
+            if fs::read(&path).is_ok_and(|saved| saved == secret.content) {
+                continue;
+            }
             let mut options = OpenOptions::new();
             options.write(true).create(true).truncate(true);
             #[cfg(unix)]
@@ -123,10 +127,15 @@ mod tests {
         let secrets = [secret(Some("admin.macaroon")), secret(None)];
         let alice = keys.save("net", "alice", secrets.iter()).unwrap();
         let bob = keys.save("net", "bob", secrets.iter()).unwrap();
-        // Again, because they are written every time they are asked for.
+        let file = alice.join("admin.macaroon");
+        let written = || fs::metadata(&file).unwrap().modified().unwrap();
+        let first = written();
+        // Only a file that has changed is written again.
+        keys.save("net", "alice", secrets.iter()).unwrap();
+        assert_eq!(written(), first);
+        fs::write(&file, "old").unwrap();
         keys.save("net", "alice", secrets.iter()).unwrap();
         assert_eq!(fs::read_dir(&alice).unwrap().count(), 1);
-        let file = alice.join("admin.macaroon");
         assert_eq!(fs::read(&file).unwrap(), [1, 2, 255]);
         #[cfg(unix)]
         {

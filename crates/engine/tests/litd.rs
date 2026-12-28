@@ -129,6 +129,23 @@ async fn run(engine: &Engine, network: &str) -> Result<()> {
     let stopped = engine.state(network).await?;
     assert!(!stopped.nodes[2].lnc && stopped.nodes[2].web.is_none());
     assert!(engine.web(network, "hub").await.is_err());
+
+    // A node without Taproot Assets still shows how to use everything else.
+    let command = engine.default_command(NodeKind::Litd).replace(
+        "--taproot-assets-mode=integrated",
+        "--taproot-assets-mode=disable",
+    );
+    let plain = NodeSpec {
+        command: Some(command),
+        ..NodeSpec::new("plain", NodeKind::Litd)
+    };
+    engine.add_node(network, plain)?;
+    engine.start_node(network, "plain").await?;
+    let info = engine.connect_info(network, "plain").await?;
+    let has = |name: &str| info.logins.iter().any(|l| l.name == name);
+    assert!(has("Admin") && has("Lightning Terminal") && has("Faraday"));
+    assert!(!has("Taproot Assets"));
+    assert_eq!(info.certificates.len(), 2);
     Ok(())
 }
 

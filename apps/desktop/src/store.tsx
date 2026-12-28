@@ -17,6 +17,7 @@ import {
 } from "react";
 import { api, onEvent } from "./api";
 import type { NetworkState } from "./bindings/NetworkState";
+import type { NodeState } from "./bindings/NodeState";
 import type { NodeKind } from "./bindings/NodeKind";
 import type { PlannedChannel } from "./bindings/PlannedChannel";
 import type { SetupProgress } from "./bindings/SetupProgress";
@@ -116,10 +117,11 @@ export const useDefaultCommand = (kind: NodeKind) =>
 export const useSpec = (network: string) =>
   useQuery({ queryKey: ["spec", network], queryFn: () => api.spec(network) });
 
-export const useConnectInfo = (network: string, node: string) =>
+/** Asks again when a port of the node has moved. */
+export const useConnectInfo = (network: string, { name, ports }: NodeState) =>
   useQuery({
-    queryKey: ["connect", network, node],
-    queryFn: () => api.connectInfo(network, node),
+    queryKey: ["connect", network, name, ports],
+    queryFn: () => api.connectInfo(network, name),
   });
 
 /** The folder with the keys of a node. Saves them again each time, in case they have changed. */

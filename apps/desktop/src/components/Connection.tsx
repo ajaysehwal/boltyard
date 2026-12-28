@@ -17,7 +17,7 @@ const FILE = "File";
 
 /** What software needs to use a node: where it is, how to log in, and what to trust. */
 export function Connection({ network, node }: Props) {
-  const { data: info, error } = useConnectInfo(network, node.name);
+  const { data: info, error } = useConnectInfo(network, node);
   if (error)
     return (
       <Section title="Addresses">

@@ -147,7 +147,10 @@ async fn a_network_can_go_back_again_and_again() {
         pay(engine, network, "alice", "bob", 250_000).await?;
         engine.add_node(network, NodeSpec::new("carol", NodeKind::Lnd))?;
         engine.start_node(network, "carol").await?;
+        let kept = engine.save_keys(network, "alice").await?;
+        let gone = engine.save_keys(network, "carol").await?;
         let layout = engine.restore_snapshot(network, "funded").await?;
+        assert!(kept.exists() && !gone.exists(), "carol is gone, alice not");
         assert_eq!(layout.as_deref(), Some("mine"));
         let first = engine.state(network).await?;
         assert_eq!(essence(&first), essence(&before));
