@@ -511,7 +511,8 @@ Polar is mature and does more. Boltyard focuses on being small, quick and script
   plugin that its image does not include. Any node can pay them. Those created by other software can only
   be cancelled here.
 - **Payment routes.** LND reports payments it passed on up to 15 seconds later, so a route can appear in
-  steps. Routes need every node on the way to be running, and LDK Server does not report its part yet.
+  steps. Routes need every node on the way to be running. LDK Server does not say which way its payments went,
+  why they failed, or who got them. The receiver is shown if it is another LDK Server node of the same network.
 - **Failed payments.** Core Lightning does not keep the reason, so Boltyard saves it for payments made with
   it. For those made by other software, and for BOLT 12 offers, only what the nodes on the way report is
   shown. LND and Lightning Terminal nodes that have been running since before an update to this version
@@ -520,7 +521,7 @@ Polar is mature and does more. Boltyard focuses on being small, quick and script
   for two minutes, so it takes that long until the payment fails.
 - **Automatic payments.** They are part of a node's latest payments, so many of them push yours out of that list.
 - **Statistics.** LND reports payments it passed on up to 15 seconds later, so **Routed** and **Earned** follow
-  behind. LDK Server does not report its payments yet. If a node sends thousands of payments within seconds,
+  behind. Payments that LDK Server passed on are not counted. If a node sends thousands of payments within seconds,
   some may be missing, and the panel says so. 900 payments in 8 seconds were all counted.
   Payments that would have to be split over several channels are skipped.
 - **Older Lightning Terminal.** Versions with an LND that does not know Bitcoin Core 31 yet, such as

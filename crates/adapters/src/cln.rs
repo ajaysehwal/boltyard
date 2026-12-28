@@ -115,6 +115,7 @@ impl Driver for Cln {
             env,
             ports: vec![P2P_PORT, REST_PORT, GRPC_PORT],
             data_dir: DATA_DIR.into(),
+            files: Vec::new(),
         })
     }
 

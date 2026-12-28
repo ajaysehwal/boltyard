@@ -1527,9 +1527,9 @@ impl Engine {
                 .map(|n| self.history(&spec, n, routes::LIMIT)),
         )
         .await?;
-        Ok(routes::trace(
-            &nodes.into_iter().flatten().collect::<Vec<_>>(),
-        ))
+        let mut nodes: Vec<_> = nodes.into_iter().flatten().collect();
+        routes::find_receivers(nodes.iter_mut());
+        Ok(routes::trace(&nodes))
     }
 
     /// What a node remembers, with at least its `latest` payments. `None` for a node that is not
@@ -1550,10 +1550,11 @@ impl Engine {
         }
         let read = async {
             let connection = self.connect(network, node).await?;
-            let (info, channels, sent, forwards) = tokio::try_join!(
+            let (info, channels, sent, received, forwards) = tokio::try_join!(
                 connection.info(),
                 connection.channels(),
                 connection.sent_payments(latest),
+                connection.received_payments(latest),
                 connection.forwards(),
             )?;
             Ok(History {
@@ -1561,6 +1562,7 @@ impl Engine {
                 pubkey: info.pubkey,
                 channels,
                 sent,
+                received,
                 forwards,
             })
         };

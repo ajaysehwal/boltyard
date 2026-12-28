@@ -6,7 +6,7 @@
 //!
 //! The same goes for payments that failed: senders do not always know where, or why.
 
-use std::cmp::Reverse;
+use std::{cmp::Reverse, collections::HashMap};
 
 use boltyard_core::{
     Channel, FailedHop, Failure, FailureReason, Forward, Hop, Outcome, SentPayment,
@@ -78,7 +78,27 @@ pub(crate) struct History {
     pub pubkey: String,
     pub channels: Vec<Channel>,
     pub sent: Vec<SentPayment>,
+    /// Hashes of payments, if the node reports them.
+    pub received: Vec<String>,
     pub forwards: Vec<Forward>,
+}
+
+/// Fills in who was paid where the sender does not say it, but the receiver does.
+pub(crate) fn find_receivers<'a>(nodes: impl Iterator<Item = &'a mut History>) {
+    let mut nodes: Vec<_> = nodes.collect();
+    let received: HashMap<_, _> = nodes
+        .iter_mut()
+        .flat_map(|n| {
+            let hashes = std::mem::take(&mut n.received);
+            hashes.into_iter().map(|hash| (hash, n.pubkey.clone()))
+        })
+        .collect();
+    let sent = nodes.iter_mut().flat_map(|n| &mut n.sent);
+    for payment in sent.filter(|p| p.destination.is_empty()) {
+        if let Some(receiver) = received.get(&payment.payment_hash) {
+            payment.destination.clone_from(receiver);
+        }
+    }
 }
 
 /// The way of every payment that these nodes sent, latest first.
@@ -159,7 +179,8 @@ fn route(nodes: &[History], sender: &History, payment: &SentPayment) -> Route {
 /// A node that is not running is shown by its public key.
 fn name(nodes: &[History], pubkey: &str) -> String {
     if pubkey.is_empty() {
-        // LND does not say where a payment without an invoice was going, if it never left.
+        // LND does not say where a payment without an invoice was going, if it never left. LDK Server
+        // never does, so this is a node that is not part of the network or does not report it.
         return "unknown receiver".into();
     }
     let node = nodes.iter().find(|n| n.pubkey == pubkey);
@@ -266,6 +287,7 @@ mod tests {
             pubkey: format!("pk-{name}"),
             channels: channels.iter().map(channel).collect(),
             sent: Vec::new(),
+            received: Vec::new(),
             forwards: Vec::new(),
         }
     }
@@ -314,6 +336,24 @@ mod tests {
         assert_eq!(names(&routes[0]), [("a", "b"), ("b", "c"), ("c", "d")]);
         assert_eq!(routes[0].paths[0][2].amount_msat, 100);
         assert!(routes[0].complete);
+    }
+
+    #[test]
+    fn receivers_say_who_was_paid() {
+        let mut nodes = vec![node("a", &[]), node("b", &[])];
+        for hash in ["to b", "to a stranger"] {
+            let mut payment = payment("", vec![]);
+            payment.payment_hash = hash.into();
+            payment.destination.clear();
+            nodes[0].sent.push(payment);
+        }
+        nodes[1].received = vec!["to b".into()];
+        find_receivers(nodes.iter_mut());
+        let routes = trace(&nodes);
+        assert_eq!(
+            routes.iter().map(|r| &*r.to).collect::<Vec<_>>(),
+            ["b", "unknown receiver"]
+        );
     }
 
     #[test]

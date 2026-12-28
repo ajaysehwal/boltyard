@@ -20,8 +20,5 @@ RUN set -eu; \
     rm -rf /src; \
     apt-get purge -y --auto-remove $tools; \
     rm -rf /var/lib/apt/lists/*
-# The block server can be set only in a file. Used when the container is given its path.
-RUN mkdir /etc/ldk-server \
-    && printf '[esplora]\nserver_url = "https://mutinynet.com/api"\n' > /etc/ldk-server/mutinynet.toml
 EXPOSE 9735 3536
 ENTRYPOINT ["ldk-server"]

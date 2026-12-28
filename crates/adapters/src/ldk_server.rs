@@ -3,7 +3,8 @@ use std::{sync::Arc, time::Duration};
 use async_trait::async_trait;
 use boltyard_core::{
     Balance, Capabilities, Chain, Channel, ChannelState, ContainerSpec, Credential, Driver, Error,
-    Invoice, LightningNode, NodeAccess, NodeContext, NodeInfo, Payment, Result, Startup,
+    Failure, Invoice, LightningNode, NodeAccess, NodeContext, NodeInfo, Payment, Result,
+    SentPayment, Startup,
 };
 use ldk_server_client::{
     client::LdkServerClient,
@@ -12,10 +13,13 @@ use ldk_server_client::{
         api::{
             Bolt11ReceiveRequest, Bolt11SendRequest, CloseChannelRequest, ConnectPeerRequest,
             ForceCloseChannelRequest, GetBalancesRequest, GetNodeInfoRequest,
-            GetPaymentDetailsRequest, ListChannelsRequest, OnchainReceiveRequest,
-            OpenChannelRequest, open_channel_request,
+            GetPaymentDetailsRequest, ListChannelsRequest, ListPaymentsRequest,
+            OnchainReceiveRequest, OpenChannelRequest, open_channel_request,
         },
-        types::{Bolt11InvoiceDescription, PaymentStatus, bolt11_invoice_description},
+        types::{
+            self, Bolt11InvoiceDescription, PaymentDirection, PaymentStatus,
+            bolt11_invoice_description, payment_kind::Kind,
+        },
     },
 };
 use tokio::{
@@ -27,8 +31,11 @@ use crate::{P2P_PORT, bitcoind};
 
 const GRPC_PORT: u16 = 3536;
 const DATA_DIR: &str = "/data";
-/// Part of the image. Holds what cannot be set in any other way.
+/// The block server can be set only in a file.
 const MUTINYNET_CONFIG: &str = "/etc/ldk-server/mutinynet.toml";
+const MUTINYNET_SERVER: &str = "[esplora]\nserver_url = \"https://mutinynet.com/api\"\n";
+/// How long a channel can take until it can be closed, for instance after a payment or a restart.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 const PAYMENT_TIMEOUT: Duration = Duration::from_secs(60);
 const INVOICE_EXPIRY_SECS: u32 = 3600;
 
@@ -118,6 +125,10 @@ impl Driver for LdkServer {
             env: spec.env.clone(),
             ports: vec![P2P_PORT, GRPC_PORT],
             data_dir: DATA_DIR.into(),
+            files: match ctx.chain {
+                Chain::Regtest => Vec::new(),
+                Chain::Mutinynet => vec![(MUTINYNET_CONFIG.into(), MUTINYNET_SERVER.into())],
+            },
         })
     }
 
@@ -167,11 +178,45 @@ struct LdkNode {
     name: String,
     announce_channels: bool,
     /// LDK Server turns down all but two requests at a time from one computer, so only one is sent
-    /// at a time. That leaves room for another client, such as the command line.
+    /// at a time. That leaves room for another client, such as the command line. The limit is only
+    /// about requests that are still arriving, so those that wait for another node do not count.
     client: Mutex<LdkServerClient>,
 }
 
 impl LdkNode {
+    /// For requests that wait for another node, which can take many seconds. Others go on meanwhile.
+    async fn patient_client(&self) -> LdkServerClient {
+        self.client.lock().await.clone()
+    }
+
+    /// The latest Lightning payments in one direction, without those still on their way.
+    async fn payments(
+        &self,
+        direction: PaymentDirection,
+        latest: usize,
+    ) -> Result<Vec<SentPayment>> {
+        let mut payments = Vec::new();
+        let mut seen = 0;
+        let mut page_token = None;
+        // Both directions come in the same list. A node that only receives has none to find.
+        while payments.len() < latest && seen < 2 * latest {
+            let request = ListPaymentsRequest { page_token };
+            let reply = self.client.lock().await.list_payments(request).await;
+            let page = reply.map_err(|e| self.err(e))?;
+            seen += page.payments.len();
+            let wanted = page
+                .payments
+                .iter()
+                .filter(|p| p.direction == direction as i32);
+            payments.extend(wanted.filter_map(finished));
+            page_token = page.next_page_token;
+            if page_token.is_none() {
+                break;
+            }
+        }
+        Ok(payments)
+    }
+
     fn err(&self, e: LdkServerError) -> Error {
         match e.error_code {
             // The client reports transport failures this way.
@@ -233,8 +278,7 @@ impl LightningNode for LdkNode {
             address: address.into(),
             persist: true,
         };
-        self.client
-            .lock()
+        self.patient_client()
             .await
             .connect_peer(request)
             .await
@@ -259,8 +303,7 @@ impl LightningNode for LdkNode {
             announce_channel: self.announce_channels,
             ..Default::default()
         };
-        self.client
-            .lock()
+        self.patient_client()
             .await
             .open_channel(request)
             .await
@@ -329,12 +372,26 @@ impl LightningNode for LdkNode {
                 user_channel_id,
                 counterparty_node_id,
             };
-            self.client
-                .lock()
-                .await
-                .close_channel(request)
-                .await
-                .map(drop)
+            let deadline = Instant::now() + CLOSE_TIMEOUT;
+            loop {
+                let result = self
+                    .client
+                    .lock()
+                    .await
+                    .close_channel(request.clone())
+                    .await;
+                match result {
+                    // LDK refuses while it still saves the last payment, or while the other node is
+                    // reconnecting, and does not say which.
+                    Err(e)
+                        if e.error_code == LdkServerErrorCode::LightningError
+                            && Instant::now() < deadline =>
+                    {
+                        sleep(Duration::from_millis(250)).await;
+                    }
+                    result => break result.map(drop),
+                }
+            }
         };
         result.map_err(|e| self.err(e))
     }
@@ -405,5 +462,76 @@ impl LightningNode for LdkNode {
             "{} to complete the payment",
             self.name
         )))
+    }
+
+    async fn sent_payments(&self, latest: usize) -> Result<Vec<SentPayment>> {
+        self.payments(PaymentDirection::Outbound, latest).await
+    }
+
+    async fn received_payments(&self, latest: usize) -> Result<Vec<String>> {
+        let received = self.payments(PaymentDirection::Inbound, latest).await?;
+        Ok(received.into_iter().map(|p| p.payment_hash).collect())
+    }
+}
+
+/// LDK Server does not say who was paid, which way, or why it failed.
+fn finished(payment: &types::Payment) -> Option<SentPayment> {
+    let payment_hash = match payment.kind.as_ref()?.kind.as_ref()? {
+        Kind::Bolt11(p) => p.hash.clone(),
+        Kind::Spontaneous(p) => p.hash.clone(),
+        // Without a hash, nobody answered the request for an invoice.
+        Kind::Bolt12Offer(p) => p.hash.clone().unwrap_or_else(|| payment.payment_id.clone()),
+        Kind::Bolt12Refund(p) => p.hash.clone().unwrap_or_else(|| payment.payment_id.clone()),
+        Kind::Onchain(_) => return None,
+    };
+    let failure = match PaymentStatus::from_i32(payment.status)? {
+        PaymentStatus::Pending => return None,
+        PaymentStatus::Succeeded => None,
+        PaymentStatus::Failed => Some(Failure::default()),
+    };
+    Some(SentPayment {
+        payment_hash,
+        destination: String::new(),
+        created_at: payment.latest_update_timestamp,
+        amount_msat: payment.amount_msat.unwrap_or(0),
+        fee_msat: payment.fee_paid_msat.unwrap_or(0),
+        paths: Vec::new(),
+        failure,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn payment(kind: Kind, status: PaymentStatus) -> types::Payment {
+        types::Payment {
+            payment_id: "id".into(),
+            kind: Some(types::PaymentKind { kind: Some(kind) }),
+            amount_msat: Some(5_000),
+            fee_paid_msat: Some(7),
+            direction: PaymentDirection::Outbound as i32,
+            status: status as i32,
+            latest_update_timestamp: 9,
+        }
+    }
+
+    #[test]
+    fn only_finished_lightning_payments_count() {
+        let bolt11 = || {
+            Kind::Bolt11(types::Bolt11 {
+                hash: "hash".into(),
+                ..Default::default()
+            })
+        };
+        let paid = finished(&payment(bolt11(), PaymentStatus::Succeeded)).unwrap();
+        assert_eq!((&*paid.payment_hash, paid.created_at), ("hash", 9));
+        assert_eq!((paid.amount_msat, paid.fee_msat), (5_000, 7));
+        assert!(paid.failure.is_none());
+        let failed = finished(&payment(bolt11(), PaymentStatus::Failed)).unwrap();
+        assert!(failed.failure.is_some());
+        assert!(finished(&payment(bolt11(), PaymentStatus::Pending)).is_none());
+        let deposit = Kind::Onchain(types::Onchain::default());
+        assert!(finished(&payment(deposit, PaymentStatus::Succeeded)).is_none());
     }
 }

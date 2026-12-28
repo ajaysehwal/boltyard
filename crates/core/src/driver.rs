@@ -8,7 +8,7 @@ use crate::{
 };
 
 /// A container to run, described without reference to any container engine.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContainerSpec {
     pub image: String,
     pub cmd: Vec<String>,
@@ -17,6 +17,8 @@ pub struct ContainerSpec {
     pub ports: Vec<u16>,
     /// Where the node keeps its state. Backed by a volume, so it survives recreation.
     pub data_dir: String,
+    /// Paths and contents of files to add before it starts, for what no option can set.
+    pub files: Vec<(String, String)>,
 }
 
 /// What a driver may know about its surroundings when describing a container.
@@ -132,6 +134,11 @@ pub trait LightningNode: Send + Sync {
     /// Payments this node sent, without those still on their way. At least the `latest` ones, if there
     /// are that many. Empty if the implementation does not say how they went.
     async fn sent_payments(&self, _latest: usize) -> Result<Vec<SentPayment>> {
+        Ok(Vec::new())
+    }
+    /// Hashes of the latest payments this node received. Only needed from implementations that do not
+    /// say who they paid, to find the receiver among the other nodes.
+    async fn received_payments(&self, _latest: usize) -> Result<Vec<String>> {
         Ok(Vec::new())
     }
     /// Payments this node passed on. A recent one can be missing for some seconds, and some

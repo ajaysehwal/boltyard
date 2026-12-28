@@ -17,6 +17,7 @@ function role({ from, to }: Route, node: string) {
 }
 
 function via(route: Route) {
+  if (!route.paths.length) return "route not reported";
   const between = [
     ...new Set(
       route.paths.flatMap((path) => stops(path).slice(1, route.complete ? -1 : undefined)),
@@ -127,6 +128,14 @@ export function RouteBar({ route, onClose }: { route: Route; onClose: () => void
       <div className="flex min-w-0 flex-col gap-0.5 py-0.5">
         {failure ? (
           <Way steps={attempt(route)} tone="text-danger" />
+        ) : !paths.length ? (
+          <Way
+            steps={[
+              { name: route.from, by: "start" },
+              { name: route.to, by: "unknown" },
+            ]}
+            tone="text-ok"
+          />
         ) : (
           paths.map((path, i) => <Way key={i} steps={paidSteps(path)} tone="text-ok" />)
         )}
@@ -135,7 +144,11 @@ export function RouteBar({ route, onClose }: { route: Route; onClose: () => void
           {sats(route.amount_msat / 1000)} sat
           {failure ? " not paid" : `, fee ${sats(route.fee_msat)} msat`}
           {paths.length > 1 && `, in ${paths.length} parts`}
-          {!failure && !complete && `. Waiting for the rest of the way to ${route.to}.`}
+          {!failure && !paths.length && `. ${route.from} does not report the way it went.`}
+          {!failure &&
+            !complete &&
+            paths.length > 0 &&
+            `. Waiting for the rest of the way to ${route.to}.`}
           {failure && !complete && paths.length > 0 && ". Not every node reports the way it went."}
         </p>
       </div>

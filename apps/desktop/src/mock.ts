@@ -303,6 +303,16 @@ const payments: Route[] = [
   payment(31, 500_000_000, 0, [hop("c", "carol", "bob", 500_000_000)]),
 ];
 
+/** LDK Server reports neither the route nor who was paid, unless that node is in the network. */
+const mutinynetPayments: Route[] = [
+  { ...payment(3, 12_000_000, 0, [hop("a", "alice", "bob", 0)]), paths: [], complete: false },
+  {
+    ...payment(8, 5_000_000, 1005, [hop("a", "alice", "unknown receiver", 0)]),
+    paths: [],
+    complete: false,
+  },
+];
+
 const words = "blur shift amateur truly style slot length used always decorate";
 const past = (hours: number) => Date.now() / 1000 - hours * 3600;
 const session = (
@@ -672,7 +682,8 @@ mockIPC(
     }
     if (cmd === "remove_snapshot")
       snapshots = snapshots.filter((s) => s.name !== (args as { name: string }).name);
-    if (cmd === "payments") return payments;
+    if (cmd === "payments")
+      return (args as { network: string }).network === "mutinynet-1" ? mutinynetPayments : payments;
     if (cmd === "pay_invoice") return { ...payments.find((p) => !p.failure), held: false };
     if (cmd === "hold_invoices")
       return holds.filter((h) => h.node === (args as { node: string }).node);

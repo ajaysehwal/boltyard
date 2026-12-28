@@ -229,6 +229,7 @@ pub fn container(spec: &NodeSpec, cmd: Vec<String>) -> ContainerSpec {
         env: spec.env.clone(),
         ports: vec![P2P_PORT, REST_PORT, GRPC_PORT],
         data_dir: DATA_DIR.into(),
+        files: Vec::new(),
     }
 }
 

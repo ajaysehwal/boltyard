@@ -389,11 +389,13 @@ impl Engine {
         }));
         let (histories, usage) = join(histories, usage).await;
         let problem = |e| debug!("no statistics from `{network}`: {e}");
+        let mut histories: Vec<_> = histories
+            .into_iter()
+            .filter_map(|h| h.map_err(problem).ok()?)
+            .collect();
+        routes::find_receivers(histories.iter_mut().map(|(history, _)| history));
         let reading = Reading {
-            histories: histories
-                .into_iter()
-                .filter_map(|h| h.map_err(problem).ok()?)
-                .collect(),
+            histories,
             usage: usage
                 .into_iter()
                 .filter_map(|(name, u)| Some((name.clone(), u.map_err(problem).ok()??)))
@@ -491,6 +493,7 @@ mod tests {
                 pubkey: format!("pk-{name}"),
                 channels: Vec::new(),
                 sent,
+                received: Vec::new(),
                 forwards,
             };
             (history, 100)

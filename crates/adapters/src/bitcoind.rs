@@ -72,6 +72,7 @@ impl Bitcoind {
             env: BTreeMap::clone(&spec.env),
             ports: vec![RPC_PORT, ZMQ_BLOCK_PORT, ZMQ_TX_PORT],
             data_dir: "/home/bitcoin/.bitcoin".into(),
+            files: Vec::new(),
         })
     }
 

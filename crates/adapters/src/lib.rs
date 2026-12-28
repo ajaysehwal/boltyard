@@ -258,16 +258,16 @@ mod tests {
     #[test]
     fn ldk_server_follows_the_chain() {
         let mut spec = NodeSpec::new("alice", NodeKind::LdkServer);
-        let options = |spec: &NodeSpec, chain| {
+        let container = |spec: &NodeSpec, chain| {
             let driver = super::driver(spec.kind).unwrap();
-            let container = driver.container(&NodeContext {
+            driver.container(&NodeContext {
                 spec,
                 chain,
                 bitcoind_host: "btc",
                 tor: None,
-            });
-            container.map(|c| c.cmd)
+            })
         };
+        let options = |spec: &NodeSpec, chain| container(spec, chain).map(|c| c.cmd);
         let private = options(&spec, Chain::Regtest).unwrap();
         assert!(private.contains(&"--node-network=regtest".into()));
         assert!(private.contains(&"--bitcoind-rpc-address=btc:18443".into()));
@@ -280,7 +280,10 @@ mod tests {
             assert!(public.iter().all(|o| !o.contains(word)), "{public:?}");
         }
         let config = public.iter().find(|o| !o.starts_with('-')).unwrap();
-        assert!(super::dockerfile(&spec).unwrap().contains(config.as_str()));
+        // Images from before Mutinynet do not have that file.
+        let files = |chain| container(&spec, chain).unwrap().files;
+        assert_eq!(files(Chain::Mutinynet)[0].0, *config);
+        assert!(files(Chain::Regtest).is_empty());
 
         // A command for one chain is refused on the other, also without the block server.
         let command = |chain| super::startup(NodeKind::LdkServer, chain).text();
