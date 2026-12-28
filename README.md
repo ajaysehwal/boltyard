@@ -92,7 +92,7 @@ failed is shown in red, up to the channel where it stopped.
 | Create and start Bitcoin Core, two LND nodes and one Core Lightning node | 3.4 s |
 | Start the same network again | 1.6 s |
 | App memory, web view included | 92 MB |
-| Disk image | 5.7 MB |
+| Disk image | 6.8 MB |
 
 <sub>Medians on an Apple M4 with 16 GB and macOS 27.2: ten launches with no networks, and three
 networks with their images already downloaded. Containers use memory of their own.</sub>
@@ -452,7 +452,7 @@ Polar is mature and does more. Boltyard focuses on being small, quick and script
 
 | | Boltyard | Polar 4.0 |
 | --- | --- | --- |
-| Download, macOS on Apple silicon | 5.7 MB | 94 MB |
+| Download, macOS on Apple silicon | 6.8 MB | 94 MB |
 | Built with | Tauri 2, Rust | Electron 13 |
 | Bitcoin Core, LND, Core Lightning | Yes | Yes |
 | Lightning Terminal | Yes | Yes |
