@@ -2,6 +2,7 @@
 
 mod bitcoind;
 mod cln;
+mod connect;
 mod http;
 mod ldk_server;
 mod litd;
@@ -14,6 +15,7 @@ use boltyard_core::{Driver, Error, NodeKind, NodeSpec, Result, Startup};
 use tokio::time::timeout;
 
 pub use bitcoind::Bitcoind;
+pub use connect::docs;
 pub use litd::{LIT_DIR, holds_sessions, litcli, sub_servers};
 
 /// The driver for a Lightning node kind, or `None` for a node that is not one.

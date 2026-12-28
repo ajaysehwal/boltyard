@@ -3,8 +3,8 @@ use std::{collections::BTreeMap, sync::Arc};
 use async_trait::async_trait;
 
 use crate::{
-    Balance, Capabilities, Channel, Credential, Error, Forward, HoldInvoice, Invoice, NodeInfo,
-    NodeSpec, Payment, Result, SentPayment, Startup, WebInterface,
+    Balance, Capabilities, Channel, ConnectInfo, Credential, Error, Forward, HoldInvoice, Invoice,
+    NodeInfo, NodeSpec, Payment, Result, SentPayment, Startup, WebInterface,
 };
 
 /// A container to run, described without reference to any container engine.
@@ -57,8 +57,9 @@ pub trait Driver: Send + Sync {
     fn container(&self, ctx: &NodeContext<'_>) -> Result<ContainerSpec>;
     /// Fails with [`crate::Error::Unreachable`] while the node is still starting.
     async fn connect(&self, name: &str, access: &dyn NodeAccess) -> Result<Arc<dyn LightningNode>>;
-    /// What a developer needs to use this node from their own code.
-    async fn credentials(&self, access: &dyn NodeAccess) -> Result<Vec<Credential>>;
+    /// What a developer needs to use this node from their own code, without what is the same for
+    /// every implementation.
+    async fn connect_info(&self, access: &dyn NodeAccess) -> Result<ConnectInfo>;
     /// The link that mobile wallets scan to use this node at `address`, a `host:port` that can be
     /// reached from outside, and the secret in it.
     async fn wallet_link(

@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use boltyard_core::{ChannelState, Credential, NetworkSpec, NodeKind, NodeSpec};
+use boltyard_core::{ChannelState, ConnectInfo, NetworkSpec, NodeKind, NodeSpec};
 use boltyard_engine::{Engine, NodeState, NodeStatus};
 use futures_util::StreamExt;
 
@@ -86,15 +86,14 @@ async fn run(
     // Implementations disagree on whether a repeated payment is an error, but it must move nothing.
     let _ = engine.pay_invoice(network, "bob", &invoice.bolt11).await;
 
-    let credentials = engine.credentials(network, "alice").await?;
-    assert!(
-        credentials.iter().all(|c| !c.value.is_empty()),
-        "{credentials:?}"
-    );
+    let info = engine.connect_info(network, "alice").await?;
     let alice = &engine.state(network).await?.nodes[1];
+    check_logins(alice.kind, &info);
     if alice.kind == NodeKind::Cln {
-        check_cln_apis(home, alice, &credentials);
+        check_cln_apis(home, alice, &info);
     }
+    check_saved_keys(engine, network, &info).await?;
+    check_bitcoind(&engine.connect_info(network, "bitcoind").await?);
 
     // The node's own client works in the terminal without any setup.
     let mut terminal = engine.terminal(network, "alice").await?;
@@ -431,11 +430,122 @@ async fn litd_to_cln() {
     contract("litd-cln", NodeKind::Litd, NodeKind::Cln).await;
 }
 
+/// Runs a command exactly as the app shows it.
+fn shell(command: &str) -> String {
+    let output = std::process::Command::new("sh")
+        .args(["-c", &format!("{command} --silent --max-time 10")])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// Every login works as it is shown, and allows no more than it says.
+fn check_logins(kind: NodeKind, info: &ConnectInfo) {
+    let names: Vec<_> = info.logins.iter().map(|l| l.name.as_str()).collect();
+    let lnd = [
+        "Admin",
+        "Read-only",
+        "Invoices",
+        "Hold invoices",
+        "Router",
+        "Wallet",
+        "Signer",
+        "Chain notifier",
+    ];
+    let expected = match kind {
+        NodeKind::Lnd => lnd.to_vec(),
+        NodeKind::Litd => [
+            &lnd[..],
+            &["Lightning Terminal", "Taproot Assets", "Faraday"],
+        ]
+        .concat(),
+        NodeKind::Cln => vec!["Full", "Read-only", "Invoices"],
+        _ => vec!["Admin"],
+    };
+    assert_eq!(names, expected);
+    for login in &info.logins {
+        let secrets = login.secrets.iter().flat_map(|s| &s.formats);
+        assert!(
+            secrets.chain(&login.links).all(|c| !c.value.is_empty()),
+            "{login:?}"
+        );
+        assert!(
+            login
+                .env
+                .lines()
+                .all(|l| l.split_once('=').is_some_and(|(_, v)| !v.is_empty()))
+        );
+        if let Some(curl) = &login.curl {
+            let answer: serde_json::Value = serde_json::from_str(&shell(curl)).unwrap_or_default();
+            let refused = answer.get("code").is_some() || answer.is_null();
+            assert!(!refused, "{}: {answer}", login.name);
+        }
+    }
+    // The same request, with what makes an invoice and with what only looks.
+    let create = |login: &str| {
+        let curl = info
+            .logins
+            .iter()
+            .find(|l| l.name == login)
+            .unwrap()
+            .curl
+            .clone()
+            .unwrap();
+        let (command, url) = curl.rsplit_once(' ').unwrap();
+        let host = url.split('/').take(3).collect::<Vec<_>>().join("/");
+        let (path, body) = match kind {
+            NodeKind::Cln => (
+                "/v1/invoice",
+                format!(r#"{{"amount_msat":1000,"label":"{login}","description":"x"}}"#),
+            ),
+            _ => ("/v1/invoices", r#"{"value":1}"#.into()),
+        };
+        let json = "--header 'Content-Type: application/json'";
+        let answer = shell(&format!("{command} {json} --data '{body}' {host}{path}"));
+        answer.contains("lnbcrt")
+    };
+    if kind != NodeKind::LdkServer {
+        assert!(create("Invoices"));
+        assert!(!create("Read-only"));
+    }
+}
+
+/// The files hold the same as what is shown, and there is one for every secret.
+async fn check_saved_keys(
+    engine: &Engine,
+    network: &str,
+    info: &ConnectInfo,
+) -> boltyard_core::Result<()> {
+    let folder = engine.save_keys(network, "alice").await?;
+    let secrets = info.logins.iter().flat_map(|l| &l.secrets);
+    for secret in secrets.chain(&info.certificates) {
+        let content = std::fs::read(folder.join(secret.file.as_ref().unwrap())).unwrap();
+        assert_eq!(content, secret.content, "{}", secret.label);
+    }
+    // Asking again gives the same runes instead of new ones.
+    assert_eq!(&engine.connect_info(network, "alice").await?, info);
+    Ok(())
+}
+
+fn check_bitcoind(info: &ConnectInfo) {
+    assert!(shell(info.logins[0].curl.as_ref().unwrap()).contains("\"regtest\""));
+    for address in &info.addresses {
+        let host = address.value.rsplit('/').next().unwrap();
+        assert!(std::net::TcpStream::connect(host).is_ok(), "{address:?}");
+    }
+    assert!(info.addresses.iter().any(|a| a.label == "Peer address"));
+}
+
 /// Other software can use both APIs of Core Lightning with nothing but what the app shows.
-fn check_cln_apis(home: &Path, node: &NodeState, credentials: &[Credential]) {
+fn check_cln_apis(home: &Path, node: &NodeState, info: &ConnectInfo) {
     let value = |label: &str| {
-        let found = credentials.iter().find(|c| c.label.starts_with(label));
-        &found.unwrap_or_else(|| panic!("no {label}")).value
+        let found = info
+            .certificates
+            .iter()
+            .find(|c| c.label.starts_with(label));
+        found
+            .and_then(|c| c.format("PEM"))
+            .unwrap_or_else(|| panic!("no {label}"))
     };
     let file = |name: &str, content: &[u8]| {
         let path = home.join(name);
@@ -467,7 +577,7 @@ fn check_cln_apis(home: &Path, node: &NodeState, credentials: &[Credential]) {
     assert!(!unknown.contains("alice"), "{unknown:?}");
 
     let rest = format!("https://localhost:{}/v1/getinfo", node.ports[&3010]);
-    let rune = format!("Rune: {}", value("Rune"));
+    let rune = format!("Rune: {}", info.logins[0].secrets[0].formats[0].value);
     let info = curl(&["--cacert", &ca, "-X", "POST", "-H", &rune, &rest]);
     assert!(info.contains("alice"), "{info:?}");
 }

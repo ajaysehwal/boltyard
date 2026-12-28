@@ -6,12 +6,15 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use async_trait::async_trait;
 use boltyard_core::{
-    Capabilities, ContainerSpec, Credential, Driver, Error, LightningNode, NodeAccess, NodeContext,
-    Result, Startup, WebInterface,
+    Capabilities, ConnectInfo, ContainerSpec, Credential, Driver, Error, LightningNode, Login,
+    NodeAccess, NodeContext, Result, Startup, WebInterface,
 };
 use serde::Deserialize;
 
-use crate::lnd::{self, Lnd};
+use crate::{
+    connect,
+    lnd::{self, Lnd},
+};
 
 const HTTPS_PORT: u16 = 8443;
 /// The web interface once more, without the certificate that browsers warn about.
@@ -20,6 +23,45 @@ const HTTP_PORT: u16 = 8444;
 const PASSWORD: &str = "boltyard";
 /// Where it keeps what is not part of LND, Faraday or Taproot Assets, such as sessions of apps.
 pub const LIT_DIR: &str = "/root/.lnd/lit";
+
+/// A macaroon of a program that runs next to LND.
+struct Macaroon {
+    path: &'static str,
+    /// What it is called next to the macaroons of LND.
+    file: &'static str,
+    name: &'static str,
+    about: &'static str,
+    /// What its variables in a `.env` file start with.
+    env: &'static str,
+    ask: Option<&'static str>,
+}
+
+const MACAROONS: [Macaroon; 3] = [
+    Macaroon {
+        path: "/root/.lnd/lit/regtest/lit.macaroon",
+        file: "lit.macaroon",
+        name: "Lightning Terminal",
+        about: "Can manage sessions and accounts.",
+        env: "LIT",
+        ask: Some("/v1/sessions"),
+    },
+    Macaroon {
+        path: "/root/.lnd/tapd/data/regtest/admin.macaroon",
+        file: "tapd.macaroon",
+        name: "Taproot Assets",
+        about: "Can do everything with Taproot Assets.",
+        env: "TAPD",
+        ask: Some("/v1/taproot-assets/getinfo"),
+    },
+    Macaroon {
+        path: "/root/.lnd/faraday/regtest/faraday.macaroon",
+        file: "faraday.macaroon",
+        name: "Faraday",
+        about: "Can read reports about channels.",
+        env: "FARADAY",
+        ask: None,
+    },
+];
 
 pub struct Litd;
 
@@ -93,8 +135,37 @@ impl Driver for Litd {
         Lnd.connect(name, access).await
     }
 
-    async fn credentials(&self, access: &dyn NodeAccess) -> Result<Vec<Credential>> {
-        Lnd.credentials(access).await
+    async fn connect_info(&self, access: &dyn NodeAccess) -> Result<ConnectInfo> {
+        let mut info = Lnd.connect_info(access).await?;
+        let (grpc, rest) = (&info.addresses[0].value, &info.addresses[1].value);
+        for macaroon in MACAROONS {
+            let content = access.read_file(macaroon.path).await?;
+            let hex = hex::encode(&content);
+            info.logins.push(Login {
+                name: macaroon.name.into(),
+                about: macaroon.about.into(),
+                links: Vec::new(),
+                env: connect::env(&[
+                    (&format!("{}_GRPC_HOST", macaroon.env), grpc),
+                    (&format!("{}_REST_URL", macaroon.env), rest),
+                    (&format!("{}_MACAROON_HEX", macaroon.env), &hex),
+                    (
+                        &format!("{}_TLS_CERT_BASE64", macaroon.env),
+                        info.certificates[0].format("Base64").unwrap_or_default(),
+                    ),
+                ]),
+                curl: macaroon.ask.map(|path| lnd::curl(rest, &hex, path)),
+                secrets: vec![connect::binary("Macaroon", macaroon.file, content)],
+            });
+        }
+        // The port of the web interface serves every gRPC API too, with a certificate of its own.
+        let https = connect::address(access, "All APIs (gRPC)", "", "127.0.0.1", HTTPS_PORT)?;
+        info.addresses.push(https);
+        let cert = access.read_file(&format!("{LIT_DIR}/tls.cert")).await?;
+        let label = "TLS certificate of the web interface";
+        let cert = connect::pem(label, "lit-tls.cert", cert);
+        info.certificates.push(cert);
+        Ok(info)
     }
 
     async fn wallet_link(

@@ -5,7 +5,7 @@ use std::{
 };
 
 use anyhow::{Context, bail};
-use boltyard_core::{AutoPay, HoldInvoice, NetworkSpec, NodeKind, NodeSpec};
+use boltyard_core::{AutoPay, ConnectInfo, HoldInvoice, Login, NetworkSpec, NodeKind, NodeSpec};
 use boltyard_engine::{
     AutoPayOutcome, AutoPayTally, AutoPayment, Engine, ImportPlan, ImportSource, LncAccess,
     LncSession, LncStatus, NetworkState, NewLncSession, NodeStatus, NoteKind, Route, SetupProgress,
@@ -155,6 +155,22 @@ enum Command {
         /// Turn it off instead.
         #[arg(long)]
         off: bool,
+    },
+    /// Print the addresses of a node, and what to log in with: macaroons, runes and certificates.
+    ///
+    /// With --json, every login comes in every format.
+    Connect {
+        network: String,
+        node: String,
+        /// Which login to print, such as read-only. The first one can do everything.
+        #[arg(long)]
+        login: Option<String>,
+        /// Print only the lines for a `.env` file.
+        #[arg(long, conflicts_with = "files")]
+        env: bool,
+        /// Save all of them as files, and print the folder.
+        #[arg(long, conflicts_with = "login")]
+        files: bool,
     },
     /// Print the address and the password of a node's web interface. Lightning Terminal only.
     Web { network: String, node: String },
@@ -755,6 +771,32 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
                 )
             })
         }
+        Command::Connect {
+            network,
+            node,
+            files: true,
+            ..
+        } => {
+            let folder = engine.save_keys(&network, &node).await?;
+            done(json, &folder, || folder.display().to_string())
+        }
+        Command::Connect {
+            network,
+            node,
+            login,
+            env,
+            ..
+        } => {
+            let mut info = engine.connect_info(&network, &node).await?;
+            if let Some(name) = login {
+                info.logins = vec![find_login(info.logins, &name)?];
+            }
+            let shown = info.logins.first().context("this node has no login")?;
+            match env {
+                true => done(json, &shown.env, || shown.env.clone()),
+                false => done(json, &info, || connect_text(&info, shown)),
+            }
+        }
         Command::Web { network, node } => {
             let web = engine.web(&network, &node).await?;
             done(json, &web, || {
@@ -1173,6 +1215,34 @@ async fn new_from_template(
         .with_context(|| format!("{name} was created, but is not complete"))?;
     let seconds = started.elapsed().as_secs_f32();
     done(json, &spec, || format!("{name} is ready ({seconds:.1}s)"))
+}
+
+/// Finds a login by its name, however it is written: `read-only`, `readonly` or `Read-only`.
+fn find_login(logins: Vec<Login>, name: &str) -> anyhow::Result<Login> {
+    let plain = |name: &str| name.to_lowercase().replace(['-', ' ', '_'], "");
+    let names: Vec<_> = logins.iter().map(|l| l.name.to_lowercase()).collect();
+    let found = logins.into_iter().find(|l| plain(&l.name) == plain(name));
+    found.with_context(|| format!("no login `{name}`, only {}", names.join(", ")))
+}
+
+fn connect_text(info: &ConnectInfo, login: &Login) -> String {
+    let mut lines = Vec::new();
+    let mut add = |label: &str, value: &str| lines.push(format!("{label}: {value}"));
+    for address in &info.addresses {
+        add(&address.label, &address.value);
+    }
+    add("Login", &format!("{} ({})", login.name, login.about));
+    for secret in &login.secrets {
+        add(&secret.label, &secret.formats[0].value);
+    }
+    for link in &login.links {
+        add(&link.label, &link.value);
+    }
+    if let Some(curl) = &login.curl {
+        add("Try it", curl);
+    }
+    add("Shell", &info.shell);
+    lines.join("\n")
 }
 
 fn done(
