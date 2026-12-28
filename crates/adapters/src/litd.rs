@@ -139,7 +139,10 @@ impl Driver for Litd {
         let mut info = Lnd.connect_info(access).await?;
         let (grpc, rest) = (&info.addresses[0].value, &info.addresses[1].value);
         for macaroon in MACAROONS {
-            let content = access.read_file(macaroon.path).await?;
+            // Each program can be turned off, and then has none.
+            let Ok(content) = access.read_file(macaroon.path).await else {
+                continue;
+            };
             let hex = hex::encode(&content);
             info.logins.push(Login {
                 name: macaroon.name.into(),

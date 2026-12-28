@@ -407,6 +407,8 @@ impl Engine {
                 "the network cannot work without `{node}`"
             )));
         }
+        // First, so that nothing else has changed if it fails.
+        self.saved_keys.delete(network, Some(node))?;
         self.remove_helpers(network, node).await?;
         self.runtime
             .remove_node(network, node, target.volume())
@@ -420,7 +422,6 @@ impl Engine {
             Ok(())
         })?;
         self.memory.forget(network, node);
-        self.saved_keys.delete(network, Some(node))?;
         self.emit(network, node, NodeStatus::Stopped);
         Ok(())
     }
@@ -433,6 +434,8 @@ impl Engine {
         if node == name {
             return Ok(());
         }
+        // Also first, so that a node never ends up with half of its new name.
+        self.saved_keys.delete(network, Some(node))?;
         self.connections
             .lock()
             .await
@@ -442,7 +445,6 @@ impl Engine {
         self.remove_helpers(network, node).await?;
         // First, so that the new name is never shown without its channels.
         self.memory.rename(network, node, name);
-        self.saved_keys.delete(network, Some(node))?;
         {
             let mut watched = self.watched();
             self.store.update(network, |spec| spec.rename(node, name))?;
@@ -1227,6 +1229,7 @@ impl Engine {
     pub async fn remove(&self, network: &str) -> Result<()> {
         let _guard = self.change(network).await;
         let spec = self.store.load(network)?;
+        self.saved_keys.delete(network, None)?;
         try_join_all(
             spec.lightning_nodes()
                 .map(|n| self.remove_helpers(network, &n.name)),
@@ -1247,7 +1250,6 @@ impl Engine {
             .retain(|(n, _), _| n != network);
         self.store.delete(network)?;
         self.memory.forget_network(network);
-        self.saved_keys.delete(network, None)?;
         self.watched().forget(network);
         Ok(())
     }

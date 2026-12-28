@@ -314,7 +314,23 @@ async fn edit(engine: &Engine, network: &str) -> boltyard_core::Result<()> {
     assert_eq!(before.nodes[2].channels[0].state, ChannelState::Active);
 
     // Both implementations keep their identity, ports and channel under a new name.
+    let keys = engine.save_keys(network, "alice").await?;
+    let allow = |mode| {
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(mode);
+        std::fs::set_permissions(&keys, mode).unwrap();
+    };
+    // If its saved keys cannot be deleted, nothing else changes either.
+    allow(0o500);
+    assert!(engine.rename_node(network, "alice", "shop").await.is_err());
+    assert!(engine.remove_node(network, "alice").await.is_err());
+    let same = engine.state(network).await?;
+    assert_eq!(
+        (&*same.nodes[1].name, same.nodes[1].status),
+        ("alice", Running)
+    );
+    allow(0o700);
     engine.rename_node(network, "alice", "shop").await?;
+    assert!(!keys.exists());
     assert_eq!(engine.state(network).await?.nodes[1].status, Stopped);
     engine.start_node(network, "shop").await?;
     engine.rename_node(network, "bob", "customer").await?;
