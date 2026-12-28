@@ -10,7 +10,7 @@ use base64::{
     engine::general_purpose::{STANDARD as BASE64, URL_SAFE_NO_PAD},
 };
 use boltyard_core::{
-    Balance, Capabilities, Channel, ChannelState, ContainerSpec, Credential, Driver, Error,
+    Balance, Capabilities, Chain, Channel, ChannelState, ContainerSpec, Credential, Driver, Error,
     FailedHop, Failure, FailureReason, Forward, HoldInvoice, HoldStatus, Hop, Invoice,
     LightningNode, NodeAccess, NodeContext, NodeInfo, NodeSpec, Outcome, Payment, Result,
     SentPayment, Startup, TorAccess,
@@ -42,6 +42,7 @@ impl Driver for Lnd {
         Capabilities {
             bolt12: false,
             splicing: false,
+            seed_phrase: false,
             hold_invoices: true,
             remote_port: Some(REST_PORT),
             lnc: true,
@@ -49,7 +50,7 @@ impl Driver for Lnd {
         }
     }
 
-    fn startup(&self) -> Startup {
+    fn startup(&self, _chain: Chain) -> Startup {
         Startup {
             program: "lnd",
             options: options(),
@@ -58,7 +59,11 @@ impl Driver for Lnd {
     }
 
     fn container(&self, ctx: &NodeContext<'_>) -> Result<ContainerSpec> {
-        let mut cmd = with_tor(crate::options(ctx.spec, ctx.bitcoind_host)?, ctx.tor, "--");
+        let mut cmd = with_tor(
+            crate::options(ctx.spec, ctx.chain, ctx.bitcoind_host)?,
+            ctx.tor,
+            "--",
+        );
         if ctx.spec.lnc {
             // Lightning Terminal needs this to limit what each app can do.
             cmd.push("--rpcmiddleware.enable".into());
@@ -224,6 +229,7 @@ pub fn container(spec: &NodeSpec, cmd: Vec<String>) -> ContainerSpec {
         env: spec.env.clone(),
         ports: vec![P2P_PORT, REST_PORT, GRPC_PORT],
         data_dir: DATA_DIR.into(),
+        files: Vec::new(),
     }
 }
 

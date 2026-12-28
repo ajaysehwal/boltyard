@@ -115,7 +115,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use boltyard_core::{NodeKind, NodeSpec};
+    use boltyard_core::{Chain, NodeKind, NodeSpec};
 
     #[test]
     fn saves_lists_and_deletes() {
@@ -124,6 +124,7 @@ mod tests {
         let nodes = vec![NodeSpec::new("bitcoind", NodeKind::Bitcoind)];
         let spec = NetworkSpec {
             name: "demo".into(),
+            chain: Chain::Regtest,
             mine_every: None,
             payments: None,
             nodes,

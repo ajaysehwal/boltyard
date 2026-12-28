@@ -12,7 +12,8 @@ use std::{
 };
 
 use boltyard_core::{
-    AutoPay, Channel, Credential, HoldInvoice, Invoice, NetworkSpec, NodeKind, NodeSpec, Payment,
+    AutoPay, Chain, Channel, Credential, HoldInvoice, Invoice, NetworkSpec, NodeKind, NodeSpec,
+    Payment,
 };
 use boltyard_engine::{
     DOWNLOADS, Engine, Exported, ImageSettings, ImportPlan, Imported, LncSession, NetworkState,
@@ -39,6 +40,9 @@ struct App {
     export_to: Mutex<Option<PathBuf>>,
     import_from: Mutex<Option<PathBuf>>,
 }
+
+/// Where Mutinynet gives coins away, to people who sign in there.
+const FAUCET: &str = "https://faucet.mutinynet.com/";
 
 /// Steps of [`App::quit`].
 const RUNNING: u8 = 0;
@@ -111,11 +115,12 @@ async fn draft(
     app: State<'_, App>,
     handle: AppHandle,
     name: String,
+    chain: Chain,
     counts: Vec<(NodeKind, usize)>,
 ) -> CommandResult<NetworkSpec> {
     app.engine(&handle)
         .await?
-        .draft(&name, &counts)
+        .draft(&name, chain, &counts)
         .map_err(message)
 }
 
@@ -197,8 +202,9 @@ async fn default_command(
     app: State<'_, App>,
     handle: AppHandle,
     kind: NodeKind,
+    chain: Chain,
 ) -> CommandResult<String> {
-    Ok(app.engine(&handle).await?.default_command(kind))
+    Ok(app.engine(&handle).await?.default_command(kind, chain))
 }
 
 #[tauri::command]
@@ -761,6 +767,39 @@ async fn fund(
 }
 
 #[tauri::command]
+async fn new_address(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+) -> CommandResult<String> {
+    app.engine(&handle)
+        .await?
+        .new_address(&network, &node)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn seed_phrase(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+) -> CommandResult<String> {
+    app.engine(&handle)
+        .await?
+        .seed_phrase(&network, &node)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+fn open_faucet() -> CommandResult<()> {
+    browse(FAUCET)
+}
+
+#[tauri::command]
 async fn open_channel(
     app: State<'_, App>,
     handle: AppHandle,
@@ -1105,6 +1144,9 @@ fn main() {
             statistics,
             reset_statistics,
             fund,
+            new_address,
+            seed_phrase,
+            open_faucet,
             open_channel,
             close_channel,
             create_invoice,

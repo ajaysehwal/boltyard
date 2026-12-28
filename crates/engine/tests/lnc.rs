@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use boltyard_core::{NodeKind, Result};
+use boltyard_core::{Chain, NodeKind, Result};
 use boltyard_engine::{Engine, LNC_MAILBOX, LncAccess, LncStatus, NewLncSession, NodeStatus};
 
 #[tokio::test(flavor = "multi_thread")]
@@ -37,7 +37,11 @@ async fn labels(engine: &Engine, network: &str, node: &str) -> Result<Vec<String
 }
 
 async fn run(engine: &Engine, network: &str) -> Result<()> {
-    engine.create(&engine.draft(network, &[(NodeKind::Lnd, 1), (NodeKind::Cln, 1)])?)?;
+    engine.create(&engine.draft(
+        network,
+        Chain::Regtest,
+        &[(NodeKind::Lnd, 1), (NodeKind::Cln, 1)],
+    )?)?;
     engine.up(network).await?;
     assert!(engine.set_lnc(network, "bob", true).await.is_err());
     let app = session("app", LncAccess::Admin);

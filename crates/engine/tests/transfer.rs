@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-use boltyard_core::{ChannelState, NodeKind, Result};
+use boltyard_core::{Chain, ChannelState, NodeKind, Result};
 use boltyard_engine::{
     Engine, ImportSource, LncAccess, NetworkState, NewLncSession, NodeStatus, NoteKind,
 };
@@ -150,7 +150,7 @@ async fn a_network_works_the_same_after_an_import() {
     with_place("export", async |place| {
         let (engine, network) = (&place.engine, &place.name("a"));
         let nodes = [(NodeKind::Lnd, 1), (NodeKind::Cln, 1)];
-        engine.create(&engine.draft(network, &nodes)?)?;
+        engine.create(&engine.draft(network, Chain::Regtest, &nodes)?)?;
         engine.up(network).await?;
         engine.fund(network, "alice", 10_000_000).await?;
         engine
@@ -223,7 +223,7 @@ async fn a_network_works_the_same_after_an_import() {
 async fn a_duplicate_has_the_same_wallets_and_a_life_of_its_own() {
     with_place("duplicate", async |place| {
         let (engine, network, copy) = (&place.engine, &place.name("a"), &place.name("b"));
-        engine.create(&engine.draft(network, &[(NodeKind::Lnd, 2)])?)?;
+        engine.create(&engine.draft(network, Chain::Regtest, &[(NodeKind::Lnd, 2)])?)?;
         engine.up(network).await?;
         engine.fund(network, "alice", 10_000_000).await?;
         engine
@@ -258,7 +258,7 @@ async fn copies_know_why_payments_failed() {
     with_place("reasons", async |place| {
         let (engine, network, copy) = (&place.engine, &place.name("a"), &place.name("b"));
         let nodes = [(NodeKind::Lnd, 1), (NodeKind::Cln, 1)];
-        engine.create(&engine.draft(network, &nodes)?)?;
+        engine.create(&engine.draft(network, Chain::Regtest, &nodes)?)?;
         engine.up(network).await?;
         engine.fund(network, "alice", 10_000_000).await?;
         engine
@@ -321,7 +321,11 @@ async fn copies_know_why_payments_failed() {
 async fn paired_apps_cannot_use_an_imported_network() {
     with_place("paired", async |place| {
         let (engine, network, copy) = (&place.engine, &place.name("a"), &place.name("b"));
-        let mut spec = engine.draft(network, &[(NodeKind::Litd, 1), (NodeKind::Lnd, 1)])?;
+        let mut spec = engine.draft(
+            network,
+            Chain::Regtest,
+            &[(NodeKind::Litd, 1), (NodeKind::Lnd, 1)],
+        )?;
         spec.nodes[2].lnc = true;
         engine.create(&spec)?;
         engine.up(network).await?;
@@ -383,7 +387,7 @@ async fn paired_apps_cannot_use_an_imported_network() {
 async fn what_fails_leaves_nothing_behind() {
     with_place("failed", async |place| {
         let (engine, network, copy) = (&place.engine, &place.name("a"), &place.name("b"));
-        engine.create(&engine.draft(network, &[(NodeKind::Lnd, 1)])?)?;
+        engine.create(&engine.draft(network, Chain::Regtest, &[(NodeKind::Lnd, 1)])?)?;
         engine.up(network).await?;
         let path = place.home.join("a.zip");
         engine.export(network, &path, None).await?;

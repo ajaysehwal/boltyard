@@ -1,5 +1,6 @@
 import {
   FileInput,
+  Globe,
   LoaderCircle,
   Plus,
   ScrollText,
@@ -112,6 +113,9 @@ export function Sidebar({
                     />
                   )}
                   <span className="flex-1 truncate">{n.name}</span>
+                  {n.chain === "mutinynet" && (
+                    <Globe size={13} role="img" aria-label="On Mutinynet" className="shrink-0" />
+                  )}
                   {!n.error && (
                     <span title={`${n.nodes} nodes`} className="text-muted tabular-nums">
                       {n.nodes}

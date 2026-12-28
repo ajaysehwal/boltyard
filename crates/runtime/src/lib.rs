@@ -30,7 +30,7 @@ use bollard::{
         DownloadFromContainerOptionsBuilder, InspectContainerOptions, InspectImageOptions,
         ListContainersOptionsBuilder, LogsOptionsBuilder, RemoveContainerOptionsBuilder,
         RenameContainerOptionsBuilder, ResizeExecOptionsBuilder, StartContainerOptions,
-        StatsOptionsBuilder, StopContainerOptionsBuilder,
+        StatsOptionsBuilder, StopContainerOptionsBuilder, UploadToContainerOptionsBuilder,
     },
 };
 use boltyard_core::{ContainerSpec, Error, Result};
@@ -202,9 +202,34 @@ fn endpoint(network: &str, alias: String) -> NetworkingConfig {
 }
 
 fn spec_hash(spec: &ContainerSpec) -> String {
+    let ContainerSpec {
+        image,
+        cmd,
+        env,
+        ports,
+        data_dir,
+        files,
+    } = spec;
     let mut hasher = DefaultHasher::new();
-    spec.hash(&mut hasher);
+    (image, cmd, env, ports, data_dir).hash(&mut hasher);
+    // Keeps the containers from before there were files.
+    if !files.is_empty() {
+        files.hash(&mut hasher);
+    }
     format!("{:016x}", hasher.finish())
+}
+
+/// Paths are from the root of the file system.
+fn archive<'a>(files: impl IntoIterator<Item = (&'a str, &'a str)>) -> std::io::Result<Vec<u8>> {
+    let mut archive = tar::Builder::new(Vec::new());
+    for (path, content) in files {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(content.len() as u64);
+        header.set_mode(0o644);
+        let path = path.trim_start_matches('/');
+        archive.append_data(&mut header, path, content.as_bytes())?;
+    }
+    archive.into_inner()
 }
 
 /// Everything about a node's container except its host ports.
@@ -375,7 +400,7 @@ impl Runtime {
         self.ensure_volume(network, &volume).await?;
         let body = node_body(network, node, &volume, spec, hash);
         let ports = self
-            .launch(&name, body, &spec.ports, &before, reuse)
+            .launch(&name, body, &spec.ports, &spec.files, &before, reuse)
             .await?;
         let moved = before.iter().filter_map(|(container, from)| {
             let to = *ports.get(container)?;
@@ -399,6 +424,7 @@ impl Runtime {
         name: &str,
         mut body: ContainerCreateBody,
         container_ports: &[u16],
+        files: &[(String, String)],
         before: &Ports,
         mut reuse: bool,
     ) -> Result<Ports> {
@@ -407,7 +433,8 @@ impl Runtime {
             let ports = self.claim(name, container_ports, before, &refused).await?;
             if !reuse || ports != *before {
                 self.remove_container(name).await?;
-                self.create_container(name, &mut body, &ports).await?;
+                self.create_container(name, &mut body, &ports, files)
+                    .await?;
             }
             let Err(error) = self.start(name).await else {
                 return Ok(ports);
@@ -427,6 +454,7 @@ impl Runtime {
         name: &str,
         body: &mut ContainerCreateBody,
         ports: &Ports,
+        files: &[(String, String)],
     ) -> Result<()> {
         let bindings = port_bindings(ports);
         body.exposed_ports = Some(bindings.keys().cloned().collect());
@@ -436,7 +464,28 @@ impl Runtime {
             .create_container(Some(options), body.clone())
             .await
             .map_err(docker_err)?;
-        Ok(())
+        if files.is_empty() {
+            return Ok(());
+        }
+        let added = self.add_files(name, files).await;
+        if added.is_err() {
+            // It would be taken for complete the next time.
+            self.remove_container(name).await?;
+        }
+        added
+    }
+
+    async fn add_files(&self, name: &str, files: &[(String, String)]) -> Result<()> {
+        let files = files.iter().map(|(path, content)| (&**path, &**content));
+        let archive = archive(files).map_err(|source| Error::Io {
+            context: format!("preparing the files of {name}"),
+            source,
+        })?;
+        let options = UploadToContainerOptionsBuilder::new().path("/").build();
+        self.docker
+            .upload_to_container(name, Some(options), bollard::body_full(archive.into()))
+            .await
+            .map_err(docker_err)
     }
 
     /// Gives a stopped node other data, without starting it. It keeps its host ports.
@@ -458,7 +507,8 @@ impl Runtime {
         if image.is_ok() && ports.keys().eq(spec.ports.iter().collect::<BTreeSet<_>>()) {
             let volume = object_name(network, volume);
             let mut body = node_body(network, node, &volume, spec, spec_hash(spec));
-            self.create_container(&name, &mut body, &ports).await?;
+            self.create_container(&name, &mut body, &ports, &spec.files)
+                .await?;
         }
         Ok(())
     }
@@ -585,19 +635,14 @@ impl Runtime {
 
     /// Builds an image that needs nothing but a Dockerfile, unless it is already here.
     pub async fn ensure_built(&self, image: &str, dockerfile: &str) -> Result<()> {
+        // One at a time, because a build takes minutes and another network may want the same image.
+        static BUILDING: Mutex<()> = Mutex::const_new(());
+        let _turn = BUILDING.lock().await;
         if self.image_id(image).await?.is_some() {
             return Ok(());
         }
         tracing::info!(image, "building image");
-        let archive = || -> std::io::Result<Vec<u8>> {
-            let mut header = tar::Header::new_gnu();
-            header.set_size(dockerfile.len() as u64);
-            header.set_mode(0o644);
-            let mut archive = tar::Builder::new(Vec::new());
-            archive.append_data(&mut header, "Dockerfile", dockerfile.as_bytes())?;
-            archive.into_inner()
-        };
-        let archive = archive().map_err(|source| Error::Io {
+        let archive = archive([("Dockerfile", dockerfile)]).map_err(|source| Error::Io {
             context: format!("preparing {image}"),
             source,
         })?;
@@ -881,7 +926,7 @@ impl Runtime {
             networking_config: Some(endpoint(network, helper.host(node))),
             ..Default::default()
         };
-        self.launch(&name, body, spec.port.as_slice(), &before, false)
+        self.launch(&name, body, spec.port.as_slice(), &[], &before, false)
             .await?;
         Ok(false)
     }
@@ -1056,6 +1101,7 @@ mod tests {
             env: BTreeMap::new(),
             ports: vec![1],
             data_dir: "/d".into(),
+            files: vec![],
         };
         let changed = ContainerSpec {
             cmd: vec!["--x".into()],
@@ -1063,5 +1109,10 @@ mod tests {
         };
         assert_eq!(spec_hash(&base), spec_hash(&base.clone()));
         assert_ne!(spec_hash(&base), spec_hash(&changed));
+        let with_file = ContainerSpec {
+            files: vec![("/f".into(), "x".into())],
+            ..base.clone()
+        };
+        assert_ne!(spec_hash(&base), spec_hash(&with_file));
     }
 }

@@ -54,7 +54,7 @@ export function Settings() {
             detail="Used for new networks and nodes. To change a node you already have, select it and open Config."
           >
             {images.data
-              // LDK Server is on hold in the app. The engine still supports it.
+              // It has only one version, which is built here.
               ?.filter((i) => i.kind !== "ldk-server")
               .map((image) => (
                 <ImageRow key={image.kind} image={image} />

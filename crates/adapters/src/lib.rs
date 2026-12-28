@@ -10,7 +10,7 @@ mod preimage;
 
 use std::time::Duration;
 
-use boltyard_core::{Driver, Error, NodeKind, NodeSpec, Result, Startup};
+use boltyard_core::{Chain, Driver, Error, NodeKind, NodeSpec, Result, Startup};
 use tokio::time::timeout;
 
 pub use bitcoind::Bitcoind;
@@ -27,15 +27,15 @@ pub fn driver(kind: NodeKind) -> Option<&'static dyn Driver> {
     }
 }
 
-/// The command an implementation starts with.
-pub fn startup(kind: NodeKind) -> Startup {
-    driver(kind).map_or_else(bitcoind::startup, Driver::startup)
+/// The command an implementation starts with on `chain`.
+pub fn startup(kind: NodeKind, chain: Chain) -> Startup {
+    driver(kind).map_or_else(bitcoind::startup, |driver| driver.startup(chain))
 }
 
 /// The options a node starts with, from its own command or Boltyard's. The names of the variables
 /// are the ones Polar uses.
-fn options(spec: &NodeSpec, bitcoind_host: &str) -> Result<Vec<String>> {
-    let startup = startup(spec.kind);
+fn options(spec: &NodeSpec, chain: Chain, bitcoind_host: &str) -> Result<Vec<String>> {
+    let startup = startup(spec.kind, chain);
     let command = spec.command.clone().unwrap_or_else(|| startup.text());
     let variables = [
         ("name", spec.name.as_str()),
@@ -85,24 +85,32 @@ pub fn image(spec: &NodeSpec) -> String {
         .unwrap_or_else(|| format!("{}:{version}", repository(spec.kind)))
 }
 
+/// How to build the image of a node, if nobody publishes it.
+pub fn dockerfile(spec: &NodeSpec) -> Option<&'static str> {
+    let default = NodeSpec::new(&spec.name, spec.kind);
+    (spec.kind == NodeKind::LdkServer && image(spec) == image(&default))
+        .then_some(include_str!("../../../images/ldk-server/Dockerfile"))
+}
+
 /// An implementation's command-line clients, the main one first, each with the options it needs
 /// inside the container.
-pub fn cli(kind: NodeKind) -> &'static [(&'static str, &'static str)] {
-    const LNCLI: (&str, &str) = ("lncli", "--network=regtest");
-    match kind {
+pub fn cli(kind: NodeKind, chain: Chain) -> Vec<(&'static str, String)> {
+    let programs: &[(&str, &str)] = match kind {
         NodeKind::Bitcoind => &[(
             "bitcoin-cli",
             "-regtest -rpcuser=boltyard -rpcpassword=boltyard -rpcwallet=boltyard",
         )],
-        NodeKind::Lnd => &[LNCLI],
+        NodeKind::Lnd => &[("lncli", "--network=regtest")],
         NodeKind::Cln => &[("lightning-cli", "--network=regtest")],
-        NodeKind::LdkServer => &[(
-            "ldk-server-cli",
-            "--base-url localhost:3536 --tls-cert /data/tls.crt \
-             --macaroon $(cat /data/regtest/macaroons/admin.macaroon)",
-        )],
+        NodeKind::LdkServer => {
+            let options = format!(
+                "--base-url localhost:3536 --tls-cert /data/tls.crt --macaroon $(cat {})",
+                ldk_server::macaroon_path(chain)
+            );
+            return vec![("ldk-server-cli", options)];
+        }
         NodeKind::Litd => &[
-            LNCLI,
+            ("lncli", "--network=regtest"),
             ("litcli", "--network=regtest --basedir=/root/.lnd/lit"),
             (
                 "tapcli",
@@ -110,7 +118,11 @@ pub fn cli(kind: NodeKind) -> &'static [(&'static str, &'static str)] {
                  --macaroonpath=/root/.lnd/tapd/data/regtest/admin.macaroon",
             ),
         ],
-    }
+    };
+    let owned = programs
+        .iter()
+        .map(|(name, options)| (*name, (*options).into()));
+    owned.collect()
 }
 
 /// Waits for a node to say how a payment ended, but not forever. The node goes on with it when
@@ -132,7 +144,9 @@ mod tests {
     use std::{future::pending, time::Duration};
 
     use async_trait::async_trait;
-    use boltyard_core::{Error, NodeAccess, NodeContext, NodeKind, NodeSpec, Result, TorAccess};
+    use boltyard_core::{
+        Chain, Error, NodeAccess, NodeContext, NodeKind, NodeSpec, Result, TorAccess,
+    };
 
     #[tokio::test]
     async fn a_payment_without_an_outcome_is_not_reported_as_failed() {
@@ -148,6 +162,10 @@ mod tests {
 
     #[async_trait]
     impl NodeAccess for HalfStarted {
+        fn chain(&self) -> Chain {
+            Chain::Regtest
+        }
+
         async fn read_file(&self, _path: &str) -> Result<Vec<u8>> {
             Ok(Vec::new())
         }
@@ -189,6 +207,7 @@ mod tests {
         });
         let ctx = NodeContext {
             spec: &spec,
+            chain: Chain::Regtest,
             bitcoind_host: "btc",
             tor,
         };
@@ -234,5 +253,54 @@ mod tests {
             let options = default_options(kind, false);
             assert!(options.iter().any(|o| o.starts_with(usual)), "{options:?}");
         }
+    }
+
+    #[test]
+    fn ldk_server_follows_the_chain() {
+        let mut spec = NodeSpec::new("alice", NodeKind::LdkServer);
+        let container = |spec: &NodeSpec, chain| {
+            let driver = super::driver(spec.kind).unwrap();
+            driver.container(&NodeContext {
+                spec,
+                chain,
+                bitcoind_host: "btc",
+                tor: None,
+            })
+        };
+        let options = |spec: &NodeSpec, chain| container(spec, chain).map(|c| c.cmd);
+        let private = options(&spec, Chain::Regtest).unwrap();
+        assert!(private.contains(&"--node-network=regtest".into()));
+        assert!(private.contains(&"--bitcoind-rpc-address=btc:18443".into()));
+
+        let public = options(&spec, Chain::Mutinynet).unwrap();
+        assert!(public.contains(&"--node-network=signet".into()));
+        // Its name means nothing to others, and there is no bitcoind to ask.
+        let private_only = ["bitcoind", "announcement", "{{", "btc"];
+        for word in private_only {
+            assert!(public.iter().all(|o| !o.contains(word)), "{public:?}");
+        }
+        let config = public.iter().find(|o| !o.starts_with('-')).unwrap();
+        // Images from before Mutinynet do not have that file.
+        let files = |chain| container(&spec, chain).unwrap().files;
+        assert_eq!(files(Chain::Mutinynet)[0].0, *config);
+        assert!(files(Chain::Regtest).is_empty());
+
+        // A command for one chain is refused on the other, also without the block server.
+        let command = |chain| super::startup(NodeKind::LdkServer, chain).text();
+        spec.command = Some(command(Chain::Regtest));
+        assert!(options(&spec, Chain::Mutinynet).is_err());
+        spec.command = Some(command(Chain::Mutinynet));
+        assert!(options(&spec, Chain::Regtest).is_err());
+        spec.command = Some(command(Chain::Mutinynet).replace(config, ""));
+        assert!(options(&spec, Chain::Mutinynet).is_err());
+    }
+
+    #[test]
+    fn only_the_tested_ldk_server_is_built() {
+        let mut spec = NodeSpec::new("alice", NodeKind::LdkServer);
+        spec.version = Some("own".into());
+        assert_eq!(super::dockerfile(&spec), None);
+        let lnd = NodeSpec::new("alice", NodeKind::Lnd);
+        assert_eq!(super::dockerfile(&lnd), None);
     }
 }

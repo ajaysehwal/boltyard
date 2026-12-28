@@ -2,8 +2,9 @@ use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use boltyard_core::{
-    Balance, Capabilities, Channel, ChannelState, ContainerSpec, Credential, Driver, Error,
-    Invoice, LightningNode, NodeAccess, NodeContext, NodeInfo, Payment, Result, Startup,
+    Balance, Capabilities, Chain, Channel, ChannelState, ContainerSpec, Credential, Driver, Error,
+    Failure, Invoice, LightningNode, NodeAccess, NodeContext, NodeInfo, Payment, Result,
+    SentPayment, Startup,
 };
 use ldk_server_client::{
     client::LdkServerClient,
@@ -12,22 +13,45 @@ use ldk_server_client::{
         api::{
             Bolt11ReceiveRequest, Bolt11SendRequest, CloseChannelRequest, ConnectPeerRequest,
             ForceCloseChannelRequest, GetBalancesRequest, GetNodeInfoRequest,
-            GetPaymentDetailsRequest, ListChannelsRequest, OnchainReceiveRequest,
-            OpenChannelRequest, open_channel_request,
+            GetPaymentDetailsRequest, ListChannelsRequest, ListPaymentsRequest,
+            OnchainReceiveRequest, OpenChannelRequest, open_channel_request,
         },
-        types::{Bolt11InvoiceDescription, PaymentStatus, bolt11_invoice_description},
+        types::{
+            self, Bolt11InvoiceDescription, PaymentDirection, PaymentStatus,
+            bolt11_invoice_description, payment_kind::Kind,
+        },
     },
 };
-use tokio::time::{Instant, sleep};
+use tokio::{
+    sync::Mutex,
+    time::{Instant, sleep},
+};
 
 use crate::{P2P_PORT, bitcoind};
 
 const GRPC_PORT: u16 = 3536;
 const DATA_DIR: &str = "/data";
+/// The block server can be set only in a file.
+const MUTINYNET_CONFIG: &str = "/etc/ldk-server/mutinynet.toml";
+const MUTINYNET_SERVER: &str = "[esplora]\nserver_url = \"https://mutinynet.com/api\"\n";
+/// How long a channel can take until it can be closed, for instance after a payment or a restart.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 const PAYMENT_TIMEOUT: Duration = Duration::from_secs(60);
 const INVOICE_EXPIRY_SECS: u32 = 3600;
 
 pub struct LdkServer;
+
+/// Mutinynet is a signet with its own signer.
+fn network(chain: Chain) -> &'static str {
+    match chain {
+        Chain::Regtest => "regtest",
+        Chain::Mutinynet => "signet",
+    }
+}
+
+pub fn macaroon_path(chain: Chain) -> String {
+    format!("{DATA_DIR}/{}/macaroons/admin.macaroon", network(chain))
+}
 
 #[async_trait]
 impl Driver for LdkServer {
@@ -37,54 +61,63 @@ impl Driver for LdkServer {
             splicing: true,
             // It has them, but Boltyard does not use them yet.
             hold_invoices: false,
+            seed_phrase: true,
             remote_port: None,
             lnc: false,
             lnc_built_in: false,
         }
     }
 
-    fn startup(&self) -> Startup {
-        let mut options: Vec<String> = [
-            "--node-network=regtest",
-            "--node-alias={{name}}",
+    fn startup(&self, chain: Chain) -> Startup {
+        let mut options = vec![
+            format!("--node-network={}", network(chain)),
+            "--node-alias={{name}}".into(),
             // Otherwise an unfunded node rejects every inbound anchor channel. Raise it to test
             // realistic force-close fee bumping.
-            "--node-anchor-per-channel-reserve-sats=0",
-            "--log-to-file=false",
-        ]
-        .map(String::from)
-        .into();
-        options.extend([
+            "--node-anchor-per-channel-reserve-sats=0".into(),
+            "--log-to-file=false".into(),
             format!("--node-listening-addresses=0.0.0.0:{P2P_PORT}"),
-            format!("--node-announcement-addresses={{{{name}}}}:{P2P_PORT}"),
             format!("--node-grpc-service-address=0.0.0.0:{GRPC_PORT}"),
-            format!(
-                "--bitcoind-rpc-address={{{{backendName}}}}:{}",
-                bitcoind::RPC_PORT
-            ),
-            "--bitcoind-rpc-user={{rpcUser}}".into(),
-            "--bitcoind-rpc-password={{rpcPass}}".into(),
             format!("--storage-dir-path={DATA_DIR}"),
-        ]);
-        let required = [
-            ("--node-network", "regtest"),
-            ("--node-listening-addresses", ":9735"),
-            ("--node-grpc-service-address", ":3536"),
-            ("--bitcoind-rpc-address", ""),
-            ("--bitcoind-rpc-user", bitcoind::RPC_USER),
-            ("--bitcoind-rpc-password", bitcoind::RPC_PASSWORD),
-            ("--storage-dir-path", DATA_DIR),
         ];
+        let mut required = vec![
+            ("--node-network".into(), network(chain)),
+            ("--node-listening-addresses".into(), ":9735"),
+            ("--node-grpc-service-address".into(), ":3536"),
+            ("--storage-dir-path".into(), DATA_DIR),
+        ];
+        match chain {
+            Chain::Regtest => {
+                options.extend([
+                    format!("--node-announcement-addresses={{{{name}}}}:{P2P_PORT}"),
+                    format!(
+                        "--bitcoind-rpc-address={{{{backendName}}}}:{}",
+                        bitcoind::RPC_PORT
+                    ),
+                    "--bitcoind-rpc-user={{rpcUser}}".into(),
+                    "--bitcoind-rpc-password={{rpcPass}}".into(),
+                ]);
+                required.extend([
+                    ("--bitcoind-rpc-address".into(), ""),
+                    ("--bitcoind-rpc-user".into(), bitcoind::RPC_USER),
+                    ("--bitcoind-rpc-password".into(), bitcoind::RPC_PASSWORD),
+                ]);
+            }
+            Chain::Mutinynet => {
+                options.insert(0, MUTINYNET_CONFIG.into());
+                required.push((MUTINYNET_CONFIG.into(), ""));
+            }
+        }
         Startup {
             program: "ldk-server",
             options,
-            required: required.map(|(o, end)| (o.into(), end)).into(),
+            required,
         }
     }
 
     fn container(&self, ctx: &NodeContext<'_>) -> Result<ContainerSpec> {
         let spec = ctx.spec;
-        let mut cmd = crate::options(spec, ctx.bitcoind_host)?;
+        let mut cmd = crate::options(spec, ctx.chain, ctx.bitcoind_host)?;
         cmd.extend(spec.args.iter().cloned());
         Ok(ContainerSpec {
             image: crate::image(spec),
@@ -92,6 +125,10 @@ impl Driver for LdkServer {
             env: spec.env.clone(),
             ports: vec![P2P_PORT, GRPC_PORT],
             data_dir: DATA_DIR.into(),
+            files: match ctx.chain {
+                Chain::Regtest => Vec::new(),
+                Chain::Mutinynet => vec![(MUTINYNET_CONFIG.into(), MUTINYNET_SERVER.into())],
+            },
         })
     }
 
@@ -102,7 +139,7 @@ impl Driver for LdkServer {
             .await
             .map_err(starting)?;
         let macaroon = access
-            .read_file(&format!("{DATA_DIR}/regtest/macaroons/admin.macaroon"))
+            .read_file(&macaroon_path(access.chain()))
             .await
             .map_err(starting)?;
         let macaroon = String::from_utf8(macaroon).map_err(|e| Error::node(name, e))?;
@@ -111,7 +148,10 @@ impl Driver for LdkServer {
             .map_err(|e| Error::unreachable(name, e))?;
         let node = LdkNode {
             name: name.into(),
-            client,
+            // Announcing a node that only this computer can reach would be of no use to others, and
+            // would tell all of them about it.
+            announce_channels: !access.chain().is_public(),
+            client: Mutex::new(client),
         };
         node.info().await.map_err(starting)?;
         Ok(Arc::new(node))
@@ -119,22 +159,64 @@ impl Driver for LdkServer {
 
     async fn credentials(&self, access: &dyn NodeAccess) -> Result<Vec<Credential>> {
         let cert = access.read_file(&format!("{DATA_DIR}/tls.crt")).await?;
-        let macaroon = access
-            .read_file(&format!("{DATA_DIR}/regtest/macaroons/admin.macaroon"))
-            .await?;
+        let macaroon = access.read_file(&macaroon_path(access.chain())).await?;
         Ok(vec![
             Credential::new("Admin macaroon", String::from_utf8_lossy(&macaroon).trim()),
             Credential::new("TLS certificate", String::from_utf8_lossy(&cert).trim()),
         ])
     }
+
+    async fn seed_phrase(&self, access: &dyn NodeAccess) -> Result<Option<String>> {
+        let words = access
+            .read_file(&format!("{DATA_DIR}/keys_mnemonic"))
+            .await?;
+        Ok(Some(String::from_utf8_lossy(&words).trim().to_owned()))
+    }
 }
 
 struct LdkNode {
     name: String,
-    client: LdkServerClient,
+    announce_channels: bool,
+    /// LDK Server turns down all but two requests at a time from one computer, so only one is sent
+    /// at a time. That leaves room for another client, such as the command line. The limit is only
+    /// about requests that are still arriving, so those that wait for another node do not count.
+    client: Mutex<LdkServerClient>,
 }
 
 impl LdkNode {
+    /// For requests that wait for another node, which can take many seconds. Others go on meanwhile.
+    async fn patient_client(&self) -> LdkServerClient {
+        self.client.lock().await.clone()
+    }
+
+    /// The latest Lightning payments in one direction, without those still on their way.
+    async fn payments(
+        &self,
+        direction: PaymentDirection,
+        latest: usize,
+    ) -> Result<Vec<SentPayment>> {
+        let mut payments = Vec::new();
+        let mut seen = 0;
+        let mut page_token = None;
+        // Both directions come in the same list. A node that only receives has none to find.
+        while payments.len() < latest && seen < 2 * latest {
+            let request = ListPaymentsRequest { page_token };
+            let reply = self.client.lock().await.list_payments(request).await;
+            let page = reply.map_err(|e| self.err(e))?;
+            seen += page.payments.len();
+            let wanted = page
+                .payments
+                .iter()
+                .filter(|p| p.direction == direction as i32);
+            payments.extend(wanted.filter_map(finished));
+            page_token = page.next_page_token;
+            if page_token.is_none() {
+                break;
+            }
+        }
+        Ok(payments)
+    }
+
     fn err(&self, e: LdkServerError) -> Error {
         match e.error_code {
             // The client reports transport failures this way.
@@ -149,6 +231,8 @@ impl LightningNode for LdkNode {
     async fn info(&self) -> Result<NodeInfo> {
         let info = self
             .client
+            .lock()
+            .await
             .get_node_info(GetNodeInfoRequest {})
             .await
             .map_err(|e| self.err(e))?;
@@ -166,6 +250,8 @@ impl LightningNode for LdkNode {
     async fn balance(&self) -> Result<Balance> {
         let b = self
             .client
+            .lock()
+            .await
             .get_balances(GetBalancesRequest {})
             .await
             .map_err(|e| self.err(e))?;
@@ -177,7 +263,12 @@ impl LightningNode for LdkNode {
     }
 
     async fn new_address(&self) -> Result<String> {
-        let reply = self.client.onchain_receive(OnchainReceiveRequest {}).await;
+        let reply = self
+            .client
+            .lock()
+            .await
+            .onchain_receive(OnchainReceiveRequest {})
+            .await;
         Ok(reply.map_err(|e| self.err(e))?.address)
     }
 
@@ -187,7 +278,8 @@ impl LightningNode for LdkNode {
             address: address.into(),
             persist: true,
         };
-        self.client
+        self.patient_client()
+            .await
             .connect_peer(request)
             .await
             .map_err(|e| self.err(e))?;
@@ -208,10 +300,11 @@ impl LightningNode for LdkNode {
                 capacity_sat,
             )),
             push_to_counterparty_msat: Some(push_sat * 1000),
-            announce_channel: true,
+            announce_channel: self.announce_channels,
             ..Default::default()
         };
-        self.client
+        self.patient_client()
+            .await
             .open_channel(request)
             .await
             .map_err(|e| self.err(e))?;
@@ -219,7 +312,12 @@ impl LightningNode for LdkNode {
     }
 
     async fn channels(&self) -> Result<Vec<Channel>> {
-        let reply = self.client.list_channels(ListChannelsRequest {}).await;
+        let reply = self
+            .client
+            .lock()
+            .await
+            .list_channels(ListChannelsRequest {})
+            .await;
         let channels = reply.map_err(|e| self.err(e))?.channels;
         Ok(channels
             .into_iter()
@@ -263,13 +361,37 @@ impl LightningNode for LdkNode {
                 counterparty_node_id,
                 force_close_reason: None,
             };
-            self.client.force_close_channel(request).await.map(drop)
+            self.client
+                .lock()
+                .await
+                .force_close_channel(request)
+                .await
+                .map(drop)
         } else {
             let request = CloseChannelRequest {
                 user_channel_id,
                 counterparty_node_id,
             };
-            self.client.close_channel(request).await.map(drop)
+            let deadline = Instant::now() + CLOSE_TIMEOUT;
+            loop {
+                let result = self
+                    .client
+                    .lock()
+                    .await
+                    .close_channel(request.clone())
+                    .await;
+                match result {
+                    // LDK refuses while it still saves the last payment, or while the other node is
+                    // reconnecting, and does not say which.
+                    Err(e)
+                        if e.error_code == LdkServerErrorCode::LightningError
+                            && Instant::now() < deadline =>
+                    {
+                        sleep(Duration::from_millis(250)).await;
+                    }
+                    result => break result.map(drop),
+                }
+            }
         };
         result.map_err(|e| self.err(e))
     }
@@ -284,6 +406,8 @@ impl LightningNode for LdkNode {
         };
         let reply = self
             .client
+            .lock()
+            .await
             .bolt11_receive(request)
             .await
             .map_err(|e| self.err(e))?;
@@ -300,6 +424,8 @@ impl LightningNode for LdkNode {
         };
         let id = self
             .client
+            .lock()
+            .await
             .bolt11_send(request)
             .await
             .map_err(|e| self.err(e))?
@@ -311,6 +437,8 @@ impl LightningNode for LdkNode {
             };
             let reply = self
                 .client
+                .lock()
+                .await
                 .get_payment_details(request)
                 .await
                 .map_err(|e| self.err(e))?;
@@ -334,5 +462,76 @@ impl LightningNode for LdkNode {
             "{} to complete the payment",
             self.name
         )))
+    }
+
+    async fn sent_payments(&self, latest: usize) -> Result<Vec<SentPayment>> {
+        self.payments(PaymentDirection::Outbound, latest).await
+    }
+
+    async fn received_payments(&self, latest: usize) -> Result<Vec<String>> {
+        let received = self.payments(PaymentDirection::Inbound, latest).await?;
+        Ok(received.into_iter().map(|p| p.payment_hash).collect())
+    }
+}
+
+/// LDK Server does not say who was paid, which way, or why it failed.
+fn finished(payment: &types::Payment) -> Option<SentPayment> {
+    let payment_hash = match payment.kind.as_ref()?.kind.as_ref()? {
+        Kind::Bolt11(p) => p.hash.clone(),
+        Kind::Spontaneous(p) => p.hash.clone(),
+        // Without a hash, nobody answered the request for an invoice.
+        Kind::Bolt12Offer(p) => p.hash.clone().unwrap_or_else(|| payment.payment_id.clone()),
+        Kind::Bolt12Refund(p) => p.hash.clone().unwrap_or_else(|| payment.payment_id.clone()),
+        Kind::Onchain(_) => return None,
+    };
+    let failure = match PaymentStatus::from_i32(payment.status)? {
+        PaymentStatus::Pending => return None,
+        PaymentStatus::Succeeded => None,
+        PaymentStatus::Failed => Some(Failure::default()),
+    };
+    Some(SentPayment {
+        payment_hash,
+        destination: String::new(),
+        created_at: payment.latest_update_timestamp,
+        amount_msat: payment.amount_msat.unwrap_or(0),
+        fee_msat: payment.fee_paid_msat.unwrap_or(0),
+        paths: Vec::new(),
+        failure,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn payment(kind: Kind, status: PaymentStatus) -> types::Payment {
+        types::Payment {
+            payment_id: "id".into(),
+            kind: Some(types::PaymentKind { kind: Some(kind) }),
+            amount_msat: Some(5_000),
+            fee_paid_msat: Some(7),
+            direction: PaymentDirection::Outbound as i32,
+            status: status as i32,
+            latest_update_timestamp: 9,
+        }
+    }
+
+    #[test]
+    fn only_finished_lightning_payments_count() {
+        let bolt11 = || {
+            Kind::Bolt11(types::Bolt11 {
+                hash: "hash".into(),
+                ..Default::default()
+            })
+        };
+        let paid = finished(&payment(bolt11(), PaymentStatus::Succeeded)).unwrap();
+        assert_eq!((&*paid.payment_hash, paid.created_at), ("hash", 9));
+        assert_eq!((paid.amount_msat, paid.fee_msat), (5_000, 7));
+        assert!(paid.failure.is_none());
+        let failed = finished(&payment(bolt11(), PaymentStatus::Failed)).unwrap();
+        assert!(failed.failure.is_some());
+        assert!(finished(&payment(bolt11(), PaymentStatus::Pending)).is_none());
+        let deposit = Kind::Onchain(types::Onchain::default());
+        assert!(finished(&payment(deposit, PaymentStatus::Succeeded)).is_none());
     }
 }

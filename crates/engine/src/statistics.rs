@@ -382,18 +382,20 @@ impl Engine {
             self.watched().forget(network);
             return;
         };
-        let histories = join_all(spec.lightning_nodes().map(|n| self.recent(network, n)));
+        let histories = join_all(spec.lightning_nodes().map(|n| self.recent(&spec, n)));
         let usage = join_all(spec.nodes.iter().map(async |n| {
             let usage = self.runtime.usage(network, &n.name).await;
             (&n.name, usage)
         }));
         let (histories, usage) = join(histories, usage).await;
         let problem = |e| debug!("no statistics from `{network}`: {e}");
+        let mut histories: Vec<_> = histories
+            .into_iter()
+            .filter_map(|h| h.map_err(problem).ok()?)
+            .collect();
+        routes::find_receivers(histories.iter_mut().map(|(history, _)| history));
         let reading = Reading {
-            histories: histories
-                .into_iter()
-                .filter_map(|h| h.map_err(problem).ok()?)
-                .collect(),
+            histories,
             usage: usage
                 .into_iter()
                 .filter_map(|(name, u)| Some((name.clone(), u.map_err(problem).ok()??)))
@@ -412,12 +414,16 @@ impl Engine {
     }
 
     /// Everything a node did since the last reading, and how many payments it was asked for.
-    async fn recent(&self, network: &str, node: &NodeSpec) -> Result<Option<(History, usize)>> {
+    async fn recent(
+        &self,
+        spec: &NetworkSpec,
+        node: &NodeSpec,
+    ) -> Result<Option<(History, usize)>> {
         let usual = routes::LIMIT;
-        let Some(history) = self.history(network, node, usual).await? else {
+        let Some(history) = self.history(spec, node, usual).await? else {
             return Ok(None);
         };
-        let needs_more = match self.watched().0.get(network) {
+        let needs_more = match self.watched().0.get(&spec.name) {
             Some(Some(watch)) => {
                 let known = watch.nodes.get(&node.name);
                 known.is_some_and(|n| n.needs_more(&history.sent, usual))
@@ -427,7 +433,7 @@ impl Engine {
         if !needs_more {
             return Ok(Some((history, usual)));
         }
-        let more = self.history(network, node, MANY).await?;
+        let more = self.history(spec, node, MANY).await?;
         Ok(more.map(|h| (h, MANY)))
     }
 
@@ -445,6 +451,7 @@ mod tests {
     fn spec() -> NetworkSpec {
         NetworkSpec {
             name: "demo".into(),
+            chain: boltyard_core::Chain::Regtest,
             mine_every: None,
             payments: None,
             nodes: ["alice", "bob"]
@@ -486,6 +493,7 @@ mod tests {
                 pubkey: format!("pk-{name}"),
                 channels: Vec::new(),
                 sent,
+                received: Vec::new(),
                 forwards,
             };
             (history, 100)

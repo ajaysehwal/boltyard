@@ -1,6 +1,7 @@
 import { ChevronDown, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api";
+import type { Chain } from "../bindings/Chain";
 import type { NodeSpec } from "../bindings/NodeSpec";
 import { formatEnv, formatLines, parseEnv, parseLines } from "../config";
 import { useAction, useDefaultCommand, useSpec } from "../store";
@@ -18,8 +19,11 @@ export function Config({
   node: string;
   running: boolean;
 }) {
-  const spec = useSpec(network).data?.node.find((n) => n.name === node);
-  return spec ? <Loaded key={node} network={network} spec={spec} running={running} /> : null;
+  const { chain = "regtest", node: nodes } = useSpec(network).data ?? {};
+  const spec = nodes?.find((n) => n.name === node);
+  return spec ? (
+    <Loaded key={node} network={network} chain={chain} spec={spec} running={running} />
+  ) : null;
 }
 
 interface LoadedProps {
@@ -28,8 +32,8 @@ interface LoadedProps {
   running: boolean;
 }
 
-function Loaded(props: LoadedProps) {
-  const original = useDefaultCommand(props.spec.kind).data;
+function Loaded({ chain, ...props }: LoadedProps & { chain: Chain }) {
+  const original = useDefaultCommand(props.spec.kind, chain).data;
   const [problem, setProblem] = useState<string>();
   // Remounting on a new saved value resets the form to what is really on disk. The problem stays,
   // because a node can refuse what was just saved.

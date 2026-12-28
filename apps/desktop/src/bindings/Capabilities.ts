@@ -9,6 +9,10 @@ export type Capabilities = { bolt12: boolean, splicing: boolean,
  */
 hold_invoices: boolean, 
 /**
+ * Whether a seed phrase restores its on-chain wallet.
+ */
+seed_phrase: boolean, 
+/**
  * Its HTTPS API, for nodes that can be used through a tunnel or Tor.
  */
 remote_port: number | null, 

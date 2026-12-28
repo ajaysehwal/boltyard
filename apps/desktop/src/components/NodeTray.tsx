@@ -1,6 +1,7 @@
 import { GripVertical, X } from "lucide-react";
 import { type PointerEvent, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import type { Chain } from "../bindings/Chain";
 import type { NodeKind } from "../bindings/NodeKind";
 import { useImages } from "../store";
 import { IconButton, KindMark, kinds, offered } from "../ui";
@@ -15,6 +16,7 @@ interface Point {
 
 interface Props {
   open: boolean;
+  chain: Chain;
   /** Whether a dragged node is over the canvas, so the canvas can show it accepts it. */
   onHover: (over: boolean) => void;
   onDrop: (kind: NodeKind, at: Point) => void;
@@ -29,7 +31,7 @@ const overCanvas = ({ x, y }: Point) => !!document.elementFromPoint(x, y)?.close
  *
  * Uses pointer events because the desktop webview takes native drag and drop for files.
  */
-export function NodeTray({ open, onHover, onDrop, onPick, onClose }: Props) {
+export function NodeTray({ open, chain, onHover, onDrop, onPick, onClose }: Props) {
   const versions = new Map(useImages().data?.map((i) => [i.kind, i.version]));
   const [drag, setDrag] = useState<Point & { kind: NodeKind }>();
   const start = useRef<Point>(undefined);
@@ -83,7 +85,7 @@ export function NodeTray({ open, onHover, onDrop, onPick, onClose }: Props) {
     >
       <div className="@container overflow-hidden">
         <div className="flex items-center gap-3 border-b border-line px-4 py-3">
-          {offered.map((kind) => (
+          {offered[chain].map((kind) => (
             <button
               key={kind}
               type="button"

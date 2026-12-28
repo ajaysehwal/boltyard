@@ -17,6 +17,7 @@ async fn counts_payments_and_what_nodes_use() {
     engine
         .create(&NetworkSpec {
             name: network.clone(),
+            chain: boltyard_core::Chain::Regtest,
             mine_every: None,
             payments: None,
             nodes: vec![
@@ -118,6 +119,68 @@ async fn run(engine: &Engine, network: &str) -> Result<()> {
     let after = engine.statistics(network)?.unwrap();
     assert_eq!((after.paid, after.failed, after.missed), (4, 1, false));
     Ok(())
+}
+
+/// LDK Server says less than others, so the receiver has to be found another way.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker"]
+async fn ldk_server_payments_are_listed_and_counted() {
+    let network = format!("test-ldk-payments-{}", std::process::id());
+    let home = std::env::temp_dir().join(&network);
+    let engine = Arc::new(Engine::new(&home).await.expect("Docker must be running"));
+    let nodes = [(NodeKind::LdkServer, 2)];
+    let chain = boltyard_core::Chain::Regtest;
+    let spec = engine.draft(&network, chain, &nodes).unwrap();
+    engine.create(&spec).unwrap();
+    let watcher = engine.clone();
+    let watcher = tokio::spawn(async move { watcher.watch_statistics().await });
+    let result = run_ldk(&engine, &network).await;
+    let removed = engine.remove(&network).await;
+    engine.shutdown().await.unwrap();
+    watcher.await.unwrap();
+    let _ = std::fs::remove_dir_all(&home);
+    result.unwrap();
+    removed.unwrap();
+}
+
+async fn run_ldk(engine: &Engine, network: &str) -> Result<()> {
+    engine.up(network).await?;
+    engine.fund(network, "alice", 10_000_000).await?;
+    let opened = engine
+        .open_channel(network, "alice", "bob", 1_000_000)
+        .await?;
+    wait_for(engine, network, |_| true).await?;
+    pay(engine, network, "alice", "bob", 100_000).await?;
+    pay(engine, network, "alice", "bob", 50_000).await?;
+    pay(engine, network, "bob", "alice", 20_000).await?;
+    let too_much = pay(engine, network, "bob", "alice", 900_000).await;
+    assert!(too_much.is_err());
+
+    let numbers = wait_for(engine, network, |s| s.paid >= 3).await?;
+    assert_eq!((numbers.paid, numbers.amount_msat), (3, 170_000_000));
+    let counts = |name| (node(&numbers, name).sent, node(&numbers, name).received);
+    assert_eq!((counts("alice"), counts("bob")), ((2, 1), (1, 2)));
+
+    let payments = engine.payments(network).await?;
+    let mut paid: Vec<_> = payments
+        .iter()
+        .filter(|p| p.failure.is_none())
+        .map(|p| (&*p.from, &*p.to, p.amount_msat))
+        .collect();
+    paid.sort_unstable();
+    let expected = [
+        ("alice", "bob", 50_000_000),
+        ("alice", "bob", 100_000_000),
+        ("bob", "alice", 20_000_000),
+    ];
+    assert_eq!(paid, expected);
+
+    // LDK refuses this for a moment after a payment.
+    let outpoint = opened.funding_outpoint.unwrap();
+    pay(engine, network, "alice", "bob", 1_000).await?;
+    engine
+        .close_channel(network, "alice", &outpoint, false)
+        .await
 }
 
 async fn pay(engine: &Engine, network: &str, from: &str, to: &str, sat: u64) -> Result<()> {

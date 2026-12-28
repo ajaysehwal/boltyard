@@ -26,6 +26,7 @@ async fn lightning_terminal_routes_and_keeps_its_data() {
     nodes.extend(NODES.map(|(name, kind)| NodeSpec::new(name, kind)));
     let spec = NetworkSpec {
         name: network.clone(),
+        chain: Default::default(),
         mine_every: None,
         payments: None,
         nodes,

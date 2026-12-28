@@ -1,6 +1,7 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { AutoPay } from "./bindings/AutoPay";
 import type { AutoPayTally } from "./bindings/AutoPayTally";
+import type { Chain } from "./bindings/Chain";
 import type { HoldInvoice } from "./bindings/HoldInvoice";
 import type { ImportPlan } from "./bindings/ImportPlan";
 import type { LncAccess } from "./bindings/LncAccess";
@@ -8,6 +9,7 @@ import type { LncSession } from "./bindings/LncSession";
 import type { LncStatus } from "./bindings/LncStatus";
 import type { NetworkSpec } from "./bindings/NetworkSpec";
 import type { NetworkState } from "./bindings/NetworkState";
+import type { NetworkSummary } from "./bindings/NetworkSummary";
 import type { NewLncSession } from "./bindings/NewLncSession";
 import type { NodeKind } from "./bindings/NodeKind";
 import type { NodeSpec } from "./bindings/NodeSpec";
@@ -129,14 +131,24 @@ const commands: Record<NodeKind, string> = {
   --node-anchor-per-channel-reserve-sats=0
   --log-to-file=false
   --node-listening-addresses=0.0.0.0:9735
-  --node-announcement-addresses={{name}}:9735
   --node-grpc-service-address=0.0.0.0:3536
+  --storage-dir-path=/data
+  --node-announcement-addresses={{name}}:9735
   --bitcoind-rpc-address={{backendName}}:18443
   --bitcoind-rpc-user={{rpcUser}}
   --bitcoind-rpc-password={{rpcPass}}
-  --storage-dir-path=/data
 `,
 };
+const mutinynetCommand = `ldk-server
+  /etc/ldk-server/mutinynet.toml
+  --node-network=signet
+  --node-alias={{name}}
+  --node-anchor-per-channel-reserve-sats=0
+  --log-to-file=false
+  --node-listening-addresses=0.0.0.0:9735
+  --node-grpc-service-address=0.0.0.0:3536
+  --storage-dir-path=/data
+`;
 /** Commands of nodes that do not use the one of Boltyard. */
 const changedCommands = new Map<string, string>();
 
@@ -175,9 +187,10 @@ const node = (
       : {
           bolt12: false,
           splicing: false,
-          hold_invoices: kind !== "cln",
-          remote_port: 8080,
-          lnc: kind !== "cln",
+          hold_invoices: kind !== "cln" && kind !== "ldk-server",
+          seed_phrase: kind === "ldk-server",
+          remote_port: kind === "ldk-server" ? null : 8080,
+          lnc: kind !== "cln" && kind !== "ldk-server",
           lnc_built_in: kind === "litd",
         },
   info:
@@ -288,6 +301,16 @@ const payments: Route[] = [
     failure: { reason: "carol does not remember why", at: null },
   },
   payment(31, 500_000_000, 0, [hop("c", "carol", "bob", 500_000_000)]),
+];
+
+/** LDK Server reports neither the route nor who was paid, unless that node is in the network. */
+const mutinynetPayments: Route[] = [
+  { ...payment(3, 12_000_000, 0, [hop("a", "alice", "bob", 0)]), paths: [], complete: false },
+  {
+    ...payment(8, 5_000_000, 1005, [hop("a", "alice", "unknown receiver", 0)]),
+    paths: [],
+    complete: false,
+  },
 ];
 
 const words = "blur shift amateur truly style slot length used always decorate";
@@ -403,10 +426,34 @@ async function setUp(
   await wait(1200);
 }
 
-let networks = [
-  { name: "demo", nodes: 5, running: 5, error: null },
-  { name: "staging", nodes: 4, running: 0, error: null },
+let networks: NetworkSummary[] = [
+  { name: "demo", chain: "regtest", nodes: 5, running: 5, error: null },
+  { name: "staging", chain: "regtest", nodes: 4, running: 0, error: null },
 ];
+
+/** With `?mutinynet`, there is a network on it, with a new channel and one to a node elsewhere. */
+if (location.search.includes("mutinynet")) {
+  const [alice, bob] = ["alice", "bob"].map((name) => ({
+    ...node(name, "ldk-server", 0, name === "alice" ? 740_000 : 0),
+    block_height: 3_705_820,
+    ports: { 3536: 50020, 9735: 50021 },
+  }));
+  alice!.channels.push(
+    { ...open("e", "bob", 100_000, 100_000), short_id: null, state: "pending" },
+    { ...open("f", "faucet", 250_000, 180_000), short_id: null },
+  );
+  const name = "mutinynet-1";
+  networks.push({ name, chain: "mutinynet", nodes: 2, running: 2, error: null });
+  built.set(name, {
+    name,
+    chain: "mutinynet",
+    mine_every: null,
+    next_block_at: null,
+    payments: null,
+    payment_tally: null,
+    nodes: [alice!, bob!],
+  });
+}
 
 const imports: Record<ImportPlan["source"], ImportPlan> = {
   polar: {
@@ -454,11 +501,12 @@ const imports: Record<ImportPlan["source"], ImportPlan> = {
 };
 
 /** Adds a stopped network with these nodes. */
-function add(name: string, planned: { name: string; kind: NodeKind }[]) {
-  networks.push({ name, nodes: planned.length, running: 0, error: null });
+function add(name: string, planned: { name: string; kind: NodeKind }[], chain: Chain = "regtest") {
+  networks.push({ name, chain, nodes: planned.length, running: 0, error: null });
   const nodes = planned.map((n) => ({ ...create(n.name, n.kind), status: "stopped" as const }));
   built.set(name, {
     name,
+    chain,
     mine_every: null,
     next_block_at: null,
     payments: null,
@@ -602,8 +650,8 @@ mockIPC(
     }
     if (cmd === "remove") networks = networks.filter((n) => n !== picked);
     if (cmd === "create") {
-      const { name, node } = (args as { spec: NetworkSpec }).spec;
-      add(name, node);
+      const { name, node, chain } = (args as { spec: NetworkSpec }).spec;
+      add(name, node, chain);
     }
     const plan = imports[location.search.includes("import=boltyard") ? "boltyard" : "polar"];
     if (cmd === "pick_import") return plan;
@@ -634,7 +682,8 @@ mockIPC(
     }
     if (cmd === "remove_snapshot")
       snapshots = snapshots.filter((s) => s.name !== (args as { name: string }).name);
-    if (cmd === "payments") return payments;
+    if (cmd === "payments")
+      return (args as { network: string }).network === "mutinynet-1" ? mutinynetPayments : payments;
     if (cmd === "pay_invoice") return { ...payments.find((p) => !p.failure), held: false };
     if (cmd === "hold_invoices")
       return holds.filter((h) => h.node === (args as { node: string }).node);
@@ -665,6 +714,7 @@ mockIPC(
           : c.state;
       return {
         name: "demo",
+        chain: "regtest",
         mine_every: mineEvery.get("demo") ?? null,
         next_block_at: mineEvery.get("demo") ? nextBlock : null,
         payments: autoPay,
@@ -767,6 +817,12 @@ mockIPC(
         node: [spec("bitcoind", "bitcoind"), ...template.node.map((n) => spec(n.name, n.kind))],
       };
     }
+    if (cmd === "draft" && (args as { chain: Chain }).chain === "mutinynet")
+      return {
+        name: "draft",
+        chain: "mutinynet",
+        node: [spec("alice", "ldk-server"), spec("bob", "ldk-server")],
+      };
     if (cmd === "draft")
       return {
         name: "draft",
@@ -785,13 +841,16 @@ mockIPC(
         kind,
       );
     }
-    if (cmd === "default_command") return commands[(args as { kind: NodeKind }).kind];
+    if (cmd === "default_command") {
+      const { kind, chain } = args as { kind: NodeKind; chain: Chain };
+      return chain === "regtest" ? commands[kind] : mutinynetCommand;
+    }
     if (cmd === "configure_node") {
       const { name, kind, command = "" } = (args as { node: NodeSpec }).node;
       const missing = ["--noseedbackup", "--restlisten"].find((o) => !command.includes(o));
       if (kind === "lnd" && missing)
         throw `the command of ${name} needs \`${missing}\`, or Boltyard cannot use the node`;
-      if (command === commands[kind]) changedCommands.delete(name);
+      if (command === commands[kind] || command === mutinynetCommand) changedCommands.delete(name);
       else changedCommands.set(name, command);
       return null;
     }
@@ -887,6 +946,10 @@ mockIPC(
       nodes.find((n) => n.name === from)!.channels.push(channel);
       return channel;
     }
+    if (cmd === "new_address")
+      return `tb1q${random(`${Date.now()}`, "qpzry9x8gf2tvdw0s3jn54khce6mua7l", 38)}`;
+    if (cmd === "seed_phrase")
+      return wait(300).then(() => Array(23).fill("test").join(" ") + " junk");
     if (cmd === "create_invoice") {
       const { node, sats, memo, hold } = args as HoldRequest;
       const bolt11 = `lnbcrt500u1p4jkmk${random("invoice", "qpzry9x8gf2tvdw0s3jn54khce6mua7l", 224)}`;
