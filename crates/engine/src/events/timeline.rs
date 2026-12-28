@@ -838,6 +838,7 @@ impl Timeline {
     /// Moves what a receiver told without an exact time to where it has to be between the other steps
     /// of the payment, whose times are known better.
     fn put_in_order(&mut self, hash: &str) {
+        self.create_before_paying(hash);
         let of_kind = |kinds: &[EventKind]| {
             let same = self.entries.values().filter(move |e| {
                 e.payment_hash.as_deref() == Some(hash) && !e.rough && kinds.contains(&e.kind)
@@ -871,6 +872,23 @@ impl Timeline {
             let better = at.max(arrived + 1).min(before.unwrap_or(Micros::MAX));
             if better != at {
                 self.touch(id, |e| e.at = better);
+            }
+        }
+    }
+
+    /// Core Lightning does not say when an invoice was created, so a payment that follows at once can
+    /// seem to be earlier.
+    fn create_before_paying(&mut self, hash: &str) {
+        let about = |kind| {
+            let entries = self.entries.iter();
+            entries.filter(move |(_, e)| e.kind == kind && e.payment_hash.as_deref() == Some(hash))
+        };
+        let started = about(EventKind::PaymentStarted).map(|(_, e)| e.at).min();
+        let created = about(EventKind::InvoiceCreated).map(|(id, e)| (*id, e.at));
+        let created: Vec<_> = created.collect();
+        for (id, at) in created {
+            if let Some(started) = started.filter(|started| *started <= at) {
+                self.touch(id, |e| e.at = started - 1);
             }
         }
     }
@@ -1101,6 +1119,31 @@ mod tests {
         let events = timeline.after(0).into_iter();
         let line = |e: NetworkEvent| format!("{}: {}, {}", e.node, e.title, e.detail);
         events.map(line).collect()
+    }
+
+    #[test]
+    fn an_invoice_is_never_created_after_its_payment_started() {
+        let mut timeline = network();
+        let invoice = |hash: &str| Happening::Invoice {
+            payment_hash: hash.into(),
+            amount_msat: 100,
+            step: InvoiceStep::Created,
+        };
+        let payment = |hash: &str| Happening::Payment {
+            attempt: hash.into(),
+            payment_hash: hash.into(),
+            destination: "pk-carol".into(),
+            amount_msat: 100,
+            step: PaymentStep::Started,
+        };
+        // Whichever of the two is heard of first.
+        tell(&mut timeline, "alice", 10, payment("one"));
+        tell(&mut timeline, "carol", 15, invoice("one"));
+        tell(&mut timeline, "carol", 25, invoice("two"));
+        tell(&mut timeline, "alice", 20, payment("two"));
+        let kinds: Vec<_> = timeline.after(0).iter().map(|e| e.kind).collect();
+        let pair = [EventKind::InvoiceCreated, EventKind::PaymentStarted];
+        assert_eq!(kinds, [pair, pair].concat());
     }
 
     #[test]
