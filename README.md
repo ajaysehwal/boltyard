@@ -24,6 +24,7 @@ built with Rust and Tauri.
 
 - **Visual editor.** Drop nodes onto a canvas and drag between them to open channels.
 - **Channels on the canvas.** Each has a connection of its own. Point at one for its balance, or right-click it to pay or close.
+- **One Bitcoin Core for all nodes.** Point at it to see its connections. If it stops, the nodes that need it say so.
 - **Node operations.** Mine, fund, invoice, pay, and open or close channels, on any implementation.
 - **Automatic mining.** Get a new block every 30 seconds, every 5 minutes, or at any interval of your own.
 - **Automatic payments.** Let nodes pay each other at an interval, with random amounts, to give your software live traffic.

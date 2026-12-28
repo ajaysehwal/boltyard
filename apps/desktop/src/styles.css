@@ -206,6 +206,17 @@
   }
 }
 
+/* Behind the cards and channels. */
+.bitcoin-lines {
+  z-index: -1;
+  animation: bitcoin-lines 150ms ease-out;
+}
+@keyframes bitcoin-lines {
+  from {
+    opacity: 0;
+  }
+}
+
 /* Runs along a channel in the direction of a payment. The offset is one period of the dashes. */
 .route-flow {
   animation: route-flow 700ms linear infinite;
