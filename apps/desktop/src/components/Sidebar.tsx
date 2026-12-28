@@ -107,13 +107,20 @@ export function Sidebar({
                   ) : (
                     <StatusDot
                       status={
-                        n.running === 0 ? "stopped" : n.running < n.nodes ? "starting" : "running"
+                        n.running === 0
+                          ? "stopped"
+                          : n.running < n.nodes
+                            ? "partly running"
+                            : "running"
                       }
                     />
                   )}
                   <span className="flex-1 truncate">{n.name}</span>
                   {!n.error && (
-                    <span title={`${n.nodes} nodes`} className="text-muted tabular-nums">
+                    <span
+                      title={`${n.running ? `${n.running} of ` : ""}${n.nodes} nodes${n.running ? " running" : ""}`}
+                      className="text-muted tabular-nums"
+                    >
                       {n.nodes}
                     </span>
                   )}

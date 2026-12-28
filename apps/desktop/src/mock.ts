@@ -538,12 +538,23 @@ mockIPC(
   async (cmd, args) => {
     if (cmd === "list")
       return networks.map((n) =>
-        n.name === "demo" ? { ...n, nodes: nodes.length, running: n.running && nodes.length } : n,
+        n.name === "demo"
+          ? {
+              ...n,
+              nodes: nodes.length,
+              running: nodes.filter((n) => n.status !== "stopped").length,
+            }
+          : n,
       );
     const picked = networks.find((n) => n.name === (args as { network?: string }).network);
     if (picked && (cmd === "up" || cmd === "down"))
       return new Promise((done) =>
-        setTimeout(() => done((picked.running = cmd === "up" ? picked.nodes : 0)), 1500),
+        setTimeout(() => {
+          const status = cmd === "up" ? "running" : "stopped";
+          const own = picked.name === "demo" ? nodes : built.get(picked.name)?.nodes;
+          for (const n of own ?? []) n.status = status;
+          done((picked.running = cmd === "up" ? picked.nodes : 0));
+        }, 1500),
       );
     if (cmd === "mine") {
       for (let i = 0; i < (args as { blocks: number }).blocks; i++) mineOne();

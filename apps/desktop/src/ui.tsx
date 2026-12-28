@@ -108,6 +108,11 @@ export function Button({
   );
 }
 
+/** The text of a button that shrinks to its icon where the window has no room for it. Needs a title. */
+export const Shrinking = ({ when, children }: { when: boolean; children: ReactNode }) => (
+  <span className={when ? "max-[1150px]:sr-only" : ""}>{children}</span>
+);
+
 /** A button that is only an icon. The label is its tooltip and its accessible name. */
 export function IconButton({
   label,
@@ -406,7 +411,12 @@ export function Toolbar({
       />
       <div className="pointer-events-none mr-auto flex min-w-0 items-baseline gap-3 pl-1">
         <h2 className="truncate text-[14px] font-semibold">{title}</h2>
-        {detail && <span className="truncate text-muted tabular-nums">{detail}</span>}
+        {/* Gives way before the name does. */}
+        {detail && (
+          <span className="flex-1 truncate text-muted tabular-nums" title={detail}>
+            {detail}
+          </span>
+        )}
       </div>
       {children}
     </header>
@@ -538,13 +548,17 @@ export function CopyRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-const statusColor: Record<NodeStatus, string> = {
+/** What a network can be next to what a node can be: only some of its nodes run. */
+export type Status = NodeStatus | "partly running";
+
+const statusColor: Record<Status, string> = {
   running: "bg-ok",
+  "partly running": "border-2 border-ok",
   starting: "bg-warn animate-pulse",
   stopped: "bg-muted/50",
 };
 
-export function StatusDot({ status }: { status: NodeStatus }) {
+export function StatusDot({ status }: { status: Status }) {
   return (
     <span
       role="img"

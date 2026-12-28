@@ -88,7 +88,10 @@ import {
   useRefresh,
   useStored,
 } from "./store";
-import { Button, IconButton, kinds, ResizeHandle, sats, Toolbar } from "./ui";
+import { Button, IconButton, kinds, ResizeHandle, sats, Shrinking, Toolbar } from "./ui";
+
+/** Starts the nodes that are stopped, and leaves the others alone. */
+const startTheRest = "Start the rest";
 
 export function App() {
   useEngineEvents();
@@ -171,18 +174,25 @@ export function App() {
   ];
 
   const menuNetwork = all.find((n) => n.name === menu?.network);
-  const menuGroups = ({ name, running }: NetworkSummary): MenuItem[][] => {
+  const menuGroups = ({ name, running, nodes }: NetworkSummary): MenuItem[][] => {
     const busy = !!power.change(name);
+    const start = (label: string): MenuItem => ({
+      label,
+      icon: Play,
+      tone: "ok",
+      run: () => power.up.run([name]),
+    });
     return [
       busy
         ? []
         : running
           ? [
+              ...(running < nodes ? [start(startTheRest)] : []),
               mineItem(mineBlocks, (blocks) => mine.run([name, blocks])),
               { label: "Restart", icon: RotateCw, run: () => power.restart.run([name]) },
               { label: "Stop", icon: Square, tone: "danger", run: () => power.down.run([name]) },
             ]
-          : [{ label: "Start", icon: Play, tone: "ok", run: () => power.up.run([name]) }],
+          : [start("Start")],
       [
         ...(busy
           ? []
@@ -446,7 +456,10 @@ function Workspace({
   }, []);
 
   const nodes = network?.nodes ?? [];
-  const running = nodes.some((n) => n.status !== "stopped");
+  const awake = nodes.filter((n) => n.status !== "stopped").length;
+  const running = awake > 0;
+  /** Only some nodes were started, or some have stopped by themselves. */
+  const partly = running && awake < nodes.length;
   const dropped = useAction(
     async (kind: NodeKind, screen: Position) => {
       const center = canvas.current?.locate(screen);
@@ -653,9 +666,10 @@ function Workspace({
 
   useEffect(() => {
     onActions([
-      running
-        ? { group: name, label: "Stop network", run: () => down.run([name]) }
-        : { group: name, label: "Start network", run: () => up.run([name]) },
+      ...(running
+        ? [{ group: name, label: "Stop network", run: () => down.run([name]) }]
+        : [{ group: name, label: "Start network", run: () => up.run([name]) }]),
+      ...(partly ? [{ group: name, label: startTheRest, run: () => up.run([name]) }] : []),
       ...(running
         ? [1, 6, 100].map((n) => ({
             group: name,
@@ -726,6 +740,7 @@ function Workspace({
   }, [
     name,
     running,
+    partly,
     nodeNames,
     mineEvery,
     canAutoPay,
@@ -751,9 +766,12 @@ function Workspace({
           changing
             ? changing[0]!.toUpperCase() + changing.slice(1)
             : running
-              ? height
-                ? `Block ${sats(height)}`
-                : "Starting"
+              ? [
+                  partly && `${awake} of ${nodes.length} running`,
+                  height ? `Block ${sats(height)}` : !partly && "Starting",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")
               : "Stopped"
         }
       >
@@ -762,9 +780,10 @@ function Workspace({
           aria-expanded={tray}
           className="aria-expanded:bg-hover"
           disabled={busy}
+          title="Add node"
           onClick={() => setTray(!tray)}
         >
-          Add node
+          <Shrinking when={partly}>Add node</Shrinking>
         </Button>
         {running && (
           <div className="flex">
@@ -791,6 +810,7 @@ function Workspace({
             payments={network?.payments ?? null}
             tally={network?.payment_tally ?? null}
             open={paying}
+            shrinks={partly}
             disabled={busy}
             onClick={() => setPaying(!paying)}
           />
@@ -800,9 +820,16 @@ function Workspace({
             {changing}
           </Button>
         ) : changing === "stopping" || (running && !busy) ? (
-          <Button icon={Square} tone="danger" busy={busy} onClick={() => down.run([name])}>
-            Stop
-          </Button>
+          <>
+            {partly && !busy && (
+              <Button icon={Play} tone="ok" title={startTheRest} onClick={() => up.run([name])}>
+                <Shrinking when>{startTheRest}</Shrinking>
+              </Button>
+            )}
+            <Button icon={Square} tone="danger" busy={busy} onClick={() => down.run([name])}>
+              Stop
+            </Button>
+          </>
         ) : (
           <Button icon={Play} tone="ok" busy={busy} onClick={() => up.run([name])}>
             Start
