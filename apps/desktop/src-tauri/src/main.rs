@@ -12,7 +12,8 @@ use std::{
 };
 
 use boltyard_core::{
-    AutoPay, Channel, ConnectInfo, HoldInvoice, Invoice, NetworkSpec, NodeKind, NodeSpec, Payment,
+    AutoPay, Channel, ConnectInfo, HoldInvoice, Invoice, NetworkSpec, NodeKind, NodeSpec, Offer,
+    Payment,
 };
 use boltyard_engine::{
     DOWNLOADS, Engine, Exported, ImageSettings, ImportPlan, Imported, LncSession, NetworkState,
@@ -888,6 +889,57 @@ async fn pay_invoice(
         .map_err(message)
 }
 
+fn msat(sats: Option<u64>) -> CommandResult<Option<u64>> {
+    let msat = |sats: u64| sats.checked_mul(1000).ok_or("amount is too large".into());
+    sats.map(msat).transpose()
+}
+
+/// Without `sats`, whoever pays the offer decides.
+#[tauri::command]
+async fn create_offer(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+    sats: Option<u64>,
+    memo: String,
+) -> CommandResult<Offer> {
+    let msat = msat(sats)?;
+    let engine = app.engine(&handle).await?;
+    let created = engine.create_offer(&network, &node, msat, &memo).await;
+    created.map_err(message)
+}
+
+/// What an offer asks for, read by the node that is about to pay it.
+#[tauri::command]
+async fn decode_offer(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+    bolt12: String,
+) -> CommandResult<Offer> {
+    let engine = app.engine(&handle).await?;
+    let offer = engine.decode_offer(&network, &node, &bolt12).await;
+    offer.map_err(message)
+}
+
+/// `sats` is for an offer that leaves the amount open.
+#[tauri::command]
+async fn pay_offer(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+    bolt12: String,
+    sats: Option<u64>,
+) -> CommandResult<Payment> {
+    let msat = msat(sats)?;
+    let engine = app.engine(&handle).await?;
+    let paid = engine.pay_offer(&network, &node, &bolt12, msat).await;
+    paid.map_err(message)
+}
+
 /// `None` until the first reading. Asking starts to count.
 #[tauri::command]
 async fn statistics(
@@ -1133,6 +1185,9 @@ fn main() {
             settle_invoice,
             cancel_invoice,
             pay_invoice,
+            create_offer,
+            decode_offer,
+            pay_offer,
             payments,
             start_logs,
             stop_logs,

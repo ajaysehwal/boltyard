@@ -1047,9 +1047,7 @@ function Workspace({
             network={name}
             node={dialog.node}
             peers={peersOf(dialog.node)}
-            holds={
-              !!network?.nodes.find((n) => n.name === dialog.node)?.capabilities?.hold_invoices
-            }
+            can={nodes.find((n) => n.name === dialog.node)?.capabilities}
             onPaid={setShown}
             onClose={() => setDialog(undefined)}
           />

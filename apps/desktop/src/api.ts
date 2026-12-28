@@ -17,6 +17,7 @@ import type { NetworkSummary } from "./bindings/NetworkSummary";
 import type { NewLncSession } from "./bindings/NewLncSession";
 import type { NodeKind } from "./bindings/NodeKind";
 import type { NodeSpec } from "./bindings/NodeSpec";
+import type { Offer } from "./bindings/Offer";
 import type { Payment } from "./bindings/Payment";
 import type { PlannedChannel } from "./bindings/PlannedChannel";
 import type { Route } from "./bindings/Route";
@@ -92,6 +93,15 @@ export const api = {
     invoke<void>("cancel_invoice", { network, node, hash }),
   payInvoice: (network: string, node: string, bolt11: string) =>
     invoke<Payment>("pay_invoice", { network, node, bolt11 }),
+  /** Creates a BOLT 12 offer. Without an amount, whoever pays it decides. */
+  createOffer: (network: string, node: string, sats: number | null, memo: string) =>
+    invoke<Offer>("create_offer", { network, node, sats, memo }),
+  /** Reads an offer that `node` is about to pay. */
+  decodeOffer: (network: string, node: string, bolt12: string) =>
+    invoke<Offer>("decode_offer", { network, node, bolt12 }),
+  /** The amount is only for an offer that leaves it open. */
+  payOffer: (network: string, node: string, bolt12: string, sats: number | null) =>
+    invoke<Payment>("pay_offer", { network, node, bolt12, sats }),
   /** The latest payments, and the way they went. */
   payments: (network: string) => invoke<Route[]>("payments", { network }),
   /** Counts from the first call on. Null until the first reading. */

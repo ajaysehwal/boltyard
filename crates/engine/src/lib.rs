@@ -10,6 +10,7 @@ mod hold;
 mod import;
 mod lnc;
 mod memory;
+mod offers;
 mod polar;
 mod routes;
 mod settings;
@@ -174,7 +175,7 @@ fn lightning_container(node: &NodeSpec, bitcoind_host: &str) -> Result<Container
 /// The port of the API that can be used from outside this computer.
 fn remote_port(spec: &NodeSpec) -> Result<u16> {
     lightning_driver(spec)?
-        .capabilities()
+        .capabilities(spec)
         .remote_port
         .ok_or_else(|| Error::invalid(format!("`{}` cannot be reached from outside", spec.name)))
 }
@@ -1326,7 +1327,7 @@ impl Engine {
     }
 
     async fn node_state(&self, spec: &NetworkSpec, node: &NodeSpec) -> Result<NodeState> {
-        let mut state = NodeState::stopped(node, driver(node.kind).map(|d| d.capabilities()));
+        let mut state = NodeState::stopped(node, driver(node.kind).map(|d| d.capabilities(node)));
         let Some(ports) = self.runtime.running_ports(&spec.name, &node.name).await? else {
             return Ok(state);
         };
@@ -1494,11 +1495,19 @@ impl Engine {
         }
         let read = async {
             let connection = self.connect(network, node).await?;
-            let (info, channels, sent, forwards) = tokio::try_join!(
+            let hides = driver(node.kind).is_some_and(|d| d.capabilities(node).create_offers);
+            let paid_offers = async {
+                match hides {
+                    true => connection.paid_offers().await,
+                    false => Ok(Vec::new()),
+                }
+            };
+            let (info, channels, sent, forwards, paid_offers) = tokio::try_join!(
                 connection.info(),
                 connection.channels(),
                 connection.sent_payments(latest),
                 connection.forwards(),
+                paid_offers,
             )?;
             Ok(History {
                 name: node.name.clone(),
@@ -1506,6 +1515,7 @@ impl Engine {
                 channels,
                 sent,
                 forwards,
+                paid_offers,
             })
         };
         match answer(&node.name, read).await {

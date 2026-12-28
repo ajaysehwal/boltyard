@@ -5,7 +5,9 @@ use std::{
 };
 
 use anyhow::{Context, bail};
-use boltyard_core::{AutoPay, ConnectInfo, HoldInvoice, Login, NetworkSpec, NodeKind, NodeSpec};
+use boltyard_core::{
+    AutoPay, ConnectInfo, HoldInvoice, Login, NetworkSpec, NodeKind, NodeSpec, Offer,
+};
 use boltyard_engine::{
     AutoPayOutcome, AutoPayTally, AutoPayment, Engine, ImportPlan, ImportSource, LncAccess,
     LncSession, LncStatus, NetworkState, NewLncSession, NodeStatus, NoteKind, Route, SetupProgress,
@@ -329,11 +331,27 @@ enum Command {
         /// As shown by `hold-ls`.
         payment_hash: String,
     },
-    /// Pay an invoice.
+    /// Create a BOLT 12 offer, which can be paid many times.
+    ///
+    /// Core Lightning nodes can. LND nodes need options for it, see the README.
+    Offer {
+        network: String,
+        node: String,
+        /// Whoever pays decides if this is left out
+        sats: Option<u64>,
+        #[arg(long, default_value = "")]
+        memo: String,
+    },
+    /// Pay an invoice or a BOLT 12 offer.
     Pay {
         network: String,
         node: String,
-        invoice: String,
+        /// An invoice, or an offer if the node can pay those
+        #[arg(value_name = "INVOICE")]
+        request: String,
+        /// How much to pay, for an offer that leaves it open
+        #[arg(long, value_name = "SATS")]
+        amount: Option<u64>,
     },
     /// Show the latest payments and the way they went, or why they failed
     Payments { network: String },
@@ -356,6 +374,10 @@ enum Command {
         #[arg(long, short)]
         follow: bool,
     },
+}
+
+fn msat(sats: u64) -> anyhow::Result<u64> {
+    sats.checked_mul(1000).context("amount is too large")
 }
 
 #[tokio::main]
@@ -1090,7 +1112,7 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
             memo,
             hold,
         } => {
-            let msat = sats.checked_mul(1000).context("amount is too large")?;
+            let msat = msat(sats)?;
             let invoice = match hold {
                 true => {
                     engine
@@ -1145,12 +1167,28 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
                 || format!("canceled {payment_hash}"),
             )
         }
+        Command::Offer {
+            network,
+            node,
+            sats,
+            memo,
+        } => {
+            let msat = sats.map(msat).transpose()?;
+            let offer = engine.create_offer(&network, &node, msat, &memo).await?;
+            done(json, &offer, || offer.bolt12.clone())
+        }
         Command::Pay {
             network,
             node,
-            invoice,
+            request,
+            amount,
         } => {
-            let payment = engine.pay_invoice(&network, &node, &invoice).await?;
+            let amount = amount.map(msat).transpose()?;
+            let payment = match Offer::is(&request) {
+                true => engine.pay_offer(&network, &node, &request, amount).await?,
+                false if amount.is_some() => bail!("only offers can be paid with --amount"),
+                false => engine.pay_invoice(&network, &node, &request).await?,
+            };
             done(json, &payment, || {
                 if payment.held {
                     return format!(

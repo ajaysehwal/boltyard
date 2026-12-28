@@ -12,8 +12,8 @@ use base64::{
 use boltyard_core::{
     Balance, Capabilities, Channel, ChannelState, ConnectInfo, ContainerSpec, Credential, Driver,
     Error, FailedHop, Failure, FailureReason, Forward, HoldInvoice, HoldStatus, Hop, Invoice,
-    LightningNode, Login, NodeAccess, NodeContext, NodeInfo, NodeSpec, Outcome, Payment, Result,
-    SentPayment, Startup, TorAccess,
+    LightningNode, Login, NodeAccess, NodeContext, NodeInfo, NodeSpec, Offer, Outcome, Payment,
+    Result, SentPayment, Startup, TorAccess,
 };
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -104,13 +104,33 @@ pub fn curl(url: &str, macaroon: &str, path: &str) -> String {
     format!("curl --insecure --header 'Grpc-Metadata-macaroon: {macaroon}' {url}{path}")
 }
 
+/// The option that lets LND receive payments to offers.
+const OFFERS: &str = "protocol.bolt12-offers";
+
+const NEEDS_OPTIONS: &str = "this LND node cannot create BOLT 12 offers. They need LND 0.22 and a \
+    new node that has never been started, with --db.backend=sqlite, --db.use-native-sql and \
+    --protocol.bolt12-offers in its startup command. In Lightning Terminal, they start with --lnd.";
+
+/// Whether a node starts with the option for offers, which is off by default.
+fn receives_offers(spec: &NodeSpec) -> bool {
+    let options = crate::options(spec, "").unwrap_or_default();
+    options.iter().chain(&spec.args).any(|option| {
+        let option = option.trim_start_matches('-');
+        let (name, value) = option.split_once('=').unwrap_or((option, "true"));
+        // Lightning Terminal passes on what starts with `lnd.`.
+        name.trim_start_matches("lnd.") == OFFERS && !matches!(value, "false" | "0")
+    })
+}
+
 pub struct Lnd;
 
 #[async_trait]
 impl Driver for Lnd {
-    fn capabilities(&self) -> Capabilities {
+    fn capabilities(&self, spec: &NodeSpec) -> Capabilities {
         Capabilities {
-            bolt12: false,
+            create_offers: receives_offers(spec),
+            // LND 0.22 can only receive them.
+            pay_offers: false,
             splicing: false,
             hold_invoices: true,
             remote_port: Some(REST_PORT),
@@ -753,6 +773,40 @@ impl LightningNode for LndNode {
         self.post("/v2/invoices/cancel", body).await.map(drop)
     }
 
+    async fn create_offer(&self, amount_msat: Option<u64>, description: &str) -> Result<Offer> {
+        // LND wants a description for every offer with an amount.
+        let description = match description {
+            "" if amount_msat.is_some() => format!("Offer of {}", self.name),
+            _ => description.into(),
+        };
+        // LND would rather hide behind a neighbor, which only works if that one has more channels.
+        let mut body = json!({ "description": description, "public_node_id": true });
+        if let Some(amount) = amount_msat {
+            body["amount_msat"] = json!(amount.to_string());
+        }
+        let reply = self.post("/v2/invoices/createoffer", body).await;
+        let reply = reply.map_err(|e| match e {
+            Error::Node { message, .. } if message == "Not Found" => Error::invalid(NEEDS_OPTIONS),
+            e => e,
+        })?;
+        Ok(Offer {
+            bolt12: text(&reply["offer"]),
+            amount_msat,
+            description,
+        })
+    }
+
+    async fn paid_offers(&self) -> Result<Vec<String>> {
+        let path = format!("/v1/invoices?reversed=true&num_max_invoices={HISTORY}");
+        let reply = self.get(&path).await?;
+        Ok(array(&reply["invoices"])
+            .iter()
+            .filter(|raw| raw["bolt12_detail"].is_object())
+            .filter_map(|raw| BASE64.decode(raw["r_hash"].as_str()?).ok())
+            .map(hex::encode)
+            .collect())
+    }
+
     async fn pay_invoice(&self, bolt11: &str) -> Result<Payment> {
         let request = self.request(Method::POST, "/v2/router/send").json(&json!({
             "payment_request": bolt11,
@@ -822,6 +876,24 @@ impl LightningNode for LndNode {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn offers_depend_on_an_option() {
+        use boltyard_core::{NodeKind, NodeSpec};
+        for kind in [NodeKind::Lnd, NodeKind::Litd] {
+            let mut node = NodeSpec::new("alice", kind);
+            assert!(!super::receives_offers(&node));
+            let prefix = if kind == NodeKind::Litd { "lnd." } else { "" };
+            node.args = vec![format!("--{prefix}protocol.bolt12-offers")];
+            assert!(super::receives_offers(&node));
+            node.args = vec![format!("--{prefix}protocol.bolt12-offers=false")];
+            assert!(!super::receives_offers(&node));
+            let own = crate::startup(kind).text();
+            node.args.clear();
+            node.command = Some(format!("{own}\n  --{prefix}protocol.bolt12-offers"));
+            assert!(super::receives_offers(&node));
+        }
+    }
+
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;

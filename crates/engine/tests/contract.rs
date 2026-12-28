@@ -47,6 +47,42 @@ async fn contract(name: &str, first: NodeKind, second: NodeKind) {
     removed.unwrap();
 }
 
+/// Alice pays offers of Bob: one with an amount twice, and one without.
+async fn check_offers(engine: &Engine, network: &str) -> boltyard_core::Result<()> {
+    let fixed = engine
+        .create_offer(network, "bob", Some(2_000_000), "coffee")
+        .await?;
+    let read = engine.decode_offer(network, "alice", &fixed.bolt12).await?;
+    assert_eq!(read, fixed);
+    let first = engine
+        .pay_offer(network, "alice", &fixed.bolt12, None)
+        .await?;
+    // Core Lightning ignores peers that ask for invoices faster than this.
+    let pause = || tokio::time::sleep(std::time::Duration::from_secs(1));
+    pause().await;
+    let second = engine
+        .pay_offer(network, "alice", &fixed.bolt12, None)
+        .await?;
+    assert_eq!(
+        (first.amount_msat, second.amount_msat),
+        (2_000_000, 2_000_000)
+    );
+    assert_ne!(first.payment_hash, second.payment_hash);
+
+    let open = engine.create_offer(network, "bob", None, "").await?;
+    let refused = engine.pay_offer(network, "alice", &open.bolt12, None).await;
+    assert!(
+        matches!(refused, Err(boltyard_core::Error::Invalid(_))),
+        "{refused:?}"
+    );
+    pause().await;
+    let paid = engine
+        .pay_offer(network, "alice", &open.bolt12, Some(3_000_000))
+        .await?;
+    assert_eq!(paid.amount_msat, 3_000_000);
+    Ok(())
+}
+
 async fn run(
     Fixture {
         engine,
@@ -145,6 +181,10 @@ async fn run(
     engine
         .pay_invoice(network, "alice", &invoice.bolt11)
         .await?;
+    let can = |node: usize| state.nodes[node].capabilities.unwrap();
+    if can(1).pay_offers && can(2).create_offers {
+        check_offers(engine, network).await?;
+    }
 
     let outpoint = opened.funding_outpoint.unwrap();
     engine
@@ -396,6 +436,18 @@ async fn lnd_to_ldk_server() {
 #[ignore = "needs Docker"]
 async fn ldk_server_to_lnd() {
     contract("ldk-lnd", NodeKind::LdkServer, NodeKind::Lnd).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker and the ldk-server image"]
+async fn cln_works_with_ldk_server() {
+    contract("cln-ldk", NodeKind::Cln, NodeKind::LdkServer).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker and the ldk-server image"]
+async fn ldk_server_works_with_cln() {
+    contract("ldk-cln", NodeKind::LdkServer, NodeKind::Cln).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

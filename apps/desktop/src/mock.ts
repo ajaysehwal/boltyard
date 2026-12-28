@@ -10,6 +10,7 @@ import type { LncStatus } from "./bindings/LncStatus";
 import type { NetworkSpec } from "./bindings/NetworkSpec";
 import type { NetworkState } from "./bindings/NetworkState";
 import type { NewLncSession } from "./bindings/NewLncSession";
+import type { Offer } from "./bindings/Offer";
 import type { NodeKind } from "./bindings/NodeKind";
 import type { NodeSpec } from "./bindings/NodeSpec";
 import type { PlannedChannel } from "./bindings/PlannedChannel";
@@ -311,7 +312,8 @@ const node = (
     kind === "bitcoind"
       ? null
       : {
-          bolt12: false,
+          create_offers: kind === "cln" || kind === "litd",
+          pay_offers: kind === "cln",
           splicing: false,
           hold_invoices: kind !== "cln",
           remote_port: 8080,
@@ -672,6 +674,8 @@ function payOnce({ min_sat, max_sat, from, to }: AutoPay) {
 /** When the onion address starts to work, a few seconds after turning Tor on. */
 let published = 0;
 
+const offers = new Map<string, Offer>();
+
 mockIPC(
   async (cmd, args) => {
     if (cmd === "list")
@@ -785,6 +789,23 @@ mockIPC(
       snapshots = snapshots.filter((s) => s.name !== (args as { name: string }).name);
     if (cmd === "payments") return payments;
     if (cmd === "pay_invoice") return { ...payments.find((p) => !p.failure), held: false };
+    if (cmd === "create_offer") {
+      const { sats, memo } = args as { sats: number | null; memo: string };
+      const bolt12 = `lno1${random(`offer-${sats}`, "qpzry9x8gf2tvdw0s3jn54khce6mua7l", 420)}`;
+      const offer = { bolt12, amount_msat: sats && sats * 1000, description: memo };
+      offers.set(bolt12, offer);
+      return offer;
+    }
+    if (cmd === "decode_offer") {
+      const offer = offers.get((args as { bolt12: string }).bolt12);
+      if (!offer) throw "this is not a valid BOLT 12 offer";
+      return offer;
+    }
+    if (cmd === "pay_offer") {
+      const { bolt12, sats } = args as { bolt12: string; sats: number | null };
+      const amount_msat = offers.get(bolt12)!.amount_msat ?? sats! * 1000;
+      return { ...payments.find((p) => !p.failure), amount_msat, held: false };
+    }
     if (cmd === "hold_invoices")
       return holds.filter((h) => h.node === (args as { node: string }).node);
     if (cmd === "settle_invoice" || cmd === "cancel_invoice") {
