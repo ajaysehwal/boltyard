@@ -25,12 +25,22 @@ async fn tells_what_happened_on_every_node() {
         ("bob", NodeKind::Lnd),
         ("dave", NodeKind::Cln),
     ];
+    let mut nodes = nodes.map(|(n, kind)| NodeSpec::new(n, kind));
+    // What LND needs for offers.
+    nodes[3].args = [
+        "--db.backend=sqlite",
+        "--db.use-native-sql",
+        "--protocol.bolt12-offers",
+    ]
+    .map(String::from)
+    .into();
+    let nodes = nodes.into();
     engine
         .create(&NetworkSpec {
             name: network.clone(),
             mine_every: None,
             payments: None,
-            nodes: nodes.map(|(n, kind)| NodeSpec::new(n, kind)).into(),
+            nodes,
         })
         .unwrap();
     let result = run(&engine, &network).await;
@@ -122,10 +132,37 @@ async fn run(engine: &Engine, network: &str) -> Result<()> {
     ];
     story(engine, network, &invoice.payment_hash, &steps).await;
 
+    // An offer. LND hides who it is from the sender, but its own invoice tells.
+    let offer = engine
+        .create_offer(network, "bob", Some(30_000_000), MEMO)
+        .await?;
+    let paid = engine
+        .pay_offer(network, "dave", &offer.bolt12, None)
+        .await?;
+    let about = |e: &NetworkEvent| e.payment_hash.as_ref() == Some(&paid.payment_hash);
+    wait_for(engine, network, |e| about(e) && e.kind == PaymentReceived).await;
+    wait_for(engine, network, |e| about(e) && e.kind == PaymentSettled).await;
+    // LND chooses which of its neighbours the payment passes.
+    let told: Vec<_> = all(engine, network)
+        .into_iter()
+        .filter(|e| about(e) && e.kind != PaymentForwarded)
+        .collect();
+    let steps: Vec<_> = told.iter().map(|e| (e.kind, e.node.as_str())).collect();
+    let expected = [
+        (InvoiceCreated, "bob"),
+        (PaymentStarted, "dave"),
+        (PaymentReceived, "bob"),
+        (PaymentSettled, "dave"),
+    ];
+    assert_eq!(steps, expected, "{}", lines(&told));
+    let started = told.iter().find(|e| e.kind == PaymentStarted).unwrap();
+    assert_eq!(started.amount_msat, Some(30_000_000));
+    assert_eq!(started.to.as_deref(), Some("bob"), "{started:?}");
+
     held_and_unpaid_invoices(engine, network).await?;
     failures(engine, network).await?;
     let file = exported(engine, network);
-    assert!(!file.contains("lnbc") && !file.contains(MEMO));
+    assert!(!file.contains("lnbc") && !file.contains("lno1") && !file.contains(MEMO));
     let payments = lncli(network, "alice", &["listpayments"]);
     let payments: serde_json::Value = serde_json::from_str(&payments).unwrap();
     let payments = payments["payments"].as_array().unwrap();

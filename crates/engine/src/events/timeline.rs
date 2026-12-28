@@ -158,6 +158,8 @@ pub(super) struct Timeline {
     ends: HashMap<String, [String; 2]>,
     /// Senders by payment hash.
     senders: HashMap<String, String>,
+    /// Those who created an invoice, by its payment hash.
+    receivers: HashMap<String, String>,
     links: HashMap<Slot, Vec<(Side, String)>>,
     link_order: VecDeque<Slot>,
     /// Entries of payments that were passed on, by the numbers they had.
@@ -197,6 +199,7 @@ impl Timeline {
             names: HashMap::new(),
             ends: HashMap::new(),
             senders: HashMap::new(),
+            receivers: HashMap::new(),
             links: HashMap::new(),
             link_order: VecDeque::new(),
             passing: HashMap::new(),
@@ -222,6 +225,7 @@ impl Timeline {
         self.entries.clear();
         self.ids.clear();
         self.senders.clear();
+        self.receivers.clear();
         self.passing.clear();
         self.tries.clear();
         // Nothing from before comes back when a node connects again.
@@ -315,6 +319,11 @@ impl Timeline {
             && let Some(hash) = &entry.payment_hash
         {
             self.senders.remove(hash);
+        }
+        if entry.kind == EventKind::InvoiceCreated
+            && let Some(hash) = &entry.payment_hash
+        {
+            self.receivers.remove(hash);
         }
         if matches!(
             entry.kind,
@@ -601,7 +610,7 @@ impl Timeline {
                     InvoiceStep::Expired => EventKind::InvoiceExpired,
                 };
                 let is_payment = matches!(step, InvoiceStep::Held | InvoiceStep::Paid);
-                self.add(Entry {
+                let added = self.add(Entry {
                     id: Some(format!("{key}/{payment_hash}/{kind:?}")),
                     from: is_payment.then_some(Who::Sender),
                     amount_msat: (amount_msat > 0).then_some(amount_msat),
@@ -609,6 +618,13 @@ impl Timeline {
                     rough: step != InvoiceStep::Created,
                     ..entry(kind)
                 });
+                if added.is_some() && step == InvoiceStep::Created {
+                    self.receivers.insert(payment_hash.clone(), key.into());
+                    self.refresh(|e| {
+                        matches!(e.to, Some(Who::Key(_)))
+                            && e.payment_hash.as_ref() == Some(&payment_hash)
+                    });
+                }
                 self.put_in_order(&payment_hash);
             }
             Happening::Payment {
@@ -884,11 +900,21 @@ impl Timeline {
         self.names.get(key).map_or(key, String::as_str).to_owned()
     }
 
+    /// Some receivers of offers hide behind a key that nobody knows. They still know what they got.
+    fn unmasked<'a>(&'a self, entry: &Entry, key: &'a str) -> &'a str {
+        if self.names.contains_key(key) {
+            return key;
+        }
+        let hash = entry.payment_hash.as_ref();
+        let receiver = hash.and_then(|h| self.receivers.get(h));
+        receiver.map_or(key, String::as_str)
+    }
+
     /// `None` if nobody has said it yet.
     fn who(&self, entry: &Entry, who: &Who) -> Option<String> {
         match who {
             Who::Name(name) => Some(name.clone()),
-            Who::Key(key) => Some(self.name(key)),
+            Who::Key(key) => Some(self.name(self.unmasked(entry, key))),
             Who::Across(channel) => self.across(&entry.key, channel).map(|k| self.name(&k)),
             Who::Sender => {
                 let sender = self.senders.get(entry.payment_hash.as_ref()?)?;
@@ -938,7 +964,7 @@ impl Timeline {
             _ => "",
         };
         let to = match &entry.to {
-            Some(Who::Key(key)) => key.as_str(),
+            Some(Who::Key(key)) => self.unmasked(entry, key),
             _ => "",
         };
         let failure = routes::explain(&|key| self.name(key), sender, to, failure);
@@ -1075,6 +1101,34 @@ mod tests {
         let events = timeline.after(0).into_iter();
         let line = |e: NetworkEvent| format!("{}: {}, {}", e.node, e.title, e.detail);
         events.map(line).collect()
+    }
+
+    #[test]
+    fn a_receiver_that_hides_behind_an_offer_is_named() {
+        let mut timeline = network();
+        let payment = Happening::Payment {
+            attempt: "1".into(),
+            payment_hash: "hash".into(),
+            destination: "a key that nobody knows".into(),
+            amount_msat: 100,
+            step: PaymentStep::Started,
+        };
+        tell(&mut timeline, "alice", 2, payment);
+        let to = |timeline: &Timeline, after| {
+            let events = timeline.after(after);
+            let started = events.into_iter().find(|e| e.node == "alice");
+            started.and_then(|e| e.to)
+        };
+        assert_eq!(to(&timeline, 0).as_deref(), Some("a key that nobody knows"));
+        let seen = timeline.revision;
+        let invoice = Happening::Invoice {
+            payment_hash: "hash".into(),
+            amount_msat: 100,
+            step: InvoiceStep::Created,
+        };
+        tell(&mut timeline, "carol", 1, invoice);
+        // Shown again, because it was read before.
+        assert_eq!(to(&timeline, seen).as_deref(), Some("carol"));
     }
 
     #[test]

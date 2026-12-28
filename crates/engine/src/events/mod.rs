@@ -288,7 +288,7 @@ fn redact(words: &str) -> String {
         let is_hex = word.len() >= 64 && word.chars().all(|c| c.is_ascii_hexdigit());
         let is_key = word.len() == 66 && (word.starts_with("02") || word.starts_with("03"));
         let is_invoice = word.len() > 40
-            && ["lnbc", "lntb", "lno1", "lni1"]
+            && ["lnbc", "lntb", "lno1", "lnr1", "lni1"]
                 .iter()
                 .any(|p| lower.starts_with(p));
         is_hex && !is_key || is_invoice

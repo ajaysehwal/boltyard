@@ -217,11 +217,15 @@ impl Follower<'_> {
             return;
         }
         // The first part does not say how much there is in total.
-        let invoice = match part["bolt11"].as_str() {
-            Some(bolt11) => self.node.call("decode", json!({ "string": bolt11 })).await,
+        // A payment to an offer has an invoice too, of the other kind.
+        let invoice = part["bolt11"].as_str().or(part["bolt12"].as_str());
+        let invoice = match invoice {
+            Some(invoice) => self.node.call("decode", json!({ "string": invoice })).await,
             None => Ok(Value::Null),
         };
-        let total = invoice.map_or(0, |i| msat(&i["amount_msat"]));
+        let total = invoice.map_or(0, |i| {
+            msat(&i["amount_msat"]).max(msat(&i["invoice_amount_msat"]))
+        });
         let what = Happening::Payment {
             attempt,
             payment_hash,
