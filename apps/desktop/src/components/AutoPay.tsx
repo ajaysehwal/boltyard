@@ -5,7 +5,7 @@ import type { AutoPay } from "../bindings/AutoPay";
 import type { AutoPayTally } from "../bindings/AutoPayTally";
 import { useAction, useStored } from "../store";
 import { interval, units } from "../time";
-import { Amount, Button, IconButton, Section, Select, sats } from "../ui";
+import { Amount, Button, IconButton, Section, Select, sats, Shrinking } from "../ui";
 
 const LONGEST = 24 * 60 * 60;
 /** Long enough to finish typing a number before it is used. */
@@ -55,12 +55,15 @@ export function AutoPayButton({
   payments,
   tally,
   open,
+  shrinks,
   disabled,
   onClick,
 }: {
   payments: AutoPay | null;
   tally: AutoPayTally | null;
   open: boolean;
+  /** Whether it may give up its text in a narrow window. */
+  shrinks: boolean;
   disabled: boolean;
   onClick: () => void;
 }) {
@@ -78,7 +81,7 @@ export function AutoPayButton({
       onClick={onClick}
       className="tabular-nums aria-expanded:bg-hover"
     >
-      {payments ? `${sats(tally?.paid ?? 0)} paid` : "Payments"}
+      {payments ? `${sats(tally?.paid ?? 0)} paid` : <Shrinking when={shrinks}>Payments</Shrinking>}
     </Button>
   );
 }
