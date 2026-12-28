@@ -116,11 +116,19 @@ export const useDefaultCommand = (kind: NodeKind) =>
 export const useSpec = (network: string) =>
   useQuery({ queryKey: ["spec", network], queryFn: () => api.spec(network) });
 
-export const useCredentials = (network: string, node: string, enabled: boolean) =>
+export const useConnectInfo = (network: string, node: string) =>
   useQuery({
-    queryKey: ["credentials", network, node],
-    queryFn: () => api.credentials(network, node),
+    queryKey: ["connect", network, node],
+    queryFn: () => api.connectInfo(network, node),
+  });
+
+/** The folder with the keys of a node. Saves them again each time, in case they have changed. */
+export const useSavedKeys = (network: string, node: string, enabled: boolean) =>
+  useQuery({
+    queryKey: ["keys", network, node],
+    queryFn: () => api.saveKeys(network, node),
     enabled,
+    gcTime: 0,
   });
 
 /** Polls while the tunnel is opening, because its address takes a while to work. */

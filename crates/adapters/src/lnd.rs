@@ -10,16 +10,16 @@ use base64::{
     engine::general_purpose::{STANDARD as BASE64, URL_SAFE_NO_PAD},
 };
 use boltyard_core::{
-    Balance, Capabilities, Channel, ChannelState, ContainerSpec, Credential, Driver, Error,
-    FailedHop, Failure, FailureReason, Forward, HoldInvoice, HoldStatus, Hop, Invoice,
-    LightningNode, NodeAccess, NodeContext, NodeInfo, NodeSpec, Outcome, Payment, Result,
+    Balance, Capabilities, Channel, ChannelState, ConnectInfo, ContainerSpec, Credential, Driver,
+    Error, FailedHop, Failure, FailureReason, Forward, HoldInvoice, HoldStatus, Hop, Invoice,
+    LightningNode, Login, NodeAccess, NodeContext, NodeInfo, NodeSpec, Outcome, Payment, Result,
     SentPayment, Startup, TorAccess,
 };
 use reqwest::Method;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
-use crate::{P2P_PORT, bitcoind, http, preimage};
+use crate::{P2P_PORT, bitcoind, connect, http, preimage};
 
 const REST_PORT: u16 = 8080;
 const GRPC_PORT: u16 = 10009;
@@ -28,11 +28,81 @@ const HISTORY: usize = 100;
 const DATA_DIR: &str = "/root/.lnd";
 const CERT_PATH: &str = "/root/.lnd/tls.cert";
 const MACAROON_PATH: &str = "/root/.lnd/data/chain/bitcoin/regtest/admin.macaroon";
+/// Where LND keeps all of them.
+const MACAROON_DIR: &str = "/root/.lnd/data/chain/bitcoin/regtest";
+/// The certificate is valid for this name of the computer.
+const HOST: &str = "127.0.0.1";
 const PAYMENT_TIMEOUT_SECS: u32 = 60;
 /// How long to wait for the outcome of a payment. LND only knows it once every part is back, and a
 /// receiver holds the parts that arrived for two minutes before it gives up on the others. The last
 /// one can arrive just before LND stops trying.
 const OUTCOME_TIMEOUT: Duration = Duration::from_secs(200);
+
+/// A macaroon that LND creates by itself.
+struct Macaroon {
+    file: &'static str,
+    name: &'static str,
+    about: &'static str,
+    /// Something to ask the REST API that it allows.
+    ask: Option<&'static str>,
+}
+
+const MACAROONS: [Macaroon; 8] = [
+    Macaroon {
+        file: "admin",
+        name: "Admin",
+        about: "Can do everything.",
+        ask: Some("/v1/getinfo"),
+    },
+    Macaroon {
+        file: "readonly",
+        name: "Read-only",
+        about: "Can see everything, but change nothing.",
+        ask: Some("/v1/getinfo"),
+    },
+    Macaroon {
+        file: "invoice",
+        name: "Invoices",
+        about: "Can create and see invoices and addresses, but cannot pay.",
+        ask: Some("/v1/invoices"),
+    },
+    Macaroon {
+        file: "invoices",
+        name: "Hold invoices",
+        about: "Can create, settle and cancel hold invoices.",
+        ask: None,
+    },
+    Macaroon {
+        file: "router",
+        name: "Router",
+        about: "Can send payments and find routes.",
+        ask: Some("/v2/router/mc"),
+    },
+    Macaroon {
+        file: "walletkit",
+        name: "Wallet",
+        about: "Can use the on-chain wallet.",
+        ask: Some("/v2/wallet/accounts"),
+    },
+    Macaroon {
+        file: "signer",
+        name: "Signer",
+        about: "Can sign with the keys of the node.",
+        ask: None,
+    },
+    Macaroon {
+        file: "chainnotifier",
+        name: "Chain notifier",
+        about: "Can follow blocks and transactions.",
+        ask: None,
+    },
+];
+
+/// Asks the REST API at `url` for something. The certificate is not checked, because it is on this
+/// computer and curl would need it as a file.
+pub fn curl(url: &str, macaroon: &str, path: &str) -> String {
+    format!("curl --insecure --header 'Grpc-Metadata-macaroon: {macaroon}' {url}{path}")
+}
 
 pub struct Lnd;
 
@@ -84,25 +154,52 @@ impl Driver for Lnd {
         Ok(Arc::new(node))
     }
 
-    async fn credentials(&self, access: &dyn NodeAccess) -> Result<Vec<Credential>> {
+    async fn connect_info(&self, access: &dyn NodeAccess) -> Result<ConnectInfo> {
         let cert = access.read_file(CERT_PATH).await?;
-        let macaroon = access.read_file(MACAROON_PATH).await?;
-        let query = format!(
-            "cert={}&macaroon={}",
-            URL_SAFE_NO_PAD.encode(http::first_certificate("lnd", &cert)?),
-            URL_SAFE_NO_PAD.encode(&macaroon)
-        );
-        let link = |port| {
-            access
-                .host_port(port)
-                .map(|p| format!("lndconnect://127.0.0.1:{p}?{query}"))
-        };
-        Ok(vec![
-            Credential::new("Admin macaroon (hex)", hex::encode(&macaroon)),
-            Credential::new("TLS certificate (base64)", BASE64.encode(&cert)),
-            Credential::new("LND Connect (gRPC)", link(GRPC_PORT)?),
-            Credential::new("LND Connect (REST)", link(REST_PORT)?),
-        ])
+        let addresses = vec![
+            connect::address(access, "gRPC", "", HOST, GRPC_PORT)?,
+            connect::address(access, "REST", "https://", HOST, REST_PORT)?,
+        ];
+        let der = URL_SAFE_NO_PAD.encode(http::first_certificate("lnd", &cert)?);
+        let encoded_cert = BASE64.encode(&cert);
+        let (grpc, rest) = (&addresses[0].value, &addresses[1].value);
+        let rest_host = rest.trim_start_matches("https://");
+        let mut logins = Vec::new();
+        for macaroon in &MACAROONS {
+            let file = format!("{}.macaroon", macaroon.file);
+            let content = match access.read_file(&format!("{MACAROON_DIR}/{file}")).await {
+                Ok(content) => content,
+                // Older versions do not have all of the others.
+                Err(_) if !logins.is_empty() => continue,
+                Err(error) => return Err(error),
+            };
+            let hex = hex::encode(&content);
+            let query = format!("cert={der}&macaroon={}", URL_SAFE_NO_PAD.encode(&content));
+            let link = |host: &str| format!("lndconnect://{host}?{query}");
+            logins.push(Login {
+                name: macaroon.name.into(),
+                about: macaroon.about.into(),
+                links: vec![
+                    Credential::new("LND Connect (gRPC)", link(grpc)),
+                    Credential::new("LND Connect (REST)", link(rest_host)),
+                ],
+                env: connect::env(&[
+                    ("LND_NETWORK", "regtest"),
+                    ("LND_GRPC_HOST", grpc),
+                    ("LND_REST_URL", rest),
+                    ("LND_MACAROON_HEX", &hex),
+                    ("LND_TLS_CERT_BASE64", &encoded_cert),
+                ]),
+                curl: macaroon.ask.map(|path| curl(rest, &hex, path)),
+                secrets: vec![connect::binary("Macaroon", &file, content)],
+            });
+        }
+        Ok(ConnectInfo {
+            addresses,
+            logins,
+            certificates: vec![connect::pem("TLS certificate", "tls.cert", cert)],
+            ..ConnectInfo::default()
+        })
     }
 
     async fn wallet_link(

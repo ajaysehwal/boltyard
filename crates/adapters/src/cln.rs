@@ -5,15 +5,16 @@ use std::{
 };
 
 use async_trait::async_trait;
+use base64::{Engine, engine::general_purpose::URL_SAFE};
 use boltyard_core::{
-    Balance, Capabilities, Channel, ChannelState, ContainerSpec, Credential, Driver, Error,
-    FailedHop, Failure, FailureReason, Forward, Hop, Invoice, LightningNode, NodeAccess,
-    NodeContext, NodeInfo, Outcome, Payment, Result, SentPayment, Startup,
+    Balance, Capabilities, Channel, ChannelState, ConnectInfo, ContainerSpec, Credential, Driver,
+    Error, FailedHop, Failure, FailureReason, Forward, Hop, Invoice, LightningNode, Login,
+    NodeAccess, NodeContext, NodeInfo, Outcome, Payment, Result, SentPayment, Startup,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{P2P_PORT, bitcoind, http, lnd::unless_syncing};
+use crate::{P2P_PORT, bitcoind, connect, http, lnd::unless_syncing};
 
 const REST_PORT: u16 = 3010;
 const GRPC_PORT: u16 = 9736;
@@ -30,6 +31,61 @@ const OUTCOME_TIMEOUT: Duration = Duration::from_secs(80);
 /// Where failed payments are kept in the node's own database, because CLN forgets why they failed,
 /// and forgets those that never left the node altogether.
 const FAILED: [&str; 2] = ["boltyard", "failed"];
+
+/// The certificates are valid for this name of the computer, but not for its IP address.
+const HOST: &str = "localhost";
+
+/// What a rune can be used for.
+struct Rune {
+    name: &'static str,
+    about: &'static str,
+    file: &'static str,
+    /// The conditions, each a list of alternatives. Without any, it can be used for everything.
+    only: &'static [&'static [&'static str]],
+    /// Something to ask the REST API that it allows.
+    ask: &'static str,
+}
+
+const RUNES: [Rune; 3] = [
+    Rune {
+        name: "Full",
+        about: "Can do everything.",
+        file: "admin.rune",
+        only: &[],
+        ask: "getinfo",
+    },
+    Rune {
+        name: "Read-only",
+        about: "Can see everything, but change nothing.",
+        file: "readonly.rune",
+        // What Core Lightning itself calls read-only. The data store can hold secrets.
+        only: &[
+            &["method^list", "method^get", "method=summary"],
+            &["method/listdatastore"],
+        ],
+        ask: "getinfo",
+    },
+    Rune {
+        name: "Invoices",
+        about: "Can create and see invoices, but cannot pay.",
+        file: "invoice.rune",
+        only: &[&[
+            "method=invoice",
+            "method=listinvoices",
+            "method=waitinvoice",
+            "method=waitanyinvoice",
+            "method=decode",
+        ]],
+        ask: "listinvoices",
+    },
+];
+
+/// What wallets such as Zeus scan.
+fn link(address: &str, rune: &str) -> String {
+    // Runes are URL-safe base64, where only the padding needs escaping.
+    let encoded = rune.replace('=', "%3D");
+    format!("clnrest+https://{address}?rune={encoded}")
+}
 
 pub struct Cln;
 
@@ -141,17 +197,68 @@ impl Driver for Cln {
         Ok(Arc::new(node))
     }
 
-    async fn credentials(&self, access: &dyn NodeAccess) -> Result<Vec<Credential>> {
-        let mut credentials = vec![Credential::new("Rune (REST)", rune(access).await?)];
+    async fn connect_info(&self, access: &dyn NodeAccess) -> Result<ConnectInfo> {
+        let mut certificates = Vec::new();
         for (label, path) in [
-            ("CA certificate (REST and gRPC)", CA_PATH),
+            ("CA certificate", CA_PATH),
             ("Client certificate (gRPC)", CLIENT_CERT_PATH),
             ("Client key (gRPC)", CLIENT_KEY_PATH),
         ] {
+            let file = path.rsplit('/').next().unwrap_or(path);
             let pem = access.read_file(path).await?;
-            credentials.push(Credential::new(label, String::from_utf8_lossy(&pem).trim()));
+            certificates.push(connect::pem(label, file, pem));
         }
-        Ok(credentials)
+        let addresses = vec![
+            connect::address(access, "gRPC", "", HOST, GRPC_PORT)?,
+            connect::address(access, "REST", "https://", HOST, REST_PORT)?,
+        ];
+        let base64 = |at: usize| certificates[at].format("Base64").unwrap_or_default();
+        let (grpc, rest) = (&addresses[0].value, &addresses[1].value);
+        let mut runes = Vec::new();
+        for kind in &RUNES {
+            let rune = limited_rune(access, kind.only).await?;
+            let mut lines = vec![
+                ("CLN_NETWORK", "regtest"),
+                ("CLN_REST_URL", rest),
+                ("CLN_RUNE", &rune),
+                ("CLN_CA_CERT_BASE64", base64(0)),
+            ];
+            // gRPC knows no limits: whoever has the client certificate can do everything.
+            if kind.only.is_empty() {
+                lines.extend([
+                    ("CLN_GRPC_HOST", grpc.as_str()),
+                    ("CLN_CLIENT_CERT_BASE64", base64(1)),
+                    ("CLN_CLIENT_KEY_BASE64", base64(2)),
+                ]);
+            }
+            let mut secret = connect::text("Rune", Some(kind.file), &rune);
+            // A rune is base64 already, of the kind that is safe in links.
+            if let Ok(bytes) = URL_SAFE.decode(&rune) {
+                secret
+                    .formats
+                    .push(Credential::new("Hex", hex::encode(bytes)));
+            }
+            runes.push(Login {
+                name: kind.name.into(),
+                about: kind.about.into(),
+                secrets: vec![secret],
+                links: vec![Credential::new(
+                    "Wallet link (REST)",
+                    link(rest.trim_start_matches("https://"), &rune),
+                )],
+                env: connect::env(&lines),
+                curl: Some(format!(
+                    "curl --insecure --request POST --header 'Rune: {rune}' {rest}/v1/{}",
+                    kind.ask
+                )),
+            });
+        }
+        Ok(ConnectInfo {
+            addresses,
+            logins: runes,
+            certificates,
+            ..ConnectInfo::default()
+        })
     }
 
     async fn wallet_link(
@@ -160,10 +267,7 @@ impl Driver for Cln {
         address: &str,
     ) -> Result<(String, Credential)> {
         let rune = rune(access).await?;
-        // Runes are URL-safe base64, where only the padding needs escaping.
-        let encoded = rune.replace('=', "%3D");
-        let link = format!("clnrest+https://{address}?rune={encoded}");
-        Ok((link, Credential::new("Rune", rune)))
+        Ok((link(address, &rune), Credential::new("Rune", rune)))
     }
 }
 
@@ -180,22 +284,44 @@ for process in /proc/[0-9]*; do
 done
 "#;
 
-/// CLN's API token. Reuses an unrestricted one, so reconnecting does not pile up new ones.
+/// CLN's API token, which can do everything.
 async fn rune(access: &dyn NodeAccess) -> Result<String> {
-    let call = async |method| -> Result<Value> {
-        let reply = access
-            .exec(&["lightning-cli", "--network=regtest", method])
-            .await?;
+    limited_rune(access, &[]).await
+}
+
+/// A rune with these conditions. Reuses one that exists, so that new ones do not pile up.
+async fn limited_rune(access: &dyn NodeAccess, only: &[&[&str]]) -> Result<String> {
+    let call = async |args: &[&str]| -> Result<Value> {
+        let command = [&["lightning-cli", "--network=regtest"], args].concat();
+        let reply = access.exec(&command).await?;
         serde_json::from_str(&reply).map_err(|e| Error::node("lightning-cli", e))
     };
-    let known = call("showrunes").await?;
-    let usable = array(&known["runes"]).iter().find(|r| {
-        array(&r["restrictions"]).is_empty() && r["blacklisted"] != true && r["stored"] != false
-    });
-    match usable {
-        Some(rune) => Ok(text(&rune["rune"])),
-        None => Ok(text(&call("createrune").await?["rune"])),
+    let known = call(&["showrunes"]).await?;
+    let usable = array(&known["runes"])
+        .iter()
+        .find(|r| r["blacklisted"] != true && r["stored"] != false && conditions(r) == only);
+    if let Some(rune) = usable {
+        return Ok(text(&rune["rune"]));
     }
+    let restrictions = format!("restrictions={}", json!(only));
+    let created = match only {
+        [] => call(&["createrune"]).await?,
+        _ => call(&["createrune", "-k", &restrictions]).await?,
+    };
+    Ok(text(&created["rune"]))
+}
+
+/// The conditions of a rune, written the way they are given to `createrune`.
+fn conditions(rune: &Value) -> Vec<Vec<String>> {
+    let condition = |c: &Value| {
+        ["fieldname", "condition", "value"]
+            .map(|part| text(&c[part]))
+            .concat()
+    };
+    array(&rune["restrictions"])
+        .iter()
+        .map(|r| array(&r["alternatives"]).iter().map(condition).collect())
+        .collect()
 }
 
 struct ClnNode {

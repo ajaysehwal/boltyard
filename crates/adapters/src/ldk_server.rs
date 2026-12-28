@@ -2,8 +2,8 @@ use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use boltyard_core::{
-    Balance, Capabilities, Channel, ChannelState, ContainerSpec, Credential, Driver, Error,
-    Invoice, LightningNode, NodeAccess, NodeContext, NodeInfo, Payment, Result, Startup,
+    Balance, Capabilities, Channel, ChannelState, ConnectInfo, ContainerSpec, Driver, Error,
+    Invoice, LightningNode, Login, NodeAccess, NodeContext, NodeInfo, Payment, Result, Startup,
 };
 use ldk_server_client::{
     client::LdkServerClient,
@@ -20,7 +20,7 @@ use ldk_server_client::{
 };
 use tokio::time::{Instant, sleep};
 
-use crate::{P2P_PORT, bitcoind};
+use crate::{P2P_PORT, bitcoind, connect};
 
 const GRPC_PORT: u16 = 3536;
 const DATA_DIR: &str = "/data";
@@ -117,15 +117,37 @@ impl Driver for LdkServer {
         Ok(Arc::new(node))
     }
 
-    async fn credentials(&self, access: &dyn NodeAccess) -> Result<Vec<Credential>> {
+    async fn connect_info(&self, access: &dyn NodeAccess) -> Result<ConnectInfo> {
         let cert = access.read_file(&format!("{DATA_DIR}/tls.crt")).await?;
         let macaroon = access
             .read_file(&format!("{DATA_DIR}/regtest/macaroons/admin.macaroon"))
             .await?;
-        Ok(vec![
-            Credential::new("Admin macaroon", String::from_utf8_lossy(&macaroon).trim()),
-            Credential::new("TLS certificate", String::from_utf8_lossy(&cert).trim()),
-        ])
+        // The file holds hex, which is also what its clients take.
+        let macaroon = String::from_utf8_lossy(&macaroon).trim().to_owned();
+        let grpc = connect::address(access, "gRPC", "", "localhost", GRPC_PORT)?;
+        let cert = connect::pem("TLS certificate", "tls.crt", cert);
+        let mut secret = connect::text("Macaroon", Some("admin.macaroon"), &macaroon);
+        secret.formats[0].label = "Hex".into();
+        Ok(ConnectInfo {
+            logins: vec![Login {
+                name: "Admin".into(),
+                about: "Can do everything.".into(),
+                secrets: vec![secret],
+                links: Vec::new(),
+                env: connect::env(&[
+                    ("LDK_BASE_URL", &grpc.value),
+                    ("LDK_MACAROON", &macaroon),
+                    (
+                        "LDK_TLS_CERT_BASE64",
+                        cert.format("Base64").unwrap_or_default(),
+                    ),
+                ]),
+                curl: None,
+            }],
+            addresses: vec![grpc],
+            certificates: vec![cert],
+            ..ConnectInfo::default()
+        })
     }
 }
 

@@ -12,12 +12,12 @@ use std::{
 };
 
 use boltyard_core::{
-    AutoPay, Channel, Credential, HoldInvoice, Invoice, NetworkSpec, NodeKind, NodeSpec, Payment,
+    AutoPay, Channel, ConnectInfo, HoldInvoice, Invoice, NetworkSpec, NodeKind, NodeSpec, Payment,
 };
 use boltyard_engine::{
     DOWNLOADS, Engine, Exported, ImageSettings, ImportPlan, Imported, LncSession, NetworkState,
     NetworkSummary, NewLncSession, PlannedChannel, Route, SetupProgress, Snapshot, Statistics,
-    Template, Terminal, TerminalInput, Tor, Tunnel, default_home, newer_version,
+    Template, Terminal, TerminalInput, Tor, Tunnel, default_home, docs, newer_version,
 };
 use futures_util::StreamExt;
 use tauri::{
@@ -652,17 +652,38 @@ async fn pull(
 }
 
 #[tauri::command]
-async fn credentials(
+async fn connect_info(
     app: State<'_, App>,
     handle: AppHandle,
     network: String,
     node: String,
-) -> CommandResult<Vec<Credential>> {
+) -> CommandResult<ConnectInfo> {
     app.engine(&handle)
         .await?
-        .credentials(&network, &node)
+        .connect_info(&network, &node)
         .await
         .map_err(message)
+}
+
+#[tauri::command]
+async fn save_keys(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+) -> CommandResult<PathBuf> {
+    app.engine(&handle)
+        .await?
+        .save_keys(&network, &node)
+        .await
+        .map_err(message)
+}
+
+/// Opens one of the pages about the APIs of an implementation in the browser.
+#[tauri::command]
+fn open_docs(kind: NodeKind, label: String) -> CommandResult<()> {
+    let page = docs(kind).into_iter().find(|page| page.label == label);
+    browse(&page.ok_or("there is no such page")?.value)
 }
 
 #[tauri::command]
@@ -1152,7 +1173,9 @@ fn main() {
             import,
             duplicate,
             pull,
-            credentials,
+            connect_info,
+            save_keys,
+            open_docs,
             open_terminal,
             write_terminal,
             resize_terminal,

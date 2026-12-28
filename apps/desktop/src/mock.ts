@@ -1,6 +1,7 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { AutoPay } from "./bindings/AutoPay";
 import type { AutoPayTally } from "./bindings/AutoPayTally";
+import type { ConnectInfo } from "./bindings/ConnectInfo";
 import type { HoldInvoice } from "./bindings/HoldInvoice";
 import type { ImportPlan } from "./bindings/ImportPlan";
 import type { LncAccess } from "./bindings/LncAccess";
@@ -12,6 +13,7 @@ import type { NewLncSession } from "./bindings/NewLncSession";
 import type { NodeKind } from "./bindings/NodeKind";
 import type { NodeSpec } from "./bindings/NodeSpec";
 import type { PlannedChannel } from "./bindings/PlannedChannel";
+import type { Secret } from "./bindings/Secret";
 import type { SetupProgress } from "./bindings/SetupProgress";
 import type { Route } from "./bindings/Route";
 import type { Snapshot } from "./bindings/Snapshot";
@@ -36,6 +38,142 @@ const macaroon = {
 };
 const walletLink = (host: string) =>
   `lndconnect://${host}?macaroon=AgEDbG5kAvgBAwoQ${base64("macaroon", 180)}`;
+
+const secret = (label: string, file: string, formats: Record<string, string>): Secret => ({
+  label,
+  file,
+  formats: Object.entries(formats).map(([label, value]) => ({ label, value })),
+});
+const pem = (label: string, file: string, kind = "CERTIFICATE") =>
+  secret(label, file, {
+    PEM: `-----BEGIN ${kind}-----\n${base64(label, 384)}\n-----END ${kind}-----`,
+    Base64: `LS0tLS1CRUdJTi${base64(label, 512)}`,
+    Hex: `2d2d2d2d2d424547494e20${hex(label, 768)}`,
+  });
+
+const macaroons = {
+  Admin: "Can do everything.",
+  "Read-only": "Can see everything, but change nothing.",
+  Invoices: "Can create and see invoices and addresses, but cannot pay.",
+  "Hold invoices": "Can create, settle and cancel hold invoices.",
+  Router: "Can send payments and find routes.",
+  Wallet: "Can use the on-chain wallet.",
+  Signer: "Can sign with the keys of the node.",
+  "Chain notifier": "Can follow blocks and transactions.",
+};
+const runes = {
+  Full: "Can do everything.",
+  "Read-only": "Can see everything, but change nothing.",
+  Invoices: "Can create and see invoices, but cannot pay.",
+};
+
+/** What the engine says about how to use a node. */
+function connectInfo({ name, kind, ports, info }: NetworkState["nodes"][number]): ConnectInfo {
+  const address = (label: string, scheme: string, port: number, host = "127.0.0.1") => ({
+    label,
+    value: `${scheme}${host}:${ports[port] ?? port}`,
+  });
+  const shell = (client: string) => `docker exec -it boltyard-demo--${name} ${client}`;
+  const peer = {
+    label: "Peer address",
+    value: `${info?.pubkey}@127.0.0.1:${ports[9735]}`,
+  };
+  if (kind === "bitcoind") {
+    const text = (label: string): Secret => ({
+      label,
+      file: null,
+      formats: [{ label: "Text", value: "boltyard" }],
+    });
+    return {
+      addresses: [
+        address("RPC", "http://", 18443),
+        address("ZMQ blocks", "tcp://", 28334),
+        address("ZMQ transactions", "tcp://", 28335),
+        address("Peer address", "", 18444),
+      ],
+      logins: [
+        {
+          name: "Full",
+          about: "Can do everything, including mining.",
+          secrets: [text("RPC user"), text("RPC password")],
+          links: [
+            { label: "RPC URL with login", value: "http://boltyard:boltyard@127.0.0.1:50001" },
+          ],
+          env: "BITCOIN_RPC_URL=http://127.0.0.1:50001",
+          curl: "curl --user boltyard:boltyard http://127.0.0.1:50001",
+        },
+      ],
+      certificates: [],
+      shell: shell("bitcoin-cli -regtest"),
+      docs: [{ label: "RPC", value: "https://developer.bitcoin.org/reference/rpc/index.html" }],
+    };
+  }
+  if (kind === "cln")
+    return {
+      addresses: [
+        address("gRPC", "", 9736, "localhost"),
+        address("REST", "https://", 3010, "localhost"),
+        peer,
+      ],
+      logins: Object.entries(runes).map(([login, about]) => {
+        const rune = base64(`rune ${login}`, login === "Full" ? 48 : 136);
+        return {
+          name: login,
+          about,
+          secrets: [secret("Rune", "admin.rune", { Text: rune, Hex: hex(login, 96) })],
+          links: [
+            { label: "Wallet link (REST)", value: `clnrest+https://localhost:3010?rune=${rune}` },
+          ],
+          env: `CLN_RUNE=${rune}`,
+          curl: `curl --header 'Rune: ${rune}' https://localhost:3010/v1/getinfo`,
+        };
+      }),
+      certificates: [
+        pem("CA certificate", "ca.pem"),
+        pem("Client certificate (gRPC)", "client.pem"),
+        pem("Client key (gRPC)", "client-key.pem", "PRIVATE KEY"),
+      ],
+      shell: shell("lightning-cli --network=regtest"),
+      docs: [
+        { label: "REST", value: "https://docs.corelightning.org/docs/rest" },
+        { label: "gRPC", value: "https://docs.corelightning.org/docs/grpc" },
+      ],
+    };
+  const others = {
+    "Lightning Terminal": "Can manage sessions and accounts.",
+    "Taproot Assets": "Can do everything with Taproot Assets.",
+    Faraday: "Can read reports about channels.",
+  };
+  return {
+    addresses: [address("gRPC", "", 10009), address("REST", "https://", 8080), peer],
+    logins: Object.entries({ ...macaroons, ...(kind === "litd" && others) }).map(
+      ([login, about]) => {
+        const key = `0201036c6e6402f801030a10${hex(login, 264)}`;
+        return {
+          name: login,
+          about,
+          secrets: [
+            secret("Macaroon", `${login.toLowerCase().replace("-", "")}.macaroon`, {
+              Hex: key,
+              Base64: `AgEDbG5kAvgBAwoQ${base64(login, 180)}`,
+            }),
+          ],
+          links: ["gRPC", "REST"].map((api) => ({
+            label: `LND Connect (${api})`,
+            value: `lndconnect://127.0.0.1:${ports[api === "REST" ? 8080 : 10009]}?cert=${base64(login, 300)}`,
+          })),
+          env: `LND_MACAROON_HEX=${key}`,
+          curl: ["Hold invoices", "Signer", "Chain notifier"].includes(login)
+            ? null
+            : `curl --insecure --header 'Grpc-Metadata-macaroon: ${key}' https://127.0.0.1:${ports[8080]}/v1/getinfo`,
+        };
+      },
+    ),
+    certificates: [pem("TLS certificate", "tls.cert")],
+    shell: shell("lncli --network=regtest"),
+    docs: [{ label: "gRPC and REST", value: "https://lightning.engineering/api-docs/api/lnd/" }],
+  };
+}
 
 const commands: Record<NodeKind, string> = {
   bitcoind: `bitcoind
@@ -826,37 +964,12 @@ mockIPC(
     if (cmd === "available_versions")
       return ["daily-testing-only", "v0.22.0-beta", "v0.21.8-beta", "v0.20.8-beta", "v0.21.7-beta"];
     if (cmd === "check_for_updates") return "9.9.9";
-    if (
-      cmd === "credentials" &&
-      nodes.find((n) => n.name === (args as { node: string }).node)?.kind === "cln"
-    )
-      return [
-        { label: "Rune (REST)", value: base64("rune", 72) },
-        ...["CA certificate (REST and gRPC)", "Client certificate (gRPC)"].map((label) => ({
-          label,
-          value: `-----BEGIN CERTIFICATE-----\n${base64(label, 384)}\n-----END CERTIFICATE-----`,
-        })),
-        {
-          label: "Client key (gRPC)",
-          value: `-----BEGIN PRIVATE KEY-----\n${base64("key", 184)}\n-----END PRIVATE KEY-----`,
-        },
-        {
-          label: "Shell command",
-          value: "docker exec -it boltyard-demo--carol lightning-cli --network=regtest",
-        },
-      ];
-    if (cmd === "credentials")
-      return [
-        macaroon,
-        {
-          label: "TLS certificate (base64)",
-          value: `LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0t${base64("certificate", 288)}`,
-        },
-        {
-          label: "Shell command",
-          value: "docker exec -it boltyard-demo--alice lncli --network=regtest",
-        },
-      ];
+    if (cmd === "connect_info") {
+      const { node } = args as { node: string };
+      return connectInfo(nodes.find((n) => n.name === node)!);
+    }
+    if (cmd === "save_keys")
+      return `/Users/you/.boltyard/credentials/demo/${(args as { node: string }).node}`;
     if (cmd === "close_channel") {
       const { node, outpoint } = args as { node: string; outpoint: string };
       const closer = nodes.find((n) => n.name === node)!;

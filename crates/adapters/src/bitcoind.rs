@@ -1,12 +1,16 @@
 use std::collections::BTreeMap;
 
-use boltyard_core::{ContainerSpec, Credential, Error, NodeAccess, NodeSpec, Result, Startup};
+use boltyard_core::{
+    ConnectInfo, ContainerSpec, Credential, Error, Login, NodeAccess, NodeSpec, Result, Startup,
+};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::http;
+use crate::{connect, http};
 
 pub const RPC_PORT: u16 = 18443;
+/// Where other Bitcoin nodes, and wallets that work like one, connect.
+const P2P_PORT: u16 = 18444;
 pub const ZMQ_BLOCK_PORT: u16 = 28334;
 pub const ZMQ_TX_PORT: u16 = 28335;
 /// Fixed on purpose: the RPC port is only published on loopback and only ever serves regtest.
@@ -68,16 +72,45 @@ impl Bitcoind {
             image: crate::image(spec),
             cmd,
             env: BTreeMap::clone(&spec.env),
-            ports: vec![RPC_PORT, ZMQ_BLOCK_PORT, ZMQ_TX_PORT],
+            ports: vec![RPC_PORT, P2P_PORT, ZMQ_BLOCK_PORT, ZMQ_TX_PORT],
             data_dir: "/home/bitcoin/.bitcoin".into(),
         })
     }
 
-    pub fn credentials() -> Vec<Credential> {
-        vec![
-            Credential::new("RPC user", RPC_USER),
-            Credential::new("RPC password", RPC_PASSWORD),
-        ]
+    pub fn connect_info(access: &dyn NodeAccess) -> Result<ConnectInfo> {
+        const HOST: &str = "127.0.0.1";
+        let address = |label, scheme, port| connect::address(access, label, scheme, HOST, port);
+        let rpc = address("RPC", "http://", RPC_PORT)?;
+        let blocks = address("ZMQ blocks", "tcp://", ZMQ_BLOCK_PORT)?;
+        let transactions = address("ZMQ transactions", "tcp://", ZMQ_TX_PORT)?;
+        let mut addresses = vec![rpc.clone(), blocks.clone(), transactions.clone()];
+        // A node that has been running since before an update does not publish it yet.
+        addresses.extend(address("Peer address", "", P2P_PORT).ok());
+        let login = format!("{RPC_USER}:{RPC_PASSWORD}");
+        let link = rpc.value.replacen("://", &format!("://{login}@"), 1);
+        let ask = r#"{"method":"getblockchaininfo"}"#;
+        Ok(ConnectInfo {
+            addresses,
+            logins: vec![Login {
+                name: "Full".into(),
+                about: "Can do everything, including mining.".into(),
+                secrets: vec![
+                    connect::text("RPC user", None, RPC_USER),
+                    connect::text("RPC password", None, RPC_PASSWORD),
+                ],
+                links: vec![Credential::new("RPC URL with login", link)],
+                env: connect::env(&[
+                    ("BITCOIN_NETWORK", "regtest"),
+                    ("BITCOIN_RPC_URL", &rpc.value),
+                    ("BITCOIN_RPC_USER", RPC_USER),
+                    ("BITCOIN_RPC_PASSWORD", RPC_PASSWORD),
+                    ("BITCOIN_ZMQ_BLOCK", &blocks.value),
+                    ("BITCOIN_ZMQ_TX", &transactions.value),
+                ]),
+                curl: Some(format!("curl --user {login} --data '{ask}' {}", rpc.value)),
+            }],
+            ..ConnectInfo::default()
+        })
     }
 
     /// Connects and makes sure the mining wallet is loaded. Fails while bitcoind is starting.

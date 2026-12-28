@@ -2,7 +2,7 @@ import { Channel as Stream, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { AutoPay } from "./bindings/AutoPay";
 import type { Channel } from "./bindings/Channel";
-import type { Credential } from "./bindings/Credential";
+import type { ConnectInfo } from "./bindings/ConnectInfo";
 import type { Event } from "./bindings/Event";
 import type { Exported } from "./bindings/Exported";
 import type { HoldInvoice } from "./bindings/HoldInvoice";
@@ -139,8 +139,12 @@ export const api = {
   import: (name: string) => invoke<Imported>("import", { name }),
   /** Copies a network with its wallets and channels. */
   duplicate: (network: string, name: string) => invoke<void>("duplicate", { network, name }),
-  credentials: (network: string, node: string) =>
-    invoke<Credential[]>("credentials", { network, node }),
+  connectInfo: (network: string, node: string) =>
+    invoke<ConnectInfo>("connect_info", { network, node }),
+  /** Saves the keys of a node as files and returns their folder. */
+  saveKeys: (network: string, node: string) => invoke<string>("save_keys", { network, node }),
+  /** Opens one of the pages in `ConnectInfo.docs`. */
+  openDocs: (kind: NodeKind, label: string) => invoke<void>("open_docs", { kind, label }),
   images: () => invoke<ImageSettings[]>("images"),
   availableVersions: (kind: NodeKind) => invoke<string[]>("available_versions", { kind }),
   setDefaultVersion: (kind: NodeKind, version: string | null) =>

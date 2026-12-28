@@ -14,8 +14,7 @@ import type { NodeState } from "../bindings/NodeState";
 import type { Route } from "../bindings/Route";
 import type { WebInterface } from "../bindings/WebInterface";
 import { flow, isOpen, type Link, touched } from "../graph";
-import { portName } from "../ports";
-import { useAction, useCredentials, useTor, useTunnel } from "../store";
+import { useAction, useTor, useTunnel } from "../store";
 import {
   Amount,
   Button,
@@ -31,6 +30,7 @@ import {
 } from "../ui";
 import { ActionForm, Actions } from "./Actions";
 import { Config } from "./Config";
+import { Connection } from "./Connection";
 import type { DockTab } from "./Dock";
 import { OpenHoldInvoices } from "./Hold";
 import { LightningNodeConnect } from "./Lnc";
@@ -315,7 +315,6 @@ function TorAccess({ network, node }: NodeProps) {
 }
 
 function Connect({ network, node }: NodeProps) {
-  const credentials = useCredentials(network, node.name, true);
   const remote = !!node.capabilities?.remote_port;
   const tunnel = useRef<HTMLDivElement>(null);
   const hadTunnel = useRef(node.tunnel);
@@ -325,38 +324,10 @@ function Connect({ network, node }: NodeProps) {
       tunnel.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     hadTunnel.current = node.tunnel;
   }, [node.tunnel]);
-  const peer =
-    node.info && node.ports[9735] ? `${node.info.pubkey}@127.0.0.1:${node.ports[9735]}` : undefined;
-  const ports = Object.entries(node.ports).filter(
-    // Already shown as the address of the web interface.
-    ([, outside]) => !node.web?.url.endsWith(`:${outside}`),
-  );
   return (
     <>
       {node.web && <WebAccess network={network} node={node} web={node.web} />}
-      <Section title="Addresses on this computer">
-        {ports.map(([inside, outside]) =>
-          Number(inside) === 9735 && peer ? (
-            <CopyRow key={inside} label="Peer address" value={peer} />
-          ) : (
-            <CopyRow
-              key={inside}
-              label={portName(Number(inside))}
-              // Core Lightning's certificates are not valid for the IP address.
-              value={`${node.kind === "cln" ? "localhost" : "127.0.0.1"}:${outside}`}
-            />
-          ),
-        )}
-      </Section>
-      <Section title="Credentials">
-        {credentials.isPending && <p className="text-muted">Loading…</p>}
-        {credentials.error && (
-          <p className="break-words text-warn select-text">{String(credentials.error)}</p>
-        )}
-        {credentials.data?.map((c) => (
-          <CopyRow key={c.label} label={c.label} value={c.value} />
-        ))}
-      </Section>
+      <Connection key={node.name} network={network} node={node} />
       {remote && <TorAccess network={network} node={node} />}
       {node.capabilities?.lnc && <LightningNodeConnect network={network} node={node} />}
       {remote && (

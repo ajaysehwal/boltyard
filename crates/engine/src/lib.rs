@@ -4,6 +4,7 @@
 
 mod automine;
 mod autopay;
+mod connect;
 mod export;
 mod hold;
 mod import;
@@ -31,9 +32,9 @@ use std::{
 use async_trait::async_trait;
 use boltyard_adapters::{Bitcoind, LIT_DIR, P2P_PORT, cli, driver, image, litcli, startup};
 use boltyard_core::{
-    Channel, ChannelState, ContainerSpec, Credential, Driver, Error, Invoice, LightningNode,
-    NetworkSpec, NodeAccess, NodeContext, NodeKind, NodeSpec, Payment, Result, WebInterface,
-    next_name, validate_tag,
+    Channel, ChannelState, ContainerSpec, Driver, Error, Invoice, LightningNode, NetworkSpec,
+    NodeAccess, NodeContext, NodeKind, NodeSpec, Payment, Result, WebInterface, next_name,
+    validate_tag,
 };
 use boltyard_runtime::{Helper, HelperSpec, Ports, Runtime, Started};
 pub use boltyard_runtime::{Terminal, TerminalInput};
@@ -47,6 +48,8 @@ use tokio::{
 };
 
 pub use autopay::{AutoPayOutcome, AutoPayTally, AutoPayment};
+pub use boltyard_adapters::docs;
+use connect::SavedKeys;
 pub use export::Exported;
 pub use import::{ImportNote, ImportPlan, ImportSource, Imported, ImportedNode, NoteKind};
 pub use lnc::{LncAccess, LncSession, LncStatus, MAILBOX as LNC_MAILBOX, NewLncSession};
@@ -89,6 +92,7 @@ pub struct Engine {
     memory: Memory,
     settings: SettingsFile,
     snapshots: SnapshotStore,
+    saved_keys: SavedKeys,
     events: broadcast::Sender<Event>,
     connections: Mutex<HashMap<NodeKey, Connection>>,
     /// Public addresses that are known to work.
@@ -248,6 +252,7 @@ impl Engine {
             memory: Memory::new(home),
             settings: SettingsFile::new(home),
             snapshots: SnapshotStore::new(home),
+            saved_keys: SavedKeys::new(home),
             events: broadcast::channel(256).0,
             connections: Mutex::default(),
             reachable: Mutex::default(),
@@ -415,6 +420,7 @@ impl Engine {
             Ok(())
         })?;
         self.memory.forget(network, node);
+        self.saved_keys.delete(network, Some(node))?;
         self.emit(network, node, NodeStatus::Stopped);
         Ok(())
     }
@@ -436,6 +442,7 @@ impl Engine {
         self.remove_helpers(network, node).await?;
         // First, so that the new name is never shown without its channels.
         self.memory.rename(network, node, name);
+        self.saved_keys.delete(network, Some(node))?;
         {
             let mut watched = self.watched();
             self.store.update(network, |spec| spec.rename(node, name))?;
@@ -466,28 +473,6 @@ impl Engine {
             ..NodeSpec::new("node", kind)
         };
         self.runtime.pull(&image(&spec)).await
-    }
-
-    /// What a developer needs to use a node from their own code or shell.
-    pub async fn credentials(&self, network: &str, node: &str) -> Result<Vec<Credential>> {
-        let spec = self.store.load(network)?;
-        let node = spec.node(node)?;
-        let ports = self.ports(network, &node.name).await?;
-        let access = Access {
-            runtime: &self.runtime,
-            network,
-            node: &node.name,
-            ports: &ports,
-        };
-        let mut credentials = match driver(node.kind) {
-            Some(driver) => driver.credentials(&access).await?,
-            None => Bitcoind::credentials(),
-        };
-        let (program, options) = cli(node.kind)[0];
-        let container = Runtime::container_name(network, &node.name);
-        let command = format!("docker exec -it {container} {program} {options}");
-        credentials.push(Credential::new("Shell command", command));
-        Ok(credentials)
     }
 
     /// Opens a shell in a node's container where its command-line client just works.
@@ -1262,6 +1247,7 @@ impl Engine {
             .retain(|(n, _), _| n != network);
         self.store.delete(network)?;
         self.memory.forget_network(network);
+        self.saved_keys.delete(network, None)?;
         self.watched().forget(network);
         Ok(())
     }

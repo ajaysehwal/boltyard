@@ -31,6 +31,7 @@ built with Rust and Tauri.
 - **Hold invoices.** Keep a payment waiting on an LND or Lightning Terminal node, then settle it or send it back.
 - **Payment routes.** See the way a payment went on the canvas, hop by hop, with amounts and fees.
 - **Failed payments.** See why a payment failed in plain words, and the channel where it stopped.
+- **Ready to connect.** Copy a macaroon or rune with just the rights you need, as hex, base64, a file, `.env` lines or a `curl` command.
 - **Terminals and logs.** `lncli`, `litcli`, `lightning-cli` and `bitcoin-cli` work in every node without setup.
 - **Any version.** Run any published tag of the official images, or an image of your own, per node.
 - **Remote access.** Reach a node from a phone through a Cloudflare tunnel or a Tor onion service.
@@ -45,7 +46,7 @@ built with Rust and Tauri.
 
 | Implementation | Desktop app | Command line | Ports |
 | --- | --- | --- | --- |
-| Bitcoin Core | Yes | Yes | RPC `18443`, ZMQ `28334` `28335` |
+| Bitcoin Core | Yes | Yes | RPC `18443`, P2P `18444`, ZMQ `28334` `28335` |
 | LND | Yes | Yes | P2P `9735`, REST `8080`, gRPC `10009` |
 | Core Lightning | Yes | Yes | P2P `9735`, REST `3010`, gRPC `9736` |
 | Lightning Terminal | Yes | Yes | The ports of LND, web `8443` (HTTPS) and `8444` (HTTP) |
@@ -56,11 +57,21 @@ Each port is published on `127.0.0.1` under the same number, or the next free on
 gets `8080` for REST and the second `8081`. A node keeps its ports, also while it is stopped. If another
 program uses one by the time the node starts, only that port moves, and Boltyard tells you.
 
-The **Connect** tab of a node shows its addresses with everything your own software needs to log in. For Core
-Lightning, gRPC takes the CA certificate, the client certificate and the client key, and REST takes the same CA
-certificate and the rune. Use `localhost` there, because its certificates are not valid for `127.0.0.1`.
+The **Connect** tab of a node has everything your own software needs:
 
-<img alt="The Connect tab of a Core Lightning node, with its rune, certificates and client key" src="docs/connect-cln.webp" height="480">
+- **Addresses** of every API, and the one for other Lightning nodes.
+- **Macaroons and runes** by permission: admin, read-only, invoices and more, also for Lightning Terminal and
+  Taproot Assets. Boltyard creates the limited runes of Core Lightning when you first open the tab.
+- **Certificates**, as PEM, base64 or hex.
+- **Files.** Pick **File** to save them all in `~/.boltyard/credentials`, for tools that want a path. Only you can
+  read them, and they are deleted together with the node.
+- **Copy .env** and **Copy curl**, to paste into a project or a terminal.
+
+`boltyard connect demo alice` prints the same on the command line. For Core Lightning, gRPC takes the CA
+certificate, the client certificate and the client key, which always allow everything, and REST takes the CA
+certificate and a rune. Use `localhost` there, because its certificates are not valid for `127.0.0.1`.
+
+<img alt="The Connect tab of a Core Lightning node, with its addresses and a rune that can do everything" src="docs/connect-cln.webp" height="480">
 
 ### A closer look
 
@@ -81,7 +92,7 @@ failed is shown in red, up to the channel where it stopped.
 
 <p>
   <img alt="The menu of a node, with actions such as Create invoice, Open terminal and Restart" src="docs/node-menu.webp" height="440">
-  <img alt="The Connect tab of a node, with its addresses and credentials" src="docs/connect.webp" height="440">
+  <img alt="The Connect tab of a node, with its addresses and a read-only macaroon" src="docs/connect.webp" height="440">
 </p>
 
 ## Performance
@@ -146,6 +157,8 @@ boltyard pay demo alice <invoice>
 boltyard invoice demo bob 5000 --hold   # then hold-ls, settle or cancel
 boltyard payments demo                  # the latest payments, their routes, and why some failed
 boltyard status demo --json
+boltyard connect demo alice             # addresses, macaroons and certificates
+boltyard connect demo alice --login read-only --env > .env
 ```
 
 `boltyard help` lists every command.
