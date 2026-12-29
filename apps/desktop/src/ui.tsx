@@ -18,6 +18,11 @@ import {
   useRef,
 } from "react";
 import type { NodeKind } from "./bindings/NodeKind";
+import bitcoind from "./logos/bitcoind.svg";
+import cln from "./logos/cln.png";
+import eclair from "./logos/eclair.png";
+import litd from "./logos/litd.svg";
+import lnd from "./logos/lnd.png";
 import type { NodeStatus } from "./bindings/NodeStatus";
 import { usePreferences } from "./preferences";
 import { useCopy } from "./store";
@@ -29,27 +34,37 @@ const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFra
 /** For places where an exact amount would only be in the way, such as 1.25M. */
 export const short = (value: number) => compact.format(value);
 
-export const kinds: Record<NodeKind, { label: string; short: string; color: string }> = {
-  bitcoind: { label: "Bitcoin Core", short: "BTC", color: "text-bitcoin" },
-  lnd: { label: "LND", short: "LND", color: "text-lnd" },
-  cln: { label: "Core Lightning", short: "CLN", color: "text-cln" },
-  litd: { label: "Lightning Terminal", short: "LIT", color: "text-litd" },
-  eclair: { label: "Eclair", short: "ECL", color: "text-eclair" },
-  "ldk-server": { label: "LDK Server", short: "LDK", color: "text-ldk" },
+export const kinds: Record<NodeKind, { label: string; color: string; logo?: string }> = {
+  bitcoind: { label: "Bitcoin Core", color: "text-bitcoin", logo: bitcoind },
+  lnd: { label: "LND", color: "text-lnd", logo: lnd },
+  cln: { label: "Core Lightning", color: "text-cln", logo: cln },
+  litd: { label: "Lightning Terminal", color: "text-litd", logo: litd },
+  eclair: { label: "Eclair", color: "text-eclair", logo: eclair },
+  "ldk-server": { label: "LDK Server", color: "text-ldk" },
 };
 
 /** What the app offers for new nodes. LDK Server is on hold here; the engine still supports it. */
 export const offered = ["lnd", "cln", "eclair", "litd"] as const satisfies NodeKind[];
 
-/** Names an implementation in its own colour, so kinds can be told apart at a glance. */
-export function KindMark({ kind }: { kind: NodeKind }) {
-  const { short, color } = kinds[kind];
+/** The logo of an implementation. `beside` is for places that also have its name. */
+export function KindMark({ kind, beside }: { kind: NodeKind; beside?: boolean }) {
+  const { label, logo } = kinds[kind];
+  if (logo)
+    return (
+      <img
+        src={logo}
+        alt={beside ? "" : label}
+        title={beside ? undefined : label}
+        draggable={false}
+        className="size-5.5 shrink-0 object-contain"
+      />
+    );
   return (
     <span
-      aria-hidden
-      className={`shrink-0 rounded bg-current/12 px-1.5 py-0.5 text-[10px] leading-none font-semibold tracking-wide ${color}`}
+      aria-hidden={beside}
+      className="shrink-0 rounded bg-ldk/12 px-1.5 py-0.5 text-[10px] leading-none font-semibold tracking-wide text-ldk"
     >
-      {short}
+      LDK
     </span>
   );
 }

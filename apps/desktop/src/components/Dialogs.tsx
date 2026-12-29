@@ -165,7 +165,7 @@ function PlanDialog({
             {nodes.map((node, i) => (
               // Rows are only appended or removed, and names change while typing, so the index is the key.
               <li key={i} className="flex h-11 items-center gap-2 pr-1.5 pl-3">
-                <span className="w-10">
+                <span className="w-7">
                   <KindMark kind={node.kind} />
                 </span>
                 <input
