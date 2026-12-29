@@ -23,6 +23,10 @@ tor?: boolean,
  */
 lnc?: boolean, 
 /**
+ * Run a Cashu mint backed by this node.
+ */
+cashu?: boolean, 
+/**
  * The node's whole startup command, if it is not Boltyard's own. See [`crate::Startup`].
  */
 command?: string, 

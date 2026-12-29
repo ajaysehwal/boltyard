@@ -155,6 +155,8 @@ pub enum Helper {
     Tor,
     /// Lightning Terminal, for Lightning Node Connect.
     Lnc,
+    Mint,
+    MintTunnel,
 }
 
 impl Helper {
@@ -163,6 +165,8 @@ impl Helper {
             Self::Tunnel => "tunnel",
             Self::Tor => "tor",
             Self::Lnc => "lnc",
+            Self::Mint => "mint",
+            Self::MintTunnel => "mint-tunnel",
         }
     }
 
@@ -385,6 +389,8 @@ impl Runtime {
                 });
             }
             if !reuse {
+                // Replacing the Lightning container can invalidate its RPC connection.
+                self.stop_helper(network, node, Helper::Mint).await?;
                 self.stop_container(&name).await?;
             }
         }
@@ -886,6 +892,9 @@ impl Runtime {
             });
         }
         let body = ContainerCreateBody {
+            // CDK handles Ctrl-C for a graceful shutdown. SIGTERM otherwise
+            // leaves Docker waiting for the full stop timeout on each snapshot.
+            stop_signal: (helper == Helper::Mint).then(|| "SIGINT".into()),
             image: Some(spec.image.into()),
             entrypoint: spec.entrypoint,
             cmd: Some(spec.cmd),

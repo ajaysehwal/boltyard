@@ -24,14 +24,24 @@ pub struct Tunnel {
     pub secret: Credential,
 }
 
+pub fn http_command(node: &str, port: u16) -> Vec<String> {
+    args(format!("http://{node}:{port}"), false)
+}
+
 pub fn command(node: &str, port: u16) -> Vec<String> {
-    let mut command = ["tunnel", "--no-tls-verify", "--metrics"]
-        .map(String::from)
-        .to_vec();
+    args(format!("https://{node}:{port}"), true)
+}
+
+fn args(url: String, self_signed: bool) -> Vec<String> {
+    let mut command = vec!["tunnel".into()];
+    if self_signed {
+        command.push("--no-tls-verify".into());
+    }
     command.extend([
+        "--metrics".into(),
         format!("0.0.0.0:{STATUS_PORT}"),
         "--url".into(),
-        format!("https://{node}:{port}"),
+        url,
     ]);
     command
 }

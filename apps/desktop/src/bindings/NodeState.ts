@@ -33,6 +33,10 @@ tor: boolean,
  */
 lnc: boolean, 
 /**
+ * A Cashu mint belongs to this node.
+ */
+cashu: boolean, 
+/**
  * Its web interface, while it is running.
  */
 web: WebInterface | null, capabilities: Capabilities | null, 

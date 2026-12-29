@@ -93,6 +93,8 @@ pub struct NodeState {
     pub tor: bool,
     /// Whether apps can use the node through Lightning Node Connect right now.
     pub lnc: bool,
+    /// A Cashu mint belongs to this node.
+    pub cashu: bool,
     /// Its web interface, while it is running.
     pub web: Option<WebInterface>,
     pub capabilities: Option<Capabilities>,
@@ -119,6 +121,7 @@ impl NodeState {
             tunnel: false,
             tor: false,
             lnc: false,
+            cashu: spec.cashu,
             web: None,
             capabilities,
             info: None,

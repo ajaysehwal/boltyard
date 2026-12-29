@@ -113,6 +113,21 @@ For `command` and `contract`, [build the LDK Server image](docs/configuration.md
 or append `--skip ldk` after `--ignored` as CI does. The `litd` and `tor` suites require `curl`.
 The weekly tests use external services, including public tunnels.
 
+## Testing the Cashu mint
+
+Use Node 24 or newer and Docker. Install the test wallet in a temporary directory, separate from
+the desktop app. The script creates and removes its own regtest network. It pays both an LND and a
+Core Lightning mint, spends the ecash after restarting the network, then restores a snapshot and
+checks that the matching wallet state works again.
+
+```bash
+cargo build --locked -p boltyard-cli
+wallet=$(mktemp -d)
+npm install --prefix "$wallet" --ignore-scripts @cashu/cashu-ts@4.15.0
+cp scripts/test-cashu.mjs "$wallet/"
+node "$wallet/test-cashu.mjs" "$PWD/target/debug/boltyard"
+```
+
 ## Pull requests
 
 - [ ] Keep the change focused and explain how to verify it.

@@ -218,6 +218,13 @@ enum Command {
     },
     /// Turn Lightning Node Connect off for a node. Restarts it if it is running.
     LncOff { network: String, node: String },
+    /// Manage a regtest Cashu mint. Public access is temporary and opt-in.
+    Cashu {
+        network: String,
+        node: String,
+        #[arg(default_value="status",value_parser=["on","off","status","publish","unpublish"])]
+        action: String,
+    },
     /// Delete one node and its data.
     RemoveNode {
         network: String,
@@ -889,6 +896,28 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
             engine.revoke_lnc_session(&network, &node, &id).await?;
             done(json, &serde_json::json!({ "id": id }), || {
                 format!("{id} can no longer use {node}")
+            })
+        }
+        Command::Cashu {
+            network,
+            node,
+            action,
+        } => {
+            match action.as_str() {
+                "on" | "off" => engine.set_cashu(&network, &node, action == "on").await?,
+                "publish" | "unpublish" => {
+                    engine
+                        .set_cashu_tunnel(&network, &node, action == "publish")
+                        .await?
+                }
+                _ => (),
+            }
+            let mint = engine.cashu(&network, &node).await?;
+            done(json, &mint, || match (&mint.url, &mint.public_url) {
+                (Some(url), Some(public)) => format!("{url}\n{public}"),
+                (Some(url), _) => url.clone(),
+                _ if mint.enabled => "Cashu mint enabled. Start the node to use it.".into(),
+                _ => "Cashu mint off".into(),
             })
         }
         Command::LncOff { network, node } => {
