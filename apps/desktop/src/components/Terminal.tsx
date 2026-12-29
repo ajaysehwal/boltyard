@@ -3,6 +3,7 @@ import { type ITheme, Terminal as Xterm } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { useEffect, useRef } from "react";
 import { openTerminal } from "../api";
+import { isMac } from "../ui";
 
 /** The current value of a theme colour, in a form the terminal understands. */
 function color(probe: HTMLElement, name: string) {
@@ -65,6 +66,15 @@ export default function Terminal({
       (e) => term.write(`\r\n${String(e)}\r\n`),
     );
     term.onData(session.write);
+    // Ctrl+C belongs to the shell. macOS copies with ⌘C by itself, and pasting works everywhere.
+    term.attachCustomKeyEventHandler((e) => {
+      if (isMac || !e.ctrlKey || !e.shiftKey || e.code !== "KeyC") return true;
+      e.preventDefault();
+      if (e.type === "keydown" && term.hasSelection()) {
+        void navigator.clipboard.writeText(term.getSelection());
+      }
+      return false;
+    });
     term.onResize(({ cols, rows }) => session.resize(cols, rows));
 
     const resized = new ResizeObserver(([entry]) => {

@@ -11,7 +11,7 @@ import { version } from "../changelog";
 import type { Position } from "../graph";
 import { usePreferences } from "../preferences";
 import type { Change } from "../store";
-import { IconButton, StatusDot } from "../ui";
+import { IconButton, isMac, StatusDot } from "../ui";
 
 interface Props {
   networks: NetworkSummary[];
@@ -55,7 +55,7 @@ export function Sidebar({
     >
       <div className="flex h-full w-56 flex-col border-r border-line">
         {/* Leaves room for the macOS window buttons, which sit on top of the page. */}
-        <div data-tauri-drag-region className="h-12 shrink-0" />
+        <div data-tauri-drag-region className={`shrink-0 ${isMac ? "h-12" : "h-2"}`} />
         <div className="flex items-center justify-between pr-2 pb-1 pl-4.5">
           <h1 className="font-semibold">Networks</h1>
           <span className="flex">

@@ -111,15 +111,23 @@ networks with their images already downloaded. Containers use memory of their ow
 
 ## Install
 
-Boltyard needs a Mac with Apple silicon (M1 or newer), macOS 14.5 or newer, and
-[Docker](https://docs.docker.com/get-docker/). Get it from
-[Releases](https://github.com/ajaysehwal/boltyard/releases).
+Boltyard needs [Docker](https://docs.docker.com/get-docker/) and one of these:
+
+- a Mac with Apple silicon (M1 or newer) and macOS 14.5 or newer
+- Linux on x86_64 or ARM64, such as Ubuntu 24.04, Debian 13, Fedora 40, or newer
+
+Get it from [Releases](https://github.com/ajaysehwal/boltyard/releases). Linux downloads start with 0.0.5.
 
 | Download | For |
 | --- | --- |
 | `Boltyard-<version>.dmg` | Installing the app |
 | `Boltyard-<version>-macos.zip` | The app without a disk image |
 | `boltyard-cli-<version>-macos.tar.gz` | The `boltyard` command |
+| `Boltyard-<version>-linux-<processor>.deb` | Installing the app on Ubuntu and Debian |
+| `Boltyard-<version>-linux-<processor>.rpm` | Installing the app on Fedora |
+| `boltyard-cli-<version>-linux-<processor>.tar.gz` | The `boltyard` command |
+
+### macOS
 
 Open the disk image and drag Boltyard to Applications.
 
@@ -127,6 +135,20 @@ Open the disk image and drag Boltyard to Applications.
 Done, then open System Settings > Privacy & Security and choose **Open Anyway**. The same goes for the
 command line. To check a download first, compare the output of `shasum -a 256 <file>` with `SHA256SUMS` in
 the release.
+
+### Linux
+
+```bash
+sudo apt install ./Boltyard-*.deb       # Ubuntu and Debian
+sudo dnf install ./Boltyard-*.rpm       # Fedora
+```
+
+Your user has to be allowed to use Docker. If `docker ps` only works with `sudo`, run
+`sudo usermod -aG docker $USER`, then log out and in again. Members of that group can do everything that
+root can. [Rootless Docker](https://docs.docker.com/engine/security/rootless/) and Docker Desktop work
+without it. Boltyard uses the current Docker context, or `DOCKER_HOST` if that is set.
+
+### Updates
 
 Boltyard never collects data and does not look for updates by itself. To look for one, open Settings and
 choose **Check for updates**, which asks GitHub for the latest version. Installing it over the old one keeps
@@ -140,9 +162,13 @@ You also need [Rust](https://rustup.rs) 1.90 or newer, Node.js and [pnpm](https:
 git clone https://github.com/ajaysehwal/boltyard.git
 cd boltyard
 pnpm install
-pnpm --dir apps/desktop tauri build --bundles app   # target/release/bundle/macos/Boltyard.app
+pnpm --dir apps/desktop tauri build --bundles app   # on macOS: target/release/bundle/macos/Boltyard.app
+pnpm --dir apps/desktop tauri build --bundles deb   # on Linux: target/release/bundle/deb
 cargo install --path crates/cli                     # the boltyard command
 ```
+
+On Linux, install
+[the libraries that Tauri needs](https://v2.tauri.app/start/prerequisites/#linux) first.
 
 ## Command line
 
@@ -505,8 +531,8 @@ Polar is mature and does more. Boltyard focuses on being small, quick and script
 | Node ports open to | This computer only | All network interfaces |
 | Export and import | Yes, also from Polar | Yes |
 | Payment simulations | Yes, one payment at a time | Yes |
-| Tested on | macOS | macOS, Linux, Windows |
-| Ready-made downloads | macOS on Apple silicon | macOS, Linux, Windows |
+| Tested on | macOS, Linux | macOS, Linux, Windows |
+| Ready-made downloads | macOS on Apple silicon, Linux | macOS, Linux, Windows |
 
 <sub>Checked in December 2026 against Polar 4.0.0 and its source code. Corrections are welcome.</sub>
 

@@ -9,7 +9,7 @@ mod volumes;
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
-    io::Read,
+    io::{ErrorKind, Read},
     pin::Pin,
     sync::Arc,
     time::Duration,
@@ -104,6 +104,25 @@ pub struct MovedPort {
 
 fn docker_err(e: DockerError) -> Error {
     Error::Runtime(e.to_string())
+}
+
+/// Explains why Docker does not answer at all.
+fn unreachable(e: DockerError) -> Error {
+    let mut cause: Option<&dyn std::error::Error> = Some(&e);
+    while let Some(current) = cause {
+        let io = current.downcast_ref::<std::io::Error>();
+        if io.is_some_and(|io| io.kind() == ErrorKind::PermissionDenied) {
+            // Usual on Linux, where only root and one group may use Docker at first.
+            return Error::Runtime(
+                "your user is not allowed to use Docker. On Linux, run `sudo usermod -aG docker \
+                 $USER`, then log out and in again. Members of that group can do everything that \
+                 root can"
+                    .into(),
+            );
+        }
+        cause = current.source();
+    }
+    Error::Runtime(format!("cannot reach Docker, is it running? ({e})"))
 }
 
 fn has_status(e: &DockerError, status: u16) -> bool {
@@ -312,11 +331,8 @@ impl TerminalInput {
 
 impl Runtime {
     pub async fn connect() -> Result<Self> {
-        let docker = Docker::connect_with_defaults().map_err(docker_err)?;
-        docker
-            .ping()
-            .await
-            .map_err(|e| Error::Runtime(format!("cannot reach Docker, is it running? ({e})")))?;
+        let docker = Docker::connect_with_defaults().map_err(unreachable)?;
+        docker.ping().await.map_err(unreachable)?;
         Ok(Self {
             docker,
             claims: Arc::default(),
@@ -1042,6 +1058,29 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_user_without_access_to_docker_is_told_what_to_do() {
+        use std::{fs, os::unix};
+
+        let path = std::env::temp_dir().join(format!("boltyard-{}.sock", std::process::id()));
+        let socket = unix::net::UnixListener::bind(&path).unwrap();
+        fs::set_permissions(&path, unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
+        let ping = async || {
+            let address = path.to_str().unwrap();
+            let docker = Docker::connect_with_unix(address, 5, bollard::API_DEFAULT_VERSION);
+            unreachable(docker.unwrap().ping().await.unwrap_err()).to_string()
+        };
+        let refused = ping().await;
+        assert!(refused.contains("usermod -aG docker"), "{refused}");
+
+        fs::set_permissions(&path, unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+        drop(socket);
+        let stopped = ping().await;
+        assert!(stopped.contains("is it running?"), "{stopped}");
+        fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn object_names_do_not_collide_across_networks() {

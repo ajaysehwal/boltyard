@@ -384,7 +384,10 @@ export function Switch({
   );
 }
 
-const isMac = navigator.userAgent.includes("Mac");
+export const isMac = navigator.userAgent.includes("Mac");
+
+/** How a keyboard shortcut is written on this system. */
+export const shortcut = (key: string) => (isMac ? `⌘${key}` : `Ctrl+${key}`);
 
 /** The bar on top of every screen. It always has the button that brings the sidebar back. */
 export function Toolbar({
@@ -405,7 +408,7 @@ export function Toolbar({
     >
       <IconButton
         icon={PanelLeft}
-        label={`${sidebar ? "Hide" : "Show"} sidebar (${isMac ? "⌘" : "Ctrl+"}B)`}
+        label={`${sidebar ? "Hide" : "Show"} sidebar (${shortcut("B")})`}
         aria-expanded={sidebar}
         onClick={() => update({ sidebar: !sidebar })}
       />
