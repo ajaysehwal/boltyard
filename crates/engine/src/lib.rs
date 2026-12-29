@@ -528,6 +528,9 @@ impl Engine {
             .remove(&(network.into(), node.into()));
         self.stop_mint(network, node).await?;
         self.runtime.rename_node(network, node, name).await?;
+        self.runtime
+            .rename_helper(network, node, name, Helper::Mint)
+            .await?;
         // They lead to the old name. The onion address is kept with the node's data.
         self.remove_helpers(network, node).await?;
         // First, so that the new name is never shown without its channels.
@@ -688,7 +691,8 @@ impl Engine {
             self.build_eclair(node).await?;
         }
         if nodes.iter().any(|n| n.cashu) {
-            self.runtime.ensure_image(cashu::IMAGE).await?;
+            // The nodes work without it, so a failure is left for when the mint starts.
+            let _ = self.runtime.ensure_image(cashu::IMAGE).await;
         }
         if nodes.iter().any(|n| n.lnc) {
             // Before anything stops, because the first download takes a while.
@@ -733,7 +737,8 @@ impl Engine {
                 .map(|n| self.start_lightning(network, n, &bitcoind.name, height)),
         )
         .await?;
-        self.reconnect(network, nodes).await
+        self.reconnect(network, nodes).await?;
+        self.start_mints(network, nodes).await
     }
 
     /// Fails while a copy of this network runs, or the network that this one is a copy of.
@@ -879,15 +884,6 @@ impl Engine {
         if node.lnc && !works {
             self.start_lnc(network, node).await?;
         }
-        if node.cashu {
-            self.start_mint(network, node).await?;
-        } else if self
-            .runtime
-            .is_helper_running(network, &node.name, Helper::Mint)
-            .await?
-        {
-            self.stop_mint(network, &node.name).await?;
-        }
         self.emit(network, &node.name, NodeStatus::Running);
         Ok(())
     }
@@ -979,6 +975,8 @@ impl Engine {
     async fn stop_helpers(&self, network: &str, node: &str) -> Result<()> {
         tokio::try_join!(
             self.runtime.remove_helper(network, node, Helper::Tunnel),
+            self.runtime
+                .remove_helper(network, node, Helper::MintTunnel),
             self.runtime.stop_helper(network, node, Helper::Tor),
             self.runtime.stop_helper(network, node, Helper::Lnc),
         )?;
@@ -987,10 +985,10 @@ impl Engine {
 
     async fn remove_helpers(&self, network: &str, node: &str) -> Result<()> {
         self.stop_mint(network, node).await?;
-        self.runtime
-            .remove_helper(network, node, Helper::Mint)
-            .await?;
         tokio::try_join!(
+            self.runtime.remove_helper(network, node, Helper::Mint),
+            self.runtime
+                .remove_helper(network, node, Helper::MintTunnel),
             self.runtime.remove_helper(network, node, Helper::Tunnel),
             self.runtime.remove_helper(network, node, Helper::Tor),
             self.runtime.remove_helper(network, node, Helper::Lnc),
@@ -1285,6 +1283,20 @@ impl Engine {
             .await
     }
 
+    /// The public host name of a tunnel, or `None` until it works.
+    async fn reachable_host(&self, status_port: u16) -> Result<Option<String>> {
+        let Some(host) = tunnel::host(status_port).await? else {
+            return Ok(None);
+        };
+        if !self.reachable.lock().await.contains(&host) {
+            if !tunnel::is_reachable(&host).await {
+                return Ok(None);
+            }
+            self.reachable.lock().await.insert(host.clone());
+        }
+        Ok(Some(host))
+    }
+
     /// A node's open tunnel, with what is needed to use it. `None` until its address works.
     pub async fn tunnel(&self, network: &str, node: &str) -> Result<Option<Tunnel>> {
         let spec = self.store.load(network)?;
@@ -1296,15 +1308,9 @@ impl Engine {
         else {
             return Ok(None);
         };
-        let Some(host) = tunnel::host(port).await? else {
+        let Some(host) = self.reachable_host(port).await? else {
             return Ok(None);
         };
-        if !self.reachable.lock().await.contains(&host) {
-            if !tunnel::is_reachable(&host).await {
-                return Ok(None);
-            }
-            self.reachable.lock().await.insert(host.clone());
-        }
         let ports = self.ports(network, &node.name).await?;
         let access = self.access(network, &node.name, &ports);
         let (link, secret) = lightning_driver(node)?
@@ -1404,15 +1410,17 @@ impl Engine {
     /// shown with what it last said about itself.
     pub async fn state(&self, network: &str) -> Result<NetworkState> {
         let spec = self.store.load(network)?;
-        let (mut nodes, tunnels, tor, lnc) = tokio::try_join!(
+        let (mut nodes, tunnels, tor, lnc, mints) = tokio::try_join!(
             try_join_all(spec.nodes.iter().map(|n| self.node_state(&spec, n))),
             self.runtime.helped(network, Helper::Tunnel),
             self.runtime.helped(network, Helper::Tor),
             self.runtime.helped(network, Helper::Lnc),
+            self.runtime.helped(network, Helper::Mint),
         )?;
         for node in &mut nodes {
             node.tunnel = tunnels.contains(&node.name);
             node.tor = tor.contains(&node.name);
+            node.cashu_running = mints.contains(&node.name);
             let built_in = node.capabilities.is_some_and(|c| c.lnc_built_in);
             node.lnc = lnc.contains(&node.name) || built_in && node.status == NodeStatus::Running;
         }

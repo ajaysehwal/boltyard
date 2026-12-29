@@ -95,6 +95,8 @@ pub struct NodeState {
     pub lnc: bool,
     /// A Cashu mint belongs to this node.
     pub cashu: bool,
+    /// Whether that mint is running right now.
+    pub cashu_running: bool,
     /// Its web interface, while it is running.
     pub web: Option<WebInterface>,
     pub capabilities: Option<Capabilities>,
@@ -122,6 +124,7 @@ impl NodeState {
             tor: false,
             lnc: false,
             cashu: spec.cashu,
+            cashu_running: false,
             web: None,
             capabilities,
             info: None,

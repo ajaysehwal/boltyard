@@ -349,6 +349,7 @@ const node = (
   tor: false,
   lnc: kind === "litd",
   cashu: false,
+  cashu_running: false,
   web: kind === "litd" ? { url: "http://localhost:50014", password: "boltyard" } : null,
   capabilities:
     kind === "bitcoind"
@@ -977,6 +978,7 @@ mockIPC(
     }
     if (target && cmd === "set_cashu") {
       target.cashu = (args as { on: boolean }).on;
+      target.cashu_running = target.cashu && target.status === "running";
       if (!target.cashu) publishedMints.delete(target);
     }
     if (target && cmd === "set_cashu_tunnel") {
@@ -988,6 +990,7 @@ mockIPC(
         enabled: target.cashu,
         url: target.cashu && target.status === "running" ? "http://127.0.0.1:8085" : null,
         public_url: publishedMints.has(target) ? "https://mint.example.org" : null,
+        error: null,
       };
     if (target && cmd === "set_lnc") target.lnc = (args as { on: boolean }).on;
     if (cmd === "lnc_sessions") return sessions;

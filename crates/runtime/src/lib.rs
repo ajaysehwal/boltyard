@@ -155,7 +155,9 @@ pub enum Helper {
     Tor,
     /// Lightning Terminal, for Lightning Node Connect.
     Lnc,
+    /// A Cashu mint.
     Mint,
+    /// A public address for the mint alone.
     MintTunnel,
 }
 
@@ -388,9 +390,9 @@ impl Runtime {
                     moved: Vec::new(),
                 });
             }
+            // A mint loses its connection to the node, and does not make a new one.
+            self.stop_helper(network, node, Helper::Mint).await?;
             if !reuse {
-                // Replacing the Lightning container can invalidate its RPC connection.
-                self.stop_helper(network, node, Helper::Mint).await?;
                 self.stop_container(&name).await?;
             }
         }
@@ -877,6 +879,20 @@ impl Runtime {
             before = published_ports(&info);
         }
         self.ensure_image(spec.image).await?;
+        let port = spec.port;
+        let body = self.helper_body(network, node, helper, spec).await?;
+        self.launch(&name, body, port.as_slice(), &before, false)
+            .await?;
+        Ok(false)
+    }
+
+    async fn helper_body(
+        &self,
+        network: &str,
+        node: &str,
+        helper: Helper,
+        spec: HelperSpec<'_>,
+    ) -> Result<ContainerCreateBody> {
         let mut labels = labels(network);
         labels.insert(helper.label(), node.into());
         let mut mounts = Vec::new();
@@ -891,7 +907,7 @@ impl Runtime {
                 ..Default::default()
             });
         }
-        let body = ContainerCreateBody {
+        Ok(ContainerCreateBody {
             // CDK handles Ctrl-C for a graceful shutdown. SIGTERM otherwise
             // leaves Docker waiting for the full stop timeout on each snapshot.
             stop_signal: (helper == Helper::Mint).then(|| "SIGINT".into()),
@@ -906,10 +922,43 @@ impl Runtime {
             }),
             networking_config: Some(endpoint(network, helper.host(node))),
             ..Default::default()
+        })
+    }
+
+    /// Gives a stopped helper other data, without starting it. It keeps its host port.
+    pub async fn replace_helper_data(
+        &self,
+        network: &str,
+        node: &str,
+        helper: Helper,
+        spec: HelperSpec<'_>,
+    ) -> Result<()> {
+        let name = helper.container(network, node);
+        let Some(info) = self.inspect(&name).await? else {
+            return Ok(());
         };
-        self.launch(&name, body, spec.port.as_slice(), &before, false)
-            .await?;
-        Ok(false)
+        let ports = published_ports(&info);
+        // Without the image there is nothing to create, and only the host port can change.
+        let image = self.ensure_image(spec.image).await;
+        self.remove_container(&name).await?;
+        if image.is_ok() {
+            let mut body = self.helper_body(network, node, helper, spec).await?;
+            self.create_container(&name, &mut body, &ports).await?;
+        }
+        Ok(())
+    }
+
+    /// Stops a helper and gives it to the node's new name, which keeps its host port. The next
+    /// [`Runtime::start_helper`] recreates it under that name on the inside too.
+    pub async fn rename_helper(
+        &self,
+        network: &str,
+        from: &str,
+        to: &str,
+        helper: Helper,
+    ) -> Result<()> {
+        self.rename_node(network, &helper.host(from), &helper.host(to))
+            .await
     }
 
     /// The host port of a node's helper, or `None` if it is not running.
