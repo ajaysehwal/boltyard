@@ -5,7 +5,6 @@ import { api } from "../api";
 import type { NodeState } from "../bindings/NodeState";
 import { useAction } from "../store";
 import { Button, CopyRow, Section } from "../ui";
-import { QrToggle } from "./Qr";
 
 /** A mint has its own address and never shares the node's admin tunnel. */
 export function Cashu({ network, node }: { network: string; node: NodeState }) {
@@ -50,7 +49,6 @@ export function Cashu({ network, node }: { network: string; node: NodeState }) {
             Use this address in a Cashu wallet to mint and redeem regtest ecash through {name}.
           </p>
           <CopyRow label="Mint URL" value={url} />
-          <QrToggle key={url} label="Cashu mint QR code" value={url} />
           {remote ? (
             <>
               <p className="text-warn">
