@@ -124,12 +124,12 @@ export const api = {
   /** Restarts the node if it is running. */
   setTor: (network: string, node: string, on: boolean) =>
     invoke<void>("set_tor", { network, node, on }),
-  /** Restarts the node if it is running. */
   cashu: (network: string, node: string) => invoke<CashuMint>("cashu", { network, node }),
   setCashu: (network: string, node: string, on: boolean) =>
     invoke<void>("set_cashu", { network, node, on }),
   setCashuTunnel: (network: string, node: string, on: boolean) =>
     invoke<void>("set_cashu_tunnel", { network, node, on }),
+  /** Restarts the node if it is running. */
   setLnc: (network: string, node: string, on: boolean) =>
     invoke<void>("set_lnc", { network, node, on }),
   /** Every session, also those that have ended, newest first. */

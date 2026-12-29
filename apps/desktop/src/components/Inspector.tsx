@@ -324,11 +324,11 @@ function Connect({ network, node }: NodeProps) {
   return (
     <>
       {node.web && <WebAccess network={network} node={node} web={node.web} />}
+      <Connection key={node.name} network={network} node={node} />
+      {remote && <TorAccess network={network} node={node} />}
       {(node.kind === "lnd" || node.kind === "cln") && (
         <Cashu key={`cashu-${node.name}`} network={network} node={node} />
       )}
-      <Connection key={node.name} network={network} node={node} />
-      {remote && <TorAccess network={network} node={node} />}
       {node.capabilities?.lnc && <LightningNodeConnect network={network} node={node} />}
       {remote && (
         <div ref={tunnel}>

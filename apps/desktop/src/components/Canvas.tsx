@@ -137,6 +137,8 @@ const colors = {
 const NodeCard = memo(({ data: { state, card, faded }, selected }: NodeProps<NodeCardType>) => {
   const { name, kind, status } = state;
   const lightning = kind !== "bitcoind";
+  const mintDown = status === "running" && !state.cashu_running;
+  const mintTitle = mintDown ? "Its Cashu mint is not running" : "Backs a Cashu mint";
   return (
     <div
       style={{ width: CARD.width, height: card.height }}
@@ -146,8 +148,8 @@ const NodeCard = memo(({ data: { state, card, faded }, selected }: NodeProps<Nod
         <StatusDot status={status} />
         <span className="flex-1 truncate text-[14px] font-semibold">{name}</span>
         {state.cashu && (
-          <span role="img" aria-label="Backs a Cashu mint" title="Backs a Cashu mint">
-            <Coins size={15} aria-hidden className="text-accent" />
+          <span role="img" aria-label={mintTitle} title={mintTitle}>
+            <Coins size={15} aria-hidden className={mintDown ? "text-warn" : "text-accent"} />
           </span>
         )}
         {state.tunnel && (

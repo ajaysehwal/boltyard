@@ -11,7 +11,7 @@ export function Cashu({ network, node }: { network: string; node: NodeState }) {
   const { name } = node;
   const running = node.status === "running";
   const { data: mint, error } = useQuery({
-    queryKey: ["cashu", network, name, node.status, node.cashu],
+    queryKey: ["cashu", network, name, node.status, node.cashu, node.cashu_running],
     queryFn: () => api.cashu(network, name),
     enabled: running && node.cashu,
     refetchInterval: 5000,
@@ -22,6 +22,8 @@ export function Cashu({ network, node }: { network: string; node: NodeState }) {
   const local = running && node.cashu && mint?.url;
   const remote = local && mint.public_url;
   const url = remote || local;
+  const failed = error ? String(error) : mint?.error;
+  const problem = node.cashu && failed ? `${name}: ${failed}` : undefined;
   if (!running) {
     return (
       <Section title="Cashu mint">
@@ -84,14 +86,10 @@ export function Cashu({ network, node }: { network: string; node: NodeState }) {
           )}
         </>
       ) : (
-        <p className="text-muted">
-          {node.cashu
-            ? error
-              ? String(error)
-              : !mint
-                ? "Checking mint…"
-                : "Mint offline. Start the node or retry the mint."
-            : "Run a local CDK mint backed by " + name + ". Its ecash is saved with the node."}
+        <p className={problem ? "break-words text-warn select-text" : "text-muted"}>
+          {!node.cashu
+            ? `Runs a local CDK mint backed by ${name}. Its ecash is saved with the node.`
+            : (problem ?? "Checking the mint…")}
         </p>
       )}
       {!url && (

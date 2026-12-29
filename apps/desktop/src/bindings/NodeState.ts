@@ -37,6 +37,10 @@ lnc: boolean,
  */
 cashu: boolean, 
 /**
+ * Whether that mint is running right now.
+ */
+cashu_running: boolean, 
+/**
  * Its web interface, while it is running.
  */
 web: WebInterface | null, capabilities: Capabilities | null, 
