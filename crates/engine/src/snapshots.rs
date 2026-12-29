@@ -399,7 +399,7 @@ impl Engine {
             self.runtime
                 .replace_data(network, &new.name, new.volume(), &container)
                 .await?;
-            self.move_mint(network, new).await?;
+            self.move_services(network, new).await?;
             // Only costs space, and the network is fine without it.
             let removed = self.runtime.remove_volume(network, node.volume()).await;
             log_failure("delete old data", removed);

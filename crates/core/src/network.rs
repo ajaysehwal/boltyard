@@ -97,6 +97,9 @@ pub struct NodeSpec {
     /// Run a Cashu mint backed by this node.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cashu: bool,
+    /// Run an LNDhub on top of this node, which gives accounts to wallets.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lndhub: bool,
     /// The node's whole startup command, if it is not Boltyard's own. See [`crate::Startup`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -119,6 +122,7 @@ impl NodeSpec {
             tor: false,
             lnc: false,
             cashu: false,
+            lndhub: false,
             command: None,
             args: Vec::new(),
             env: BTreeMap::new(),
@@ -198,6 +202,9 @@ impl NetworkSpec {
             }
             if node.cashu && !matches!(node.kind, NodeKind::Lnd | NodeKind::Cln) {
                 return Err(Error::invalid("a Cashu mint needs LND or Core Lightning"));
+            }
+            if node.lndhub && node.kind != NodeKind::Lnd {
+                return Err(Error::invalid("an LNDhub needs LND"));
             }
             if node.lnc && node.kind == NodeKind::Litd {
                 return Err(Error::invalid(format!(
@@ -621,6 +628,9 @@ mod tests {
         let mint = |kind| valid(kind, |n| n.cashu = true);
         assert!(mint(NodeKind::Lnd) && mint(NodeKind::Cln) && !mint(NodeKind::Eclair));
         assert!(!mint(NodeKind::LdkServer) && !mint(NodeKind::Litd));
+        let hub = |kind| valid(kind, |n| n.lndhub = true);
+        assert!(hub(NodeKind::Lnd) && !hub(NodeKind::Cln) && !hub(NodeKind::Eclair));
+        assert!(!hub(NodeKind::LdkServer) && !hub(NodeKind::Litd));
         let lnc = |kind| valid(kind, |n| n.lnc = true);
         assert!(lnc(NodeKind::Lnd));
         assert!(!lnc(NodeKind::Cln) && !lnc(NodeKind::LdkServer) && !lnc(NodeKind::Litd));

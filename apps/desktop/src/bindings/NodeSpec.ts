@@ -27,6 +27,10 @@ lnc?: boolean,
  */
 cashu?: boolean, 
 /**
+ * Run an LNDhub on top of this node, which gives accounts to wallets.
+ */
+lndhub?: boolean, 
+/**
  * The node's whole startup command, if it is not Boltyard's own. See [`crate::Startup`].
  */
 command?: string, 

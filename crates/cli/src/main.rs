@@ -9,9 +9,9 @@ use boltyard_core::{
     AutoPay, ConnectInfo, HoldInvoice, Login, NetworkSpec, NodeKind, NodeSpec, Offer,
 };
 use boltyard_engine::{
-    AutoPayOutcome, AutoPayTally, AutoPayment, Engine, ImportPlan, ImportSource, LncAccess,
-    LncSession, LncStatus, NetworkState, NewLncSession, NodeStatus, NoteKind, Route, SetupProgress,
-    Snapshot, Statistics, default_home,
+    AutoPayOutcome, AutoPayTally, AutoPayment, Engine, HubAccount, ImportPlan, ImportSource,
+    LncAccess, LncSession, LncStatus, NetworkState, NewLncSession, NodeStatus, NoteKind, Route,
+    SetupProgress, Snapshot, Statistics, default_home,
 };
 use clap::{Parser, Subcommand};
 use futures_util::StreamExt;
@@ -224,6 +224,35 @@ enum Command {
         node: String,
         #[arg(default_value="status",value_parser=["on","off","status","publish","unpublish"])]
         action: String,
+    },
+    /// Manage an LNDhub: accounts on an LND node, for wallets such as ZEUS and BlueWallet.
+    ///
+    /// Prints its address and the link of every account. Whoever has a link can spend the balance.
+    /// Public access is temporary and opt-in.
+    Lndhub {
+        network: String,
+        node: String,
+        #[arg(default_value="status",value_parser=["on","off","status","publish","unpublish"])]
+        action: String,
+    },
+    /// Create an account on a node's LNDhub, and print the link that wallets import.
+    LndhubAdd {
+        network: String,
+        node: String,
+        /// Name of the account, to recognize it later.
+        #[arg(long, default_value = "")]
+        label: String,
+        /// Test sats to give it, without a payment.
+        #[arg(long, default_value_t = 0)]
+        sats: u64,
+    },
+    /// Give test sats to an account of a node's LNDhub, without a payment.
+    LndhubFund {
+        network: String,
+        node: String,
+        /// Login of the account, as shown by `lndhub`.
+        login: String,
+        sats: u64,
     },
     /// Delete one node and its data.
     RemoveNode {
@@ -920,6 +949,64 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
                 _ => "Cashu mint off".into(),
             })
         }
+        Command::Lndhub {
+            network,
+            node,
+            action,
+        } => {
+            match action.as_str() {
+                "on" | "off" => engine.set_lndhub(&network, &node, action == "on").await?,
+                "publish" | "unpublish" => {
+                    engine
+                        .set_lndhub_tunnel(&network, &node, action == "publish")
+                        .await?
+                }
+                _ => (),
+            }
+            let hub = engine.lndhub(&network, &node).await?;
+            done(json, &hub, || {
+                let Some(url) = &hub.url else {
+                    return match (&hub.error, hub.enabled) {
+                        (Some(error), _) => error.clone(),
+                        (_, true) => "LNDhub enabled. Start the node to use it.".into(),
+                        _ => "LNDhub off".into(),
+                    };
+                };
+                let addresses = [Some(url.clone()), hub.public_url.clone()];
+                let accounts = hub.accounts.iter().map(account_line);
+                addresses
+                    .into_iter()
+                    .flatten()
+                    .chain(accounts)
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+        }
+        Command::LndhubAdd {
+            network,
+            node,
+            label,
+            sats,
+        } => {
+            let login = engine.add_hub_account(&network, &node, &label).await?;
+            if sats > 0 {
+                engine
+                    .fund_hub_account(&network, &node, &login, sats)
+                    .await?;
+            }
+            show_account(json, engine, &network, &node, &login).await
+        }
+        Command::LndhubFund {
+            network,
+            node,
+            login,
+            sats,
+        } => {
+            engine
+                .fund_hub_account(&network, &node, &login, sats)
+                .await?;
+            show_account(json, engine, &network, &node, &login).await
+        }
         Command::LncOff { network, node } => {
             engine.set_lnc(&network, &node, false).await?;
             done(json, &serde_json::json!({ "node": node }), || {
@@ -1331,6 +1418,29 @@ fn done(
         writeln!(std::io::stdout(), "{output}")?;
     }
     Ok(())
+}
+
+fn account_line(account: &HubAccount) -> String {
+    let link = account.public_link.as_ref().unwrap_or(&account.link);
+    format!(
+        "{}  {:<20}{:>12} sat  {link}",
+        account.login, account.label, account.balance_sat
+    )
+}
+
+async fn show_account(
+    json: bool,
+    engine: &Engine,
+    network: &str,
+    node: &str,
+    login: &str,
+) -> anyhow::Result<()> {
+    let accounts = engine.lndhub(network, node).await?.accounts;
+    let account = accounts
+        .iter()
+        .find(|a| a.login == login)
+        .context("the account is gone")?;
+    done(json, account, || account_line(account))
 }
 
 fn confirm(question: &str) -> anyhow::Result<bool> {

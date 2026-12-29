@@ -1,10 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { Globe } from "lucide-react";
-import { useState } from "react";
 import { api } from "../api";
 import type { NodeState } from "../bindings/NodeState";
 import { useAction } from "../store";
 import { Button, CashuLogo, CopyRow, Section } from "../ui";
+import { PhoneAccess } from "./PhoneAccess";
 
 /** A mint has its own address and never shares the node's admin tunnel. */
 export function Cashu({ network, node }: { network: string; node: NodeState }) {
@@ -18,7 +17,6 @@ export function Cashu({ network, node }: { network: string; node: NodeState }) {
   });
   const toggle = useAction(api.setCashu);
   const tunnel = useAction(api.setCashuTunnel);
-  const [confirm, setConfirm] = useState(false);
   const local = running && node.cashu && mint?.url;
   const remote = local && mint.public_url;
   const url = remote || local;
@@ -51,39 +49,15 @@ export function Cashu({ network, node }: { network: string; node: NodeState }) {
             Use this address in a Cashu wallet to mint and redeem regtest ecash through {name}.
           </p>
           <CopyRow label="Mint URL" value={url} />
-          {remote ? (
-            <>
-              <p className="text-warn">
-                Anyone with the address can use this test mint. Cloudflare can read its traffic.
-              </p>
-              <Button busy={tunnel.pending} onClick={() => tunnel.run([network, name, false])}>
-                Close mint tunnel
-              </Button>
-            </>
-          ) : confirm ? (
-            <>
-              <p className="text-warn">
-                Open a temporary public address? Anyone with the link can use this test mint.
-                Cloudflare can read its traffic. Stopping the node closes the tunnel.
-              </p>
-              <div className="flex gap-2">
-                <Button disabled={tunnel.pending} onClick={() => setConfirm(false)}>
-                  Cancel
-                </Button>
-                <Button
-                  icon={Globe}
-                  busy={tunnel.pending}
-                  onClick={() => tunnel.run([network, name, true], () => setConfirm(false))}
-                >
-                  Open mint tunnel
-                </Button>
-              </div>
-            </>
-          ) : (
-            <Button icon={Globe} disabled={toggle.pending} onClick={() => setConfirm(true)}>
-              Use from a phone
-            </Button>
-          )}
+          <PhoneAccess
+            key={String(!!remote)}
+            what="mint"
+            risk="Anyone with the address can use this test mint."
+            open={!!remote}
+            busy={tunnel.pending}
+            disabled={toggle.pending}
+            onChange={(on) => tunnel.run([network, name, on])}
+          />
         </>
       ) : (
         <p className={problem ? "break-words text-warn select-text" : "text-muted"}>
@@ -102,7 +76,7 @@ export function Cashu({ network, node }: { network: string; node: NodeState }) {
         <Button
           busy={toggle.pending}
           disabled={tunnel.pending}
-          onClick={() => toggle.run([network, name, false], () => setConfirm(false))}
+          onClick={() => toggle.run([network, name, false])}
         >
           Turn off mint
         </Button>

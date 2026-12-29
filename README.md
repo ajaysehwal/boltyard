@@ -79,6 +79,7 @@ Look for a payment from `alice` to `bob`. Run `boltyard down demo` to stop the n
 - [x] [Copy API credentials](docs/connections.md), open a node terminal or follow its logs.
 - [x] [Connect a phone](docs/connections.md#remote-access) over Tor, a Cloudflare tunnel or Lightning Node Connect.
 - [x] Run a [Cashu mint](docs/connections.md#cashu-mints) on an LND or Core Lightning node.
+- [x] Give wallets [LNDhub accounts](docs/connections.md#lndhub-accounts) on an LND node.
 - [x] Script networks with [TOML](docs/configuration.md) and [JSON output](docs/networks.md#command-line).
 
 ## Guides

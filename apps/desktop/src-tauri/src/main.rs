@@ -411,6 +411,81 @@ async fn set_cashu_tunnel(
 }
 
 #[tauri::command]
+async fn lndhub(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+) -> CommandResult<boltyard_engine::LndHub> {
+    app.engine(&handle)
+        .await?
+        .lndhub(&network, &node)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn set_lndhub(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+    on: bool,
+) -> CommandResult<()> {
+    app.engine(&handle)
+        .await?
+        .set_lndhub(&network, &node, on)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn set_lndhub_tunnel(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+    on: bool,
+) -> CommandResult<()> {
+    app.engine(&handle)
+        .await?
+        .set_lndhub_tunnel(&network, &node, on)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn add_hub_account(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+    label: String,
+) -> CommandResult<String> {
+    app.engine(&handle)
+        .await?
+        .add_hub_account(&network, &node, &label)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn fund_hub_account(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+    login: String,
+    sats: u64,
+) -> CommandResult<()> {
+    app.engine(&handle)
+        .await?
+        .fund_hub_account(&network, &node, &login, sats)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
 async fn set_lnc(
     app: State<'_, App>,
     handle: AppHandle,
@@ -1270,6 +1345,11 @@ fn main() {
             cashu,
             set_cashu,
             set_cashu_tunnel,
+            lndhub,
+            set_lndhub,
+            set_lndhub_tunnel,
+            add_hub_account,
+            fund_hub_account,
             set_lnc,
             lnc_sessions,
             add_lnc_session,

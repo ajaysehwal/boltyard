@@ -159,6 +159,10 @@ pub enum Helper {
     Mint,
     /// A public address for the mint alone.
     MintTunnel,
+    /// Accounts on top of a node, for wallets that use the LNDhub API.
+    LndHub,
+    /// A public address for the LNDhub alone.
+    LndHubTunnel,
 }
 
 impl Helper {
@@ -169,6 +173,8 @@ impl Helper {
             Self::Lnc => "lnc",
             Self::Mint => "mint",
             Self::MintTunnel => "mint-tunnel",
+            Self::LndHub => "lndhub",
+            Self::LndHubTunnel => "lndhub-tunnel",
         }
     }
 
@@ -390,8 +396,11 @@ impl Runtime {
                     moved: Vec::new(),
                 });
             }
-            // A mint loses its connection to the node, and does not make a new one.
-            self.stop_helper(network, node, Helper::Mint).await?;
+            // A mint loses its connection to the node, and does not make a new one. An LNDhub reads
+            // the certificate of the node only when it starts.
+            for helper in [Helper::Mint, Helper::LndHub] {
+                self.stop_helper(network, node, helper).await?;
+            }
             if !reuse {
                 self.stop_container(&name).await?;
             }

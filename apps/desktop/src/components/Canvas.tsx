@@ -17,7 +17,7 @@ import {
   type ReactFlowInstance,
   useNodesState,
 } from "@xyflow/react";
-import { Globe, LayoutGrid, Tag, X } from "lucide-react";
+import { Globe, LayoutGrid, Tag, Users, X } from "lucide-react";
 import {
   createContext,
   memo,
@@ -139,6 +139,8 @@ const NodeCard = memo(({ data: { state, card, faded }, selected }: NodeProps<Nod
   const lightning = kind !== "bitcoind";
   const mintDown = status === "running" && !state.cashu_running;
   const mintTitle = mintDown ? "Its Cashu mint is not running" : "Backs a Cashu mint";
+  const hubDown = status === "running" && !state.lndhub_running;
+  const hubTitle = hubDown ? "Its LNDhub is not running" : "Has an LNDhub with accounts";
   return (
     <div
       style={{ width: CARD.width, height: card.height }}
@@ -151,6 +153,14 @@ const NodeCard = memo(({ data: { state, card, faded }, selected }: NodeProps<Nod
           <span role="img" aria-label={mintTitle} title={mintTitle} className="relative">
             <CashuLogo className="size-4.5" />
             {mintDown && (
+              <span className="absolute -right-1 -bottom-1 size-2.5 rounded-full border-2 border-surface bg-warn" />
+            )}
+          </span>
+        )}
+        {state.lndhub && (
+          <span role="img" aria-label={hubTitle} title={hubTitle} className="relative">
+            <Users size={16} aria-hidden className="text-muted" />
+            {hubDown && (
               <span className="absolute -right-1 -bottom-1 size-2.5 rounded-full border-2 border-surface bg-warn" />
             )}
           </span>

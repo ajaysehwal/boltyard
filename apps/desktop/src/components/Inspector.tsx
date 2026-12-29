@@ -30,6 +30,7 @@ import {
 } from "../ui";
 import { ActionForm, Actions } from "./Actions";
 import { Cashu } from "./Cashu";
+import { Lndhub } from "./Lndhub";
 import { Config } from "./Config";
 import { Connection } from "./Connection";
 import type { DockTab } from "./Dock";
@@ -118,6 +119,9 @@ export function NodeInspector({
         )}
         {tab === "connect" && node.status === "stopped" && node.cashu && (
           <Cashu network={network} node={node} />
+        )}
+        {tab === "connect" && node.status === "stopped" && node.lndhub && (
+          <Lndhub network={network} node={node} />
         )}
         {tab === "connect" && running && <Connect network={network} node={node} />}
         {tab === "actions" &&
@@ -329,6 +333,7 @@ function Connect({ network, node }: NodeProps) {
       {(node.kind === "lnd" || node.kind === "cln") && (
         <Cashu key={`cashu-${node.name}`} network={network} node={node} />
       )}
+      {node.kind === "lnd" && <Lndhub key={`lndhub-${node.name}`} network={network} node={node} />}
       {node.capabilities?.lnc && <LightningNodeConnect network={network} node={node} />}
       {remote && (
         <div ref={tunnel}>

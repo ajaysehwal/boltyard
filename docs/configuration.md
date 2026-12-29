@@ -51,6 +51,7 @@ Fund Alice and open a channel to Bob before expecting automatic payments to succ
 | `env` | Environment variables |
 | `tor` | Whether the node uses Tor. Not for `bitcoind`, `eclair` and `ldk-server` |
 | `cashu` | Whether a Cashu mint runs with the node. LND and Core Lightning only |
+| `lndhub` | Whether an LNDhub runs with the node. LND only |
 | `lnc` | Whether apps can use Lightning Node Connect. LND only, because it is always on in Lightning Terminal |
 
 ## Startup commands

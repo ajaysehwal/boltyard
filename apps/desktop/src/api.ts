@@ -2,6 +2,7 @@ import { Channel as Stream, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { AutoPay } from "./bindings/AutoPay";
 import type { CashuMint } from "./bindings/CashuMint";
+import type { LndHub } from "./bindings/LndHub";
 import type { Channel } from "./bindings/Channel";
 import type { ConnectInfo } from "./bindings/ConnectInfo";
 import type { Event } from "./bindings/Event";
@@ -129,6 +130,17 @@ export const api = {
     invoke<void>("set_cashu", { network, node, on }),
   setCashuTunnel: (network: string, node: string, on: boolean) =>
     invoke<void>("set_cashu_tunnel", { network, node, on }),
+  lndhub: (network: string, node: string) => invoke<LndHub>("lndhub", { network, node }),
+  setLndhub: (network: string, node: string, on: boolean) =>
+    invoke<void>("set_lndhub", { network, node, on }),
+  setLndhubTunnel: (network: string, node: string, on: boolean) =>
+    invoke<void>("set_lndhub_tunnel", { network, node, on }),
+  /** Returns the login of the new account. */
+  addHubAccount: (network: string, node: string, label: string) =>
+    invoke<string>("add_hub_account", { network, node, label }),
+  /** Adds test sats without a payment. */
+  fundHubAccount: (network: string, node: string, login: string, sats: number) =>
+    invoke<void>("fund_hub_account", { network, node, login, sats }),
   /** Restarts the node if it is running. */
   setLnc: (network: string, node: string, on: boolean) =>
     invoke<void>("set_lnc", { network, node, on }),
