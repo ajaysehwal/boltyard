@@ -18,8 +18,8 @@ If the problem persists, [report a bug](../CONTRIBUTING.md#report-a-bug).
 
 - **Closing channels between LND and Core Lightning.** When LND closes a channel that Core Lightning
   opened, the two stall. Close it from the Core Lightning side, as the app always does.
-- **Hold invoices.** Only LND and Lightning Terminal nodes can create them, because Core Lightning needs a
-  plugin that its image does not include. Any node can pay them. Those created by other software can only
+- **Hold invoices.** Only LND and Lightning Terminal nodes can create them, because Core Lightning and Eclair
+  need a plugin that their images do not include. Any node can pay them. Those created by other software can only
   be cancelled here.
 - **Offers.** Core Lightning ignores a node that asks for invoices more than once in 250 ms, so paying offers in
   quick succession can fail. LND nodes name themselves in the offers that Boltyard creates. Those of `lncli` hide
@@ -30,6 +30,8 @@ If the problem persists, [report a bug](../CONTRIBUTING.md#report-a-bug).
   it. For those made by other software, only what the nodes on the way report is shown. LND and Lightning
   Terminal nodes that have been running since before updating to v0.0.3 need a restart to keep the
   whole route.
+- **Eclair.** It has no Tor and no public address in Boltyard yet, and lists only failed payments that were made with
+  Boltyard. After closing a channel by force it waits, like LND, for as many blocks as the other side asked for.
 - **Payments that LND splits.** If some parts arrive and others fail, the receiver holds the ones that arrived
   for two minutes, so it takes that long until the payment fails.
 - **Automatic payments.** They are part of a node's latest payments, so many of them push yours out of that list.

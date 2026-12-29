@@ -15,11 +15,51 @@ const NODES: [(&str, NodeKind); 4] = [
     ("carol", NodeKind::Cln),
     ("dave", NodeKind::Cln),
 ];
+const ECLAIR_NODES: [(&str, NodeKind); 4] = [
+    ("alice", NodeKind::Eclair),
+    ("bob", NodeKind::Lnd),
+    ("carol", NodeKind::Eclair),
+    ("dave", NodeKind::Cln),
+];
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs Docker"]
 async fn payments_are_traced_through_every_implementation() {
     in_network("routes", &NODES, run).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker"]
+async fn payments_are_traced_through_eclair() {
+    in_network("routes-eclair", &ECLAIR_NODES, run).await;
+}
+
+/// As the one that cannot pass a payment on, and as a sender.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker"]
+async fn failures_at_an_eclair_node_are_explained() {
+    let nodes = [
+        ("alice", NodeKind::Lnd),
+        ("bob", NodeKind::Eclair),
+        ("carol", NodeKind::Eclair),
+    ];
+    in_network("failures-eclair", &nodes, fail).await;
+}
+
+/// `bob` is LND, because Eclair cannot close an invoice that a payer already has.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker"]
+async fn failures_that_eclair_hears_of_are_explained() {
+    let nodes = [
+        ("alice", NodeKind::Eclair),
+        ("bob", NodeKind::Lnd),
+        ("carol", NodeKind::Eclair),
+    ];
+    in_network("heard-eclair", &nodes, async |engine, network| {
+        fail(engine, network).await?;
+        refuse(engine, network).await
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

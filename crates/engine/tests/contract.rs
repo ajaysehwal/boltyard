@@ -137,6 +137,7 @@ async fn run(
         NodeKind::Lnd | NodeKind::Litd => "lncli getinfo",
         NodeKind::Cln => "lightning-cli getinfo",
         NodeKind::LdkServer => "ldk-server-cli get-node-info",
+        NodeKind::Eclair => "eclair-cli getinfo",
         NodeKind::Bitcoind => unreachable!("alice is a Lightning node"),
     };
     terminal.input.resize(200, 50).await?;
@@ -190,12 +191,15 @@ async fn run(
     engine
         .close_channel(network, "alice", &outpoint, false)
         .await?;
-    if engine.state(network).await?.nodes[1].kind != NodeKind::Lnd {
+    if !matches!(
+        engine.state(network).await?.nodes[1].kind,
+        NodeKind::Lnd | NodeKind::Eclair
+    ) {
         return Ok(());
     }
     wait_for_state(engine, network, None).await?;
 
-    // LND keeps a channel that it closed by force until its own money is free.
+    // Both keep a channel that they closed by force until their own money is free.
     let opened = engine
         .open_channel(network, "alice", "bob", CHANNEL_SAT)
         .await?;
@@ -498,6 +502,36 @@ async fn litd_to_cln() {
     contract("litd-cln", NodeKind::Litd, NodeKind::Cln).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker"]
+async fn eclair_to_eclair() {
+    contract("eclair-eclair", NodeKind::Eclair, NodeKind::Eclair).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker"]
+async fn eclair_to_lnd() {
+    contract("eclair-lnd", NodeKind::Eclair, NodeKind::Lnd).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker"]
+async fn lnd_to_eclair() {
+    contract("lnd-eclair", NodeKind::Lnd, NodeKind::Eclair).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker"]
+async fn eclair_to_cln() {
+    contract("eclair-cln", NodeKind::Eclair, NodeKind::Cln).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker"]
+async fn cln_to_eclair() {
+    contract("cln-eclair", NodeKind::Cln, NodeKind::Eclair).await;
+}
+
 /// Runs a command exactly as the app shows it.
 fn shell(command: &str) -> String {
     let output = std::process::Command::new("sh")
@@ -528,6 +562,7 @@ fn check_logins(kind: NodeKind, info: &ConnectInfo) {
         ]
         .concat(),
         NodeKind::Cln => vec!["Full", "Read-only", "Invoices"],
+        NodeKind::Eclair => vec!["Full"],
         _ => vec!["Admin"],
     };
     assert_eq!(names, expected);
@@ -545,7 +580,10 @@ fn check_logins(kind: NodeKind, info: &ConnectInfo) {
         );
         if let Some(curl) = &login.curl {
             let answer: serde_json::Value = serde_json::from_str(&shell(curl)).unwrap_or_default();
-            let refused = answer.get("code").is_some() || answer.is_null();
+            let refused = ["code", "error"]
+                .iter()
+                .any(|key| answer.get(key).is_some());
+            let refused = refused || answer.is_null();
             assert!(!refused, "{}: {answer}", login.name);
         }
     }
@@ -572,7 +610,7 @@ fn check_logins(kind: NodeKind, info: &ConnectInfo) {
         let answer = shell(&format!("{command} {json} --data '{body}' {host}{path}"));
         answer.contains("lnbcrt")
     };
-    if kind != NodeKind::LdkServer {
+    if !matches!(kind, NodeKind::LdkServer | NodeKind::Eclair) {
         assert!(create("Invoices"));
         assert!(!create("Read-only"));
     }

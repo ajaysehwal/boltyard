@@ -11,6 +11,7 @@ Select a node and open **Connect**. Use the least privileged credential your app
 | Bitcoin Core | Yes | Yes | RPC `18443`, P2P `18444`, ZMQ `28334` `28335` |
 | LND | Yes | Yes | P2P `9735`, REST `8080`, gRPC `10009` |
 | Core Lightning | Yes | Yes | P2P `9735`, REST `3010`, gRPC `9736` |
+| Eclair | Yes | Yes | P2P `9735`, API `8080` |
 | Lightning Terminal | Yes | Yes | The ports of LND, web `8443` (HTTPS) and `8444` (HTTP) |
 | LDK Server | On hold | Yes | |
 | LNDhub | Planned | Planned | |

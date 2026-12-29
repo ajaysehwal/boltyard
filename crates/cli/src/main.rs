@@ -44,13 +44,16 @@ enum Command {
         /// Number of Lightning Terminal nodes.
         #[arg(long, default_value_t = 0)]
         litd: usize,
+        /// Number of Eclair nodes.
+        #[arg(long, default_value_t = 0)]
+        eclair: usize,
         /// Number of LDK Server nodes.
         #[arg(long, default_value_t = 0)]
         ldk: usize,
-        #[arg(long, conflicts_with_all = ["name", "lnd", "cln", "litd", "ldk"])]
+        #[arg(long, conflicts_with_all = ["name", "lnd", "cln", "litd", "eclair", "ldk"])]
         file: Option<PathBuf>,
         /// Start a ready-made network that has money and channels. See `boltyard templates`.
-        #[arg(long, conflicts_with_all = ["file", "lnd", "cln", "litd", "ldk"])]
+        #[arg(long, conflicts_with_all = ["file", "lnd", "cln", "litd", "eclair", "ldk"])]
         template: Option<String>,
     },
     /// List the ready-made networks.
@@ -123,7 +126,7 @@ enum Command {
     ///
     /// The nodes of both have the same keys, so only one of the two can run at a time.
     Duplicate { network: String, name: String },
-    /// Add a node to a network: lnd, cln, litd or ldk-server.
+    /// Add a node to a network: lnd, cln, litd, eclair or ldk-server.
     AddNode {
         network: String,
         #[arg(value_parser = parse_kind)]
@@ -223,7 +226,7 @@ enum Command {
         #[arg(long, short)]
         yes: bool,
     },
-    /// List published versions of an implementation: bitcoind, lnd, cln or litd.
+    /// List published versions of an implementation: bitcoind, lnd, cln, litd or eclair.
     Versions {
         #[arg(value_parser = parse_kind)]
         kind: NodeKind,
@@ -581,6 +584,7 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
             lnd,
             cln,
             litd,
+            eclair,
             ldk,
             file,
             template,
@@ -601,6 +605,7 @@ async fn run(engine: &Engine, command: Command, json: bool) -> anyhow::Result<()
                         (NodeKind::Lnd, lnd),
                         (NodeKind::Cln, cln),
                         (NodeKind::Litd, litd),
+                        (NodeKind::Eclair, eclair),
                         (NodeKind::LdkServer, ldk),
                     ];
                     let spec = engine.draft(&name, &counts)?;
@@ -1319,6 +1324,7 @@ fn kind_label(kind: NodeKind) -> &'static str {
         NodeKind::Lnd => "LND",
         NodeKind::Cln => "Core Lightning",
         NodeKind::LdkServer => "LDK Server",
+        NodeKind::Eclair => "Eclair",
         NodeKind::Litd => "Lightning Terminal",
     }
 }

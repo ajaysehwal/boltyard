@@ -11,6 +11,8 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ContainerSpec {
     pub image: String,
+    /// Runs instead of the image's own entry point.
+    pub entrypoint: Option<Vec<String>>,
     pub cmd: Vec<String>,
     pub env: BTreeMap<String, String>,
     /// Container ports to publish on the host's loopback interface.
@@ -46,6 +48,8 @@ pub trait NodeAccess: Send + Sync {
     fn host_port(&self, container_port: u16) -> Result<u16>;
     /// Runs a command in the container and returns what it printed. Fails if the command does.
     async fn exec(&self, command: &[&str]) -> Result<String>;
+    /// The same access, for a connection that needs it as long as it lasts.
+    fn share(&self) -> Arc<dyn NodeAccess>;
 }
 
 /// Knows how to run one Lightning implementation and how to talk to it.

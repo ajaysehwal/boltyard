@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use boltyard_adapters::{ECLAIR_BITCOIND, ECLAIR_VERSION, is_older};
 use boltyard_core::{Error, NetworkSpec, NodeKind, NodeSpec, Result, validate_name, validate_tag};
 use serde::Deserialize;
 
@@ -153,18 +154,34 @@ const CLN: Implementation = Implementation {
     },
 };
 
+const ECLAIR: Implementation = Implementation {
+    kind: NodeKind::Eclair,
+    label: "Eclair",
+    folder: "eclair",
+    inside: "",
+    prefix: "",
+    oldest: ECLAIR_VERSION,
+    broken: None,
+    place: |path| match path {
+        "node_seed.dat" | "channel_seed.dat" => Some(path.into()),
+        _ if path.starts_with("regtest/") => Some(path.into()),
+        // Logs and settings.
+        _ => None,
+    },
+};
+
 fn implementation(name: &str) -> Option<&'static Implementation> {
     match name {
         "bitcoind" => Some(&BITCOIND),
         "LND" => Some(&LND),
         "c-lightning" => Some(&CLN),
+        "eclair" => Some(&ECLAIR),
         _ => None,
     }
 }
 
 fn unsupported(implementation: &str) -> &str {
     match implementation {
-        "eclair" => "an Eclair node",
         "litd" => "a Lightning Terminal node",
         "tapd" => "a Taproot Assets node",
         "btcd" => "a btcd node",
@@ -229,7 +246,7 @@ fn convert(
         notes.push(note(
             NoteKind::Changed,
             format!(
-                "{name} ran the Docker image {} in Polar. Here it runs the official one of \
+                "{name} ran the Docker image {} in Polar. Here it runs the usual one of \
                  {label} {version}.",
                 node.docker.image
             ),
@@ -291,6 +308,28 @@ pub(crate) fn plan(text: &str) -> Result<Plan> {
         let (spec, files) = convert(node, name, known, &mut notes)?;
         nodes.push(spec);
         data.push(files);
+    }
+
+    let eclair = nodes.iter().filter(|n| n.kind == NodeKind::Eclair);
+    let eclair: Vec<_> = eclair.map(|n| n.name.as_str()).collect();
+    if !eclair.is_empty() {
+        let names = eclair.join(" and ");
+        notes.push(note(
+            NoteKind::Changed,
+            format!(
+                "{names} had on-chain coins in the same wallet as Bitcoin Core in Polar. They stay \
+                 there, and so does what comes back from channels opened in Polar. Each Eclair node \
+                 starts with a new, empty wallet, and keeps its channels."
+            ),
+        ));
+        let old = nodes[0].version.clone().unwrap_or_default();
+        if is_older(&old, ECLAIR_BITCOIND) {
+            notes.push(note(
+                NoteKind::Changed,
+                format!("bitcoind moves from Bitcoin Core {old} to {ECLAIR_BITCOIND}, for Eclair."),
+            ));
+            nodes[0].version = Some(ECLAIR_BITCOIND.into());
+        }
     }
 
     let others = bitcoin.iter().filter(|n| !std::ptr::eq(*n, chain));
@@ -407,9 +446,10 @@ mod tests {
         assert_eq!(
             nodes,
             [
-                ("bitcoind", "30.0"),
+                ("bitcoind", ECLAIR_BITCOIND),
                 ("alice", "v0.20.0-beta"),
-                ("bob", "v25.12.1")
+                ("bob", "v25.12.1"),
+                ("carol", ECLAIR_VERSION)
             ]
         );
         assert_eq!(plan.renamed["bitcoind"], "backend1");
@@ -420,15 +460,26 @@ mod tests {
             [
                 "volumes/bitcoind/backend1",
                 "volumes/lnd/alice",
-                "volumes/c-lightning/bob/lightningd"
+                "volumes/c-lightning/bob/lightningd",
+                "volumes/eclair/carol"
             ]
         );
         let left_out = texts(&plan, NoteKind::LeftOut).join("\n");
-        for name in ["backend2", "carol", "dave", "alice-tap"] {
+        for name in ["backend2", "dave", "alice-tap"] {
             assert!(left_out.contains(name), "{left_out}");
         }
         let changed = texts(&plan, NoteKind::Changed);
-        assert!(changed[0].contains("25.12.1") && changed[1].contains("keep their keys"));
+        let expected = [
+            "25.12.1",
+            "Eclair 0.13.1",
+            "new, empty wallet",
+            "Bitcoin Core 30.0",
+            "keep their keys",
+        ];
+        assert_eq!(changed.len(), expected.len());
+        for (note, part) in changed.iter().zip(expected) {
+            assert!(note.contains(part), "{note}");
+        }
     }
 
     #[test]
@@ -488,6 +539,11 @@ mod tests {
         assert!(place(&LND, "data/graph/regtest/channel.db").is_some());
         assert_eq!(place(&CLN, "regtest/server.pem"), None);
         assert!(place(&CLN, "regtest/hsm_secret").is_some());
+        assert!(place(&ECLAIR, "node_seed.dat").is_some());
+        assert!(place(&ECLAIR, "regtest/eclair.sqlite").is_some());
+        for path in ["eclair.log", "eclair.conf", "boltyard/wallet"] {
+            assert_eq!(place(&ECLAIR, path), None);
+        }
     }
 
     #[test]

@@ -23,6 +23,7 @@
   --lnd: light-dark(#6d4bd1, #a78bfa);
   --cln: light-dark(#0b7a80, #4fc4c9);
   --litd: light-dark(#56720f, #b4cf5a);
+  --eclair: light-dark(#a33a2a, #f08a76);
   --ldk: light-dark(#a8326b, #ee86b7);
 }
 [data-accent="blue"] {
@@ -62,6 +63,7 @@
   --color-lnd: var(--lnd);
   --color-cln: var(--cln);
   --color-litd: var(--litd);
+  --color-eclair: var(--eclair);
   --color-ldk: var(--ldk);
   --color-ok: var(--ok);
   --color-warn: var(--warn);

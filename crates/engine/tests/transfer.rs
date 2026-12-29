@@ -646,9 +646,9 @@ async fn a_network_from_polar_keeps_its_wallets_and_channels() {
             "network": { "id": 1, "name": place.name("Imported"), "status": 3, "path": "",
                 "autoMineMode": 0, "nodes": {
                     "bitcoin": [node("backend1", "bitcoind", "30.0")],
-                    // Boltyard has no Eclair, so this one stays behind and its channel with it.
+                    // Nodes of this kind stay behind, and their channels with them.
                     "lightning": [node("alice", "LND", "0.20.0-beta"),
-                        node("bob", "c-lightning", "25.12"), node("dave", "eclair", "0.13.1")],
+                        node("bob", "c-lightning", "25.12"), node("dave", "litd", "0.16.0-alpha")],
                     "tap": [] } },
             "chart": { "nodes": { "alice": { "position": { "x": 50, "y": 100 } } } }
         });

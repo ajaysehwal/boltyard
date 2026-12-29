@@ -93,6 +93,7 @@ impl Driver for LdkServer {
         cmd.extend(spec.args.iter().cloned());
         Ok(ContainerSpec {
             image: crate::image(spec),
+            entrypoint: None,
             cmd,
             env: spec.env.clone(),
             ports: vec![P2P_PORT, GRPC_PORT],

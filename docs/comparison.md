@@ -28,7 +28,7 @@ Polar is mature and does more. Boltyard focuses on being small, quick and script
 | Bitcoin Core, LND, Core Lightning | Yes | Yes |
 | Lightning Terminal | Yes | Yes |
 | Taproot Assets | In the terminal of a Lightning Terminal node | Yes |
-| Eclair | No | Yes |
+| Eclair | Yes | Yes |
 | LDK Server | Command line | No |
 | Node images | Official, any published tag | Polar's own, a list per release, or custom |
 | Public address for a phone | Built in | No |

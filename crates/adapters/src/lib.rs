@@ -3,6 +3,7 @@
 mod bitcoind;
 mod cln;
 mod connect;
+mod eclair;
 mod http;
 mod ldk_server;
 mod litd;
@@ -16,6 +17,10 @@ use tokio::time::timeout;
 
 pub use bitcoind::Bitcoind;
 pub use connect::docs;
+pub use eclair::{
+    BITCOIND as ECLAIR_BITCOIND, VERSION as ECLAIR_VERSION, check_bitcoind,
+    dockerfile as eclair_dockerfile, is_older,
+};
 pub use litd::{LIT_DIR, holds_sessions, litcli, sub_servers};
 
 /// The driver for a Lightning node kind, or `None` for a node that is not one.
@@ -25,6 +30,7 @@ pub fn driver(kind: NodeKind) -> Option<&'static dyn Driver> {
         NodeKind::Lnd => Some(&lnd::Lnd),
         NodeKind::Cln => Some(&cln::Cln),
         NodeKind::LdkServer => Some(&ldk_server::LdkServer),
+        NodeKind::Eclair => Some(&eclair::Eclair),
         NodeKind::Litd => Some(&litd::Litd),
     }
 }
@@ -60,6 +66,8 @@ pub fn repository(kind: NodeKind) -> &'static str {
         NodeKind::Cln => "elementsproject/lightningd",
         // Built locally from images/ldk-server.
         NodeKind::LdkServer => "boltyard/ldk-server",
+        // Built locally from images/eclair.
+        NodeKind::Eclair => "boltyard/eclair",
         NodeKind::Litd => "lightninglabs/lightning-terminal",
     }
 }
@@ -72,6 +80,7 @@ pub fn default_version(kind: NodeKind) -> &'static str {
         NodeKind::Cln => "v26.12.1",
         // The commit the client dependency is pinned to.
         NodeKind::LdkServer => "e355309",
+        NodeKind::Eclair => eclair::VERSION,
         NodeKind::Litd => "v0.18.0",
     }
 }
@@ -103,6 +112,7 @@ pub fn cli(kind: NodeKind) -> &'static [(&'static str, &'static str)] {
             "--base-url localhost:3536 --tls-cert /data/tls.crt \
              --macaroon $(cat /data/regtest/macaroons/admin.macaroon)",
         )],
+        NodeKind::Eclair => &[("eclair-cli", "-p $(cat /data/boltyard/password)")],
         NodeKind::Litd => &[
             LNCLI,
             ("litcli", "--network=regtest --basedir=/root/.lnd/lit"),
@@ -131,7 +141,7 @@ async fn outcome<T>(
 
 #[cfg(test)]
 mod tests {
-    use std::{future::pending, time::Duration};
+    use std::{future::pending, sync::Arc, time::Duration};
 
     use async_trait::async_trait;
     use boltyard_core::{Error, NodeAccess, NodeContext, NodeKind, NodeSpec, Result, TorAccess};
@@ -161,6 +171,10 @@ mod tests {
         async fn exec(&self, _command: &[&str]) -> Result<String> {
             Ok(r#"{"rune":"rune","runes":[{"rune":"rune"}]}"#.into())
         }
+
+        fn share(&self) -> Arc<dyn NodeAccess> {
+            Arc::new(Self)
+        }
     }
 
     #[tokio::test]
@@ -169,6 +183,7 @@ mod tests {
             NodeKind::Lnd,
             NodeKind::Cln,
             NodeKind::LdkServer,
+            NodeKind::Eclair,
             NodeKind::Litd,
         ] {
             let driver = super::driver(kind).unwrap();
@@ -207,6 +222,7 @@ mod tests {
             NodeKind::Lnd,
             NodeKind::Cln,
             NodeKind::LdkServer,
+            NodeKind::Eclair,
             NodeKind::Litd,
         ] {
             let options = default_options(kind, false);

@@ -51,6 +51,7 @@ into **Pay invoice**.
 | | Create offers | Pay offers |
 | --- | --- | --- |
 | Core Lightning | Yes | Yes |
+| Eclair | Yes | Yes |
 | LND, Lightning Terminal | With options, from LND 0.22 | No |
 
 LND needs these lines in the startup command of a **new** node, before its first start. It does not move the data of

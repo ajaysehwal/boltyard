@@ -8,7 +8,8 @@ import type { PlannedChannel } from "../bindings/PlannedChannel";
 import type { Template } from "../bindings/Template";
 import { templatePositions } from "../graph";
 import { forgetLayout, placeNodes } from "../layout";
-import { useAction, useSnapshots, useSpec, useToast } from "../store";
+import { neededBitcoind } from "../bitcoind";
+import { useAction, useImages, useSnapshots, useSpec, useToast } from "../store";
 import {
   Button,
   Dialog,
@@ -95,9 +96,21 @@ function PlanDialog({
   const names = nodes.map((n) => n.name);
   const update = (index: number, changes: Partial<NodeSpec>) =>
     setNodes((all) => all.map((n, i) => (i === index ? { ...n, ...changes } : n)));
+  const images = useImages();
+  const bitcoind = neededBitcoind(
+    nodes.map((n) => n.kind),
+    nodes,
+    images.data,
+  );
   const add = (kind: NodeKind) =>
     api.draftNode(kind, names).then(
-      (node) => setNodes((all) => [...all, node]),
+      (node) =>
+        setNodes((all) => {
+          // Nothing exists yet that a newer Bitcoin Core could change.
+          const version = neededBitcoind([kind], all, images.data);
+          const chain = all.map((n) => (version && n.kind === "bitcoind" ? { ...n, version } : n));
+          return [...chain, node];
+        }),
       (e) => toast(String(e), true),
     );
   const picked = picking === undefined ? undefined : nodes[picking];
@@ -124,7 +137,7 @@ function PlanDialog({
         leading={onBack && <IconButton icon={ArrowLeft} label="Back" onClick={onBack} />}
         submit="Create network"
         busy={create.pending}
-        disabled={!nodes.length}
+        disabled={!nodes.length || !!bitcoind}
         onClose={onClose}
         onSubmit={submit}
       >
@@ -184,6 +197,11 @@ function PlanDialog({
               </li>
             ))}
           </ul>
+          {bitcoind && (
+            <p role="alert" className="text-danger">
+              Eclair needs Bitcoin Core {bitcoind.split(".")[0]} or newer.
+            </p>
+          )}
         </div>
         <div className="flex gap-2">
           {offered.map((kind) => (
@@ -228,23 +246,35 @@ export function AddNodeDialog({
     enabled: spec.isSuccess,
   });
   const name = renamed ?? draft.data?.name ?? "";
+  const images = useImages();
+  const chain = spec.data?.node.find((n) => n.kind === "bitcoind");
+  const bitcoind = neededBitcoind([kind], spec.data?.node ?? [], images.data);
   const add = useAction(async (node: NodeSpec) => {
+    if (chain && bitcoind) {
+      await api.configureNode(network, { ...chain, version: bitcoind });
+      if (running) await api.startNode(network, chain.name);
+    }
     await api.addNode(network, node);
     if (running) await api.startNode(network, node.name);
   }, `${name} added`);
   return (
     <FormDialog
       title="Add node"
-      submit="Add node"
+      submit={bitcoind ? "Update and add node" : "Add node"}
       busy={add.pending}
-      disabled={!draft.data}
+      disabled={!draft.data || !images.data}
       onClose={onClose}
       onSubmit={() => draft.data && add.run([{ ...draft.data, name }], () => onAdded(name))}
     >
       <Segmented
         label="Implementation"
         options={offered}
-        names={{ lnd: kinds.lnd.label, cln: kinds.cln.label, litd: kinds.litd.label }}
+        names={{
+          lnd: kinds.lnd.label,
+          cln: kinds.cln.label,
+          eclair: kinds.eclair.label,
+          litd: kinds.litd.label,
+        }}
         value={kind}
         onChange={setKind}
       />
@@ -257,6 +287,14 @@ export function AddNodeDialog({
         Uses version {draft.data?.version ?? "…"}.{" "}
         {running ? "It starts right away." : "It starts with the network."}
       </p>
+      {chain && bitcoind && (
+        <p className="rounded-lg border border-warn/40 bg-warn/8 px-3 py-2">
+          Eclair needs a newer Bitcoin Core, so {chain.name} moves from{" "}
+          {chain.version ?? "its version"} to {bitcoind}
+          {running && " and restarts"}. It keeps its blocks and wallets. Going back to the older
+          version may not work.
+        </p>
+      )}
     </FormDialog>
   );
 }
