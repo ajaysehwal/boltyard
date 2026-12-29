@@ -51,7 +51,11 @@ export function PaymentList({ payments, node, shown, onShow }: ListProps) {
           options={filters}
           names={{ failed: `Failed (${failed.length})` }}
           value={filter}
-          onChange={setFilter}
+          onChange={(filter) => {
+            setFilter(filter);
+            // It may not be in the other list, and then nothing could hide its route.
+            onShow(undefined);
+          }}
         />
       )}
       {!listed.length && <p className="text-muted">No failed payments.</p>}

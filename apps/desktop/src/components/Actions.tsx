@@ -48,7 +48,6 @@ interface ActionProps {
   peers: string[];
   /** What the implementation of the node supports. */
   can?: Capabilities | null;
-  /** Called with the payment hash of a paid invoice. */
   /** Called when there is nothing left to do or to show. */
   onDone?: () => void;
 }
