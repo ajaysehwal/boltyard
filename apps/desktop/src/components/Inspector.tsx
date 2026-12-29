@@ -305,6 +305,7 @@ function TorAccess({ network, node }: NodeProps) {
         </div>
       )}
       <Button
+        variant="off"
         busy={turnOff.pending}
         disabled={turnOn.pending}
         onClick={() => turnOff.run([node.name])}

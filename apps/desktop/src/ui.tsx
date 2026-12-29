@@ -78,6 +78,8 @@ export const CashuLogo = ({ className = "size-4" }: { className?: string }) => (
 const variants = {
   primary: "bg-accent text-on-accent hover:brightness-110 disabled:bg-hover disabled:text-muted",
   secondary: "border border-line-strong bg-raised hover:bg-hover",
+  /** Turns something off that can be turned on again, so it is quieter than `danger`. */
+  off: "border border-line-strong bg-raised text-danger hover:bg-hover",
   ghost: "text-muted hover:bg-hover hover:text-text",
   danger: "border border-danger/40 bg-danger/8 text-danger hover:bg-danger/16",
 };

@@ -27,7 +27,11 @@ export function Lndhub({ network, node }: { network: string; node: NodeState }) 
         <p className="text-muted">
           The hub will start with {name}. Turning it off keeps its accounts.
         </p>
-        <Button busy={toggle.pending} onClick={() => toggle.run([network, name, false])}>
+        <Button
+          variant="off"
+          busy={toggle.pending}
+          onClick={() => toggle.run([network, name, false])}
+        >
           Turn off hub
         </Button>
       </Section>
@@ -53,7 +57,11 @@ export function Lndhub({ network, node }: { network: string; node: NodeState }) 
           {node.lndhub ? "Retry hub" : "Enable LNDhub"}
         </Button>
         {node.lndhub && (
-          <Button disabled={toggle.pending} onClick={() => toggle.run([network, name, false])}>
+          <Button
+            variant="off"
+            disabled={toggle.pending}
+            onClick={() => toggle.run([network, name, false])}
+          >
             Turn off hub
           </Button>
         )}
@@ -102,6 +110,7 @@ export function Lndhub({ network, node }: { network: string; node: NodeState }) 
         onChange={(on) => tunnel.run([network, name, on])}
       />
       <Button
+        variant="off"
         busy={toggle.pending}
         disabled={tunnel.pending}
         onClick={() => toggle.run([network, name, false])}
