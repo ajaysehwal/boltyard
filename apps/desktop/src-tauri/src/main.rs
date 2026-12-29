@@ -18,7 +18,8 @@ use boltyard_core::{
 use boltyard_engine::{
     DOWNLOADS, Engine, Exported, ImageSettings, ImportPlan, Imported, LncSession, NetworkState,
     NetworkSummary, NewLncSession, PlannedChannel, Route, SetupProgress, Snapshot, Statistics,
-    Template, Terminal, TerminalInput, Tor, Tunnel, default_home, docs, newer_version,
+    Template, Terminal, TerminalInput, Tor, Tunnel, VersionChange, default_home, docs,
+    newer_version,
 };
 use futures_util::StreamExt;
 use tauri::{
@@ -173,11 +174,19 @@ async fn add_node(
     handle: AppHandle,
     network: String,
     node: NodeSpec,
+    update: bool,
 ) -> CommandResult<()> {
-    app.engine(&handle)
-        .await?
-        .add_node(&network, node)
-        .map_err(message)
+    let engine = app.engine(&handle).await?;
+    match update {
+        true => engine.add_node_and_update(&network, node),
+        false => engine.add_node(&network, node),
+    }
+    .map_err(message)
+}
+
+#[tauri::command]
+fn version_changes(nodes: Vec<NodeSpec>) -> Vec<VersionChange> {
+    boltyard_engine::version_changes(&nodes)
 }
 
 #[tauri::command]
@@ -1200,6 +1209,7 @@ fn main() {
             draft,
             draft_node,
             add_node,
+            version_changes,
             configure_node,
             default_command,
             remove_node,

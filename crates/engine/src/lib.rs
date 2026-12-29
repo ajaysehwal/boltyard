@@ -22,6 +22,7 @@ mod templates;
 mod tor;
 mod tunnel;
 mod updates;
+mod versions;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -32,8 +33,8 @@ use std::{
 
 use async_trait::async_trait;
 use boltyard_adapters::{
-    Bitcoind, ECLAIR_BITCOIND, LIT_DIR, P2P_PORT, check_bitcoind, cli, default_version, driver,
-    eclair_dockerfile, image, is_older, litcli, startup,
+    Bitcoind, LIT_DIR, P2P_PORT, check_bitcoind, check_lnd, cli, default_version, driver,
+    eclair_dockerfile, image, litcli, startup,
 };
 use boltyard_core::{
     Channel, ChannelState, ContainerSpec, Driver, Error, Invoice, LightningNode, NetworkSpec,
@@ -71,6 +72,7 @@ pub use templates::{PlannedChannel, SetupProgress, Template, TemplateNode};
 pub use tor::Tor;
 pub use tunnel::Tunnel;
 pub use updates::{DOWNLOADS, newer_version};
+pub use versions::{VersionChange, version_changes};
 
 /// Coinbase outputs mature after 100 blocks, so this leaves one spendable reward.
 const MATURE_HEIGHT: u32 = 101;
@@ -183,8 +185,11 @@ fn lightning_container(node: &NodeSpec, bitcoind_host: &str) -> Result<Container
     })
 }
 
-/// Fails if Bitcoin Core lacks what one of the nodes needs, or if the image of a node cannot be made.
+/// Fails if a node would not work with Bitcoin Core, or if its image cannot be made.
 fn check_nodes(bitcoind: &NodeSpec, nodes: &[&NodeSpec]) -> Result<()> {
+    for node in nodes {
+        check_lnd(node, bitcoind)?;
+    }
     for node in nodes.iter().filter(|n| n.kind == NodeKind::Eclair) {
         check_bitcoind(bitcoind)?;
         eclair_image(node)?;
@@ -210,26 +215,6 @@ fn eclair_image(node: &NodeSpec) -> Result<Option<(String, &'static str)>> {
         ))
     })?;
     Ok(Some((image(node), dockerfile)))
-}
-
-/// Makes a new network use a Bitcoin Core version that its nodes work with.
-fn fit_bitcoind(spec: &mut NetworkSpec) {
-    if !spec.nodes.iter().any(|n| n.kind == NodeKind::Eclair) {
-        return;
-    }
-    let chain = spec
-        .nodes
-        .iter_mut()
-        .filter(|n| n.kind == NodeKind::Bitcoind);
-    for node in chain.filter(|n| n.image.is_none()) {
-        let version = node.version.as_deref();
-        if is_older(
-            version.unwrap_or(default_version(node.kind)),
-            ECLAIR_BITCOIND,
-        ) {
-            node.version = Some(ECLAIR_BITCOIND.into());
-        }
-    }
 }
 
 /// The port of the API that can be used from outside this computer.
@@ -379,9 +364,10 @@ impl Engine {
             // copy of another network, it could clash with a new node.
             node.volume = None;
         }
-        if spec.bitcoind()?.version.is_none() {
-            fit_bitcoind(&mut spec);
-        }
+        // Versions that somebody chose stay, and are refused below if they do not work.
+        let mut changes = version_changes(&spec.nodes);
+        changes.retain(|c| spec.node(&c.name).is_ok_and(|n| n.version.is_none()));
+        versions::apply(&changes, &mut spec.nodes);
         check_nodes(
             spec.bitcoind()?,
             &spec.lightning_nodes().collect::<Vec<_>>(),
@@ -402,7 +388,7 @@ impl Engine {
         for node in &mut spec.nodes {
             node.version = Some(settings.version(node.kind).into());
         }
-        fit_bitcoind(&mut spec);
+        versions::apply(&version_changes(&spec.nodes), &mut spec.nodes);
         Ok(spec)
     }
 
@@ -420,6 +406,22 @@ impl Engine {
         self.store.update(network, |spec| {
             check_nodes(spec.bitcoind()?, &[&node])?;
             spec.add(node)?;
+            self.memory.forget(network, &name);
+            Ok(())
+        })
+    }
+
+    /// Adds a node, and moves others to versions that work with it, as [`version_changes`] says.
+    /// Changes nothing if that is not enough.
+    pub fn add_node_and_update(&self, network: &str, node: NodeSpec) -> Result<()> {
+        let name = node.name.clone();
+        self.store.update(network, |spec| {
+            spec.add(node)?;
+            versions::apply(&version_changes(&spec.nodes), &mut spec.nodes);
+            check_nodes(
+                spec.bitcoind()?,
+                &spec.lightning_nodes().collect::<Vec<_>>(),
+            )?;
             self.memory.forget(network, &name);
             Ok(())
         })

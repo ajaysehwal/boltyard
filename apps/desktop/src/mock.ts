@@ -929,6 +929,17 @@ mockIPC(
       args: [],
       env: {},
     });
+    if (cmd === "version_changes") {
+      // Only enough of the rule to show the dialog.
+      const { nodes } = args as { nodes: NodeSpec[] };
+      const chain = nodes.find((n) => n.kind === "bitcoind");
+      const old = nodes.some((n) => n.kind === "eclair") && chain?.version?.startsWith("31");
+      if (!chain || !old) return [];
+      const lnd = nodes.filter((n) => n.kind === "lnd" && n.version?.startsWith("v0.20"));
+      return [{ ...chain, to: "32.1" }, ...lnd.map((n) => ({ ...n, to: "v0.22.0-beta" }))].map(
+        ({ name, kind, version, to }) => ({ name, kind, from: version, to }),
+      );
+    }
     if (cmd === "add_node") {
       const { node: added } = args as { node: { name: string; kind: NodeKind } };
       nodes.push(node(added.name, added.kind, 0, 0));
@@ -1038,35 +1049,30 @@ mockIPC(
           repository: "bitcoin/bitcoin",
           version: "31.3",
           default_version: "31.3",
-          bitcoind: null,
         },
         {
           kind: "lnd",
           repository: "lightninglabs/lnd",
           version: "v0.22.0-beta",
           default_version: "v0.22.0-beta",
-          bitcoind: null,
         },
         {
           kind: "cln",
           repository: "elementsproject/lightningd",
           version: "v26.12.1",
           default_version: "v26.12.1",
-          bitcoind: null,
         },
         {
           kind: "litd",
           repository: "lightninglabs/lightning-terminal",
           version: "v0.18.0",
           default_version: "v0.18.0",
-          bitcoind: null,
         },
         {
           kind: "eclair",
           repository: "boltyard/eclair",
           version: "0.14.10",
           default_version: "0.14.10",
-          bitcoind: "32.1",
         },
       ];
     if (cmd === "available_versions")

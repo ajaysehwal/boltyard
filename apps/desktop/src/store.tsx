@@ -17,6 +17,7 @@ import {
 } from "react";
 import { api, onEvent } from "./api";
 import type { NetworkState } from "./bindings/NetworkState";
+import type { NodeSpec } from "./bindings/NodeSpec";
 import type { NodeState } from "./bindings/NodeState";
 import type { NodeKind } from "./bindings/NodeKind";
 import type { PlannedChannel } from "./bindings/PlannedChannel";
@@ -116,6 +117,14 @@ export const useDefaultCommand = (kind: NodeKind) =>
 
 export const useSpec = (network: string) =>
   useQuery({ queryKey: ["spec", network], queryFn: () => api.spec(network) });
+
+/** What has to change so that these nodes work in one network. */
+export const useVersionChanges = (nodes: NodeSpec[]) =>
+  useQuery({
+    queryKey: ["versions", nodes.map((n) => [n.name, n.kind, n.version, n.image])],
+    queryFn: () => api.versionChanges(nodes),
+    enabled: nodes.length > 0,
+  });
 
 /** Asks again when a port of the node has moved. */
 export const useConnectInfo = (network: string, { name, ports }: NodeState) =>

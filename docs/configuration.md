@@ -81,9 +81,12 @@ itself the first time an Eclair node starts, which downloads about 200 MB. The
 [Dockerfile](../images/eclair/Dockerfile) checks the release against a fixed checksum.
 
 - Eclair needs Bitcoin Core 32 or newer. New networks with an Eclair node use 32.1. In one that has an older version,
-  the app asks to update it when you add an Eclair node. On the command line:
+  the app asks to update it when you add an Eclair node.
+- LND before 0.21 and Lightning Terminal before 0.17 do not start with Bitcoin Core 32, so the app updates those
+  nodes along with it. On the command line, update them first:
 
   ```bash
+  boltyard set-version demo alice v0.22.0-beta   # only if it is older than 0.21
   boltyard set-version demo bitcoind 32.1
   boltyard add-node demo eclair
   ```

@@ -8,8 +8,7 @@ import type { PlannedChannel } from "../bindings/PlannedChannel";
 import type { Template } from "../bindings/Template";
 import { templatePositions } from "../graph";
 import { forgetLayout, placeNodes } from "../layout";
-import { neededBitcoind } from "../bitcoind";
-import { useAction, useImages, useSnapshots, useSpec, useToast } from "../store";
+import { useAction, useSnapshots, useSpec, useToast, useVersionChanges } from "../store";
 import {
   Button,
   Dialog,
@@ -96,23 +95,20 @@ function PlanDialog({
   const names = nodes.map((n) => n.name);
   const update = (index: number, changes: Partial<NodeSpec>) =>
     setNodes((all) => all.map((n, i) => (i === index ? { ...n, ...changes } : n)));
-  const images = useImages();
-  const bitcoind = neededBitcoind(
-    nodes.map((n) => n.kind),
-    nodes,
-    images.data,
-  );
-  const add = (kind: NodeKind) =>
-    api.draftNode(kind, names).then(
-      (node) =>
-        setNodes((all) => {
-          // Nothing exists yet that a newer Bitcoin Core could change.
-          const version = neededBitcoind([kind], all, images.data);
-          const chain = all.map((n) => (version && n.kind === "bitcoind" ? { ...n, version } : n));
-          return [...chain, node];
-        }),
-      (e) => toast(String(e), true),
-    );
+  const clashes = useVersionChanges(nodes).data ?? [];
+  const add = async (kind: NodeKind) => {
+    try {
+      const node = await api.draftNode(kind, names);
+      // Nothing exists yet that another version could change.
+      const changes = await api.versionChanges([...nodes, node]);
+      const versions = new Map(changes.map((c) => [c.name, c.to]));
+      setNodes((all) =>
+        [...all, node].map((n) => ({ ...n, version: versions.get(n.name) ?? n.version })),
+      );
+    } catch (e) {
+      toast(String(e), true);
+    }
+  };
   const picked = picking === undefined ? undefined : nodes[picking];
 
   const renamed = new Map(nodes.flatMap((n) => (n.origin ? [[n.origin, n.name] as const] : [])));
@@ -137,7 +133,7 @@ function PlanDialog({
         leading={onBack && <IconButton icon={ArrowLeft} label="Back" onClick={onBack} />}
         submit="Create network"
         busy={create.pending}
-        disabled={!nodes.length || !!bitcoind}
+        disabled={!nodes.length || clashes.length > 0}
         onClose={onClose}
         onSubmit={submit}
       >
@@ -197,11 +193,11 @@ function PlanDialog({
               </li>
             ))}
           </ul>
-          {bitcoind && (
-            <p role="alert" className="text-danger">
-              Eclair needs Bitcoin Core {bitcoind.split(".")[0]} or newer.
+          {clashes.map((c) => (
+            <p key={c.name} role="alert" className="text-danger">
+              {c.name} has to run {c.to} or newer to work with the other nodes.
             </p>
-          )}
+          ))}
         </div>
         <div className="flex gap-2">
           {offered.map((kind) => (
@@ -246,23 +242,21 @@ export function AddNodeDialog({
     enabled: spec.isSuccess,
   });
   const name = renamed ?? draft.data?.name ?? "";
-  const images = useImages();
-  const chain = spec.data?.node.find((n) => n.kind === "bitcoind");
-  const bitcoind = neededBitcoind([kind], spec.data?.node ?? [], images.data);
+  const changes = useVersionChanges(
+    spec.data && draft.data ? [...spec.data.node, draft.data] : [],
+  ).data;
+  const updates = !!changes?.length;
   const add = useAction(async (node: NodeSpec) => {
-    if (chain && bitcoind) {
-      await api.configureNode(network, { ...chain, version: bitcoind });
-      if (running) await api.startNode(network, chain.name);
-    }
-    await api.addNode(network, node);
+    await api.addNode(network, node, updates);
+    // Also starts the nodes again that run another version now.
     if (running) await api.startNode(network, node.name);
   }, `${name} added`);
   return (
     <FormDialog
       title="Add node"
-      submit={bitcoind ? "Update and add node" : "Add node"}
+      submit={updates ? "Update and add node" : "Add node"}
       busy={add.pending}
-      disabled={!draft.data || !images.data}
+      disabled={!draft.data || !changes}
       onClose={onClose}
       onSubmit={() => draft.data && add.run([{ ...draft.data, name }], () => onAdded(name))}
     >
@@ -287,13 +281,21 @@ export function AddNodeDialog({
         Uses version {draft.data?.version ?? "…"}.{" "}
         {running ? "It starts right away." : "It starts with the network."}
       </p>
-      {chain && bitcoind && (
-        <p className="rounded-lg border border-warn/40 bg-warn/8 px-3 py-2">
-          Eclair needs a newer Bitcoin Core, so {chain.name} moves from{" "}
-          {chain.version ?? "its version"} to {bitcoind}
-          {running && " and restarts"}. It keeps its blocks and wallets. Going back to the older
-          version may not work.
-        </p>
+      {updates && (
+        <div className="flex flex-col gap-1 rounded-lg border border-warn/40 bg-warn/8 px-3 py-2">
+          <p>To work together, these nodes need newer versions:</p>
+          <ul className="list-disc pl-5">
+            {changes.map((c) => (
+              <li key={c.name}>
+                <span className="font-medium">{c.name}</span> moves from {c.from} to {c.to}
+              </li>
+            ))}
+          </ul>
+          <p>
+            {running && "The network restarts. "}Blocks, wallets and channels are kept, but going
+            back to the older versions may not work.
+          </p>
+        </div>
       )}
     </FormDialog>
   );

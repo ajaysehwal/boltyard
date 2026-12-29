@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use boltyard_adapters::{ECLAIR_BITCOIND, ECLAIR_VERSION, is_older};
+use boltyard_adapters::ECLAIR_VERSION;
 use boltyard_core::{Error, NetworkSpec, NodeKind, NodeSpec, Result, validate_name, validate_tag};
 use serde::Deserialize;
 
@@ -16,6 +16,7 @@ use crate::{
     export::next_free,
     import::{ImportNote, ImportSource, NodeData, NoteKind, Plan, note},
     memory::Nodes,
+    versions::{self, VersionChange, version_changes},
 };
 
 pub(crate) const DESCRIPTION: &str = "export.json";
@@ -322,14 +323,26 @@ pub(crate) fn plan(text: &str) -> Result<Plan> {
                  starts with a new, empty wallet, and keeps its channels."
             ),
         ));
-        let old = nodes[0].version.clone().unwrap_or_default();
-        if is_older(&old, ECLAIR_BITCOIND) {
-            notes.push(note(
-                NoteKind::Changed,
-                format!("bitcoind moves from Bitcoin Core {old} to {ECLAIR_BITCOIND}, for Eclair."),
-            ));
-            nodes[0].version = Some(ECLAIR_BITCOIND.into());
-        }
+    }
+    let changes = version_changes(&nodes);
+    versions::apply(&changes, &mut nodes);
+    for VersionChange {
+        name,
+        kind,
+        from,
+        to,
+    } in changes
+    {
+        let text = match kind {
+            NodeKind::Bitcoind => {
+                format!("{name} moves from Bitcoin Core {from} to {to}, for Eclair.")
+            }
+            _ => format!(
+                "{name} moves from LND {from} to {to}, because older versions do not start with \
+                 this Bitcoin Core."
+            ),
+        };
+        notes.push(note(NoteKind::Changed, text));
     }
 
     let others = bitcoin.iter().filter(|n| !std::ptr::eq(*n, chain));
@@ -393,6 +406,7 @@ pub(crate) fn plan(text: &str) -> Result<Plan> {
 
 #[cfg(test)]
 mod tests {
+    use boltyard_adapters::{ECLAIR_BITCOIND, default_version};
     use serde_json::{Value, json};
 
     use super::*;
@@ -447,7 +461,7 @@ mod tests {
             nodes,
             [
                 ("bitcoind", ECLAIR_BITCOIND),
-                ("alice", "v0.20.0-beta"),
+                ("alice", default_version(NodeKind::Lnd)),
                 ("bob", "v25.12.1"),
                 ("carol", ECLAIR_VERSION)
             ]
@@ -474,6 +488,7 @@ mod tests {
             "Eclair 0.13.1",
             "new, empty wallet",
             "Bitcoin Core 30.0",
+            "alice moves from LND v0.20.0-beta",
             "keep their keys",
         ];
         assert_eq!(changed.len(), expected.len());

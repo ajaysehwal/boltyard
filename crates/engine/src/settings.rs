@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use boltyard_adapters::{ECLAIR_BITCOIND, default_version, repository};
+use boltyard_adapters::{default_version, repository};
 use boltyard_core::{Error, NodeKind, Result, validate_tag};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -36,9 +36,6 @@ pub struct ImageSettings {
     /// The version new networks use.
     pub version: String,
     pub default_version: String,
-    /// The Bitcoin Core version for networks with such a node, if it does not work with an older
-    /// major version.
-    pub bitcoind: Option<String>,
 }
 
 impl Settings {
@@ -55,7 +52,6 @@ impl Settings {
                 repository: repository(kind).into(),
                 version: self.version(kind).into(),
                 default_version: default_version(kind).into(),
-                bitcoind: (kind == NodeKind::Eclair).then(|| ECLAIR_BITCOIND.into()),
             })
             .into()
     }
