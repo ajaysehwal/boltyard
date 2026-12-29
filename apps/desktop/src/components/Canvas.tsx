@@ -16,6 +16,7 @@ import {
   ReactFlow,
   type ReactFlowInstance,
   useNodesState,
+  ViewportPortal,
 } from "@xyflow/react";
 import { Globe, LayoutGrid, Tag, X } from "lucide-react";
 import {
@@ -65,7 +66,16 @@ import { useStored } from "../store";
 import { KindMark, StatusDot, sats, short } from "../ui";
 import { TorIcon } from "./TorIcon";
 
-type NodeCardType = Node<{ state: NodeState; card: Card; faded: boolean }, "card">;
+type NodeCardType = Node<
+  {
+    state: NodeState;
+    card: Card;
+    faded: boolean;
+    /** The Bitcoin Core node that this one needs, while that does not run. */
+    waiting?: string;
+  },
+  "card"
+>;
 type ChannelEdgeType = Edge<
   {
     link: Link;
@@ -126,7 +136,8 @@ const colors = {
   closing: "var(--muted)",
 } satisfies Record<ChannelState, string>;
 
-const NodeCard = memo(({ data: { state, card, faded }, selected }: NodeProps<NodeCardType>) => {
+const NodeCard = memo(({ data, selected }: NodeProps<NodeCardType>) => {
+  const { state, card, faded, waiting } = data;
   const { name, kind, status } = state;
   const lightning = kind !== "bitcoind";
   return (
@@ -149,14 +160,18 @@ const NodeCard = memo(({ data: { state, card, faded }, selected }: NodeProps<Nod
         )}
         <KindMark kind={kind} />
       </div>
-      <dl className="grid grid-cols-[auto_1fr] gap-y-0.5 border-t border-line px-4 py-2.5 tabular-nums">
-        <dt className="text-muted">{lightning ? "Lightning" : "Height"}</dt>
-        <dd className="text-right">
-          {lightning ? sats(state.balance.lightning_sat) : (state.block_height ?? "–")}
-        </dd>
-        <dt className="text-muted">On-chain</dt>
-        <dd className="text-right">{sats(state.balance.onchain_sat)}</dd>
-      </dl>
+      {waiting ? (
+        <p className="truncate border-t border-line px-4 py-2.5 text-warn">Waiting for {waiting}</p>
+      ) : (
+        <dl className="grid grid-cols-[auto_1fr] gap-y-0.5 border-t border-line px-4 py-2.5 tabular-nums">
+          <dt className="text-muted">{lightning ? "Lightning" : "Height"}</dt>
+          <dd className="text-right">
+            {lightning ? sats(state.balance.lightning_sat) : (state.block_height ?? "–")}
+          </dd>
+          <dt className="text-muted">On-chain</dt>
+          <dd className="text-right">{sats(state.balance.onchain_sat)}</dd>
+        </dl>
+      )}
       {status === "running" &&
         lightning &&
         sides.map((side) => (
@@ -366,6 +381,43 @@ const ChannelEdge = memo(
   },
 );
 
+/** Which nodes use Bitcoin Core: all of them. The lines run behind the cards, between their middles. */
+function BitcoinLines({ nodes, from }: { nodes: NodeCardType[]; from: NodeCardType }) {
+  const middle = ({ position, data }: NodeCardType) => ({
+    x: position.x + CARD.width / 2,
+    y: position.y + data.card.height / 2,
+  });
+  const start = middle(from);
+  return (
+    <ViewportPortal>
+      <svg
+        aria-hidden
+        className="bitcoin-lines pointer-events-none absolute top-0 left-0 overflow-visible"
+        width={1}
+        height={1}
+      >
+        {nodes.map((node) => {
+          if (node.id === from.id) return null;
+          const end = middle(node);
+          const half = (start.y + end.y) / 2;
+          return (
+            <path
+              key={node.id}
+              d={`M${start.x},${start.y} C${start.x},${half} ${end.x},${half} ${end.x},${end.y}`}
+              fill="none"
+              stroke="var(--muted)"
+              strokeWidth={1.5}
+              strokeDasharray="4 6"
+              strokeLinecap="round"
+              opacity={node.data.state.status === "stopped" ? 0.35 : 0.8}
+            />
+          );
+        })}
+      </svg>
+    </ViewportPortal>
+  );
+}
+
 /** Follows the pointer while a channel is dragged, and lands on the free port it is near. */
 function NewChannel({
   fromX,
@@ -486,6 +538,7 @@ export function Canvas({
   const flow = useRef<ReactFlowInstance<NodeCardType, ChannelEdgeType>>(null);
   const [nodes, setNodes, onNodesChange] = useNodesState<NodeCardType>([]);
   const [connecting, setConnecting] = useState(false);
+  const [hovered, setHovered] = useState<string>();
   const spots = useSpots(nodes);
   const frameRef = useRef<HTMLDivElement>(null);
 
@@ -541,6 +594,8 @@ export function Canvas({
 
   useEffect(() => {
     const onWay = route && touched(route);
+    const bitcoind = network.nodes.find((n) => n.kind === "bitcoind");
+    const missing = bitcoind?.status === "running" ? undefined : bitcoind?.name;
     setNodes((current) => {
       const previous = new Map(current.map((n) => [n.id, n]));
       const placed = new Map(
@@ -561,10 +616,15 @@ export function Canvas({
         const fresh = drawing.cards[state.name] ?? emptyCard;
         // The same objects as before if nothing changed, so that the card is not drawn again.
         const card = known && same(known.data.card, fresh) ? known.data.card : fresh;
+        const waiting =
+          state.kind !== "bitcoind" && state.status !== "stopped" ? missing : undefined;
         const data =
-          known?.data.state === state && known.data.card === card && known.data.faded === faded
+          known?.data.state === state &&
+          known.data.card === card &&
+          known.data.faded === faded &&
+          known.data.waiting === waiting
             ? known.data
-            : { state, card, faded };
+            : { state, card, faded, waiting };
         return {
           ...known,
           id: state.name,
@@ -649,6 +709,7 @@ export function Canvas({
   }, [picked]);
 
   const events = useMemo(() => ({ onSelect, onMenu }), [onSelect, onMenu]);
+  const bitcoind = nodes.find((n) => n.data.state.kind === "bitcoind");
   const ready = network.nodes.filter((n) => n.kind !== "bitcoind" && n.status === "running");
 
   return (
@@ -683,6 +744,8 @@ export function Canvas({
             .flatMap((c) => (c.position && !c.dragging ? [[c.id, c.position] as const] : []));
           if (moved.length) setLayout((all) => ({ ...all, ...Object.fromEntries(moved) }));
         }}
+        onNodeMouseEnter={(_, node) => setHovered(node.id)}
+        onNodeMouseLeave={() => setHovered(undefined)}
         onNodeClick={(_, node) => onSelect({ type: "node", id: node.id })}
         onEdgeClick={(_, edge) =>
           edge.data?.link.opening || onSelect({ type: "channel", id: edge.id })
@@ -709,6 +772,9 @@ export function Canvas({
         onlyRenderVisibleElements
       >
         {grid && <Background gap={24} size={1.5} />}
+        {bitcoind && !route && (bitcoind.selected || bitcoind.id === hovered) && (
+          <BitcoinLines nodes={nodes} from={bitcoind} />
+        )}
         <Controls showInteractive={false} orientation="horizontal">
           <ControlButton title="Arrange nodes" aria-label="Arrange nodes" onClick={tidy}>
             <LayoutGrid style={{ fill: "none" }} />
