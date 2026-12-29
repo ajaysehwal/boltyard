@@ -180,6 +180,42 @@ export function flow(route: Route, { from, channel }: Link): Flow | undefined {
   };
 }
 
+export type Balances = Pick<Channel, "local_msat" | "remote_msat">;
+
+export interface Move {
+  /** Whether money went from the node that opened the channel to the other one. */
+  forward: boolean;
+  /** How many channels it went through before this one. */
+  step: number;
+}
+
+/**
+ * The channels that payments went through since these balances, by their ID. Only counts once both
+ * sides have changed, so a payment that is on hold has not moved yet, and neither has a changed fee.
+ */
+export function moves(links: Link[], before: ReadonlyMap<string, Balances>): Map<string, Move> {
+  const moved = links.flatMap(({ id, from, to, channel }) => {
+    const known = before.get(id);
+    if (!known || channel.state !== "active") return [];
+    const local = channel.local_msat - known.local_msat;
+    const remote = channel.remote_msat - known.remote_msat;
+    if (local * remote >= 0) return [];
+    const forward = remote > 0;
+    return [{ id, forward, source: forward ? from : to, target: forward ? to : from }];
+  });
+  // Follows the money from the nodes that only paid.
+  const reached = new Set(moved.map((m) => m.target));
+  const steps = new Map<string, number>(
+    moved.flatMap((m) => (reached.has(m.source) ? [] : [[m.source, 0] as const])),
+  );
+  for (const [node, step] of steps)
+    for (const m of moved)
+      if (m.source === node && !steps.has(m.target)) steps.set(m.target, step + 1);
+  return new Map(
+    moved.map(({ id, forward, source }) => [id, { forward, step: steps.get(source) ?? 0 }]),
+  );
+}
+
 export type Side = "left" | "right";
 
 /** The sides of the two cards that a channel is attached to. */

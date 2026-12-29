@@ -11,6 +11,7 @@ import {
   curve,
   defaultPosition,
   draw,
+  moves,
   flow,
   freePosition,
   links,
@@ -19,6 +20,7 @@ import {
   templatePositions,
   withClosing,
   withOpening,
+  type Link,
 } from "./graph";
 
 const channel = (id: string, peer: string, opened_by_us: boolean): Channel => ({
@@ -58,6 +60,8 @@ const node = (name: string, channels: Channel[]): NodeState => ({
   channels,
 });
 
+const balances = (local_msat: number, remote_msat: number) => ({ local_msat, remote_msat });
+
 test("each channel is listed once, from its opener", () => {
   const network: NetworkState = {
     name: "n",
@@ -87,6 +91,39 @@ test("channels to nodes outside the network are skipped", () => {
       nodes: [node("a", [channel("1", "pk-x", true)])],
     }),
   ).toEqual([]);
+});
+
+test("payments are noticed by the balances they move, in the order they went", () => {
+  const link = (id: string, from: string, to: string, local: number, remote: number): Link => ({
+    id,
+    from,
+    to,
+    index: 0,
+    channel: { ...channel(id, `pk-${to}`, true), local_msat: local, remote_msat: remote },
+  });
+  const before = new Map(["ab", "cb", "cd", "ad"].map((id) => [id, balances(500, 500)]));
+  // From a through b and c to d. The channel in the middle was opened by the receiving side.
+  const paid = [
+    link("ab", "a", "b", 398, 602),
+    link("cb", "c", "b", 601, 399),
+    link("cd", "c", "d", 400, 600),
+    link("ad", "a", "d", 500, 500),
+  ];
+  expect([...moves(paid, before)]).toEqual([
+    ["ab", { forward: true, step: 0 }],
+    ["cb", { forward: false, step: 1 }],
+    ["cd", { forward: true, step: 2 }],
+  ]);
+  // Around in a circle there is no first one.
+  const circle = [link("ab", "a", "b", 400, 600), link("cb", "b", "a", 400, 600)];
+  expect([...moves(circle, before).values()].map((m) => m.step)).toEqual([0, 0]);
+
+  const none = (l: Link) => expect(moves([l], before).size).toBe(0);
+  none(link("ab", "a", "b", 400, 500)); // On hold.
+  none(link("ab", "a", "b", 510, 500)); // Another fee for closing it.
+  none(link("new", "a", "b", 400, 600));
+  const closing = link("ab", "a", "b", 0, 1000);
+  none({ ...closing, channel: { ...closing.channel, state: "closing" } });
 });
 
 test("a payment flows through its own channels only, in its own direction", () => {

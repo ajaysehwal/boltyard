@@ -712,6 +712,19 @@ function payOnce({ min_sat, max_sat, from, to }: AutoPay) {
   tally = { ...tally, paid: tally.paid + 1, last: { ...names, outcome: "paid", reason: null } };
 }
 
+/** Pays from alice through carol to bob, which moves the balances on the way. */
+function paySample() {
+  const paid = payments.find((p) => !p.failure)!;
+  for (const { from, channel: id, amount_msat } of paid.paths.flat())
+    for (const { name, channels } of nodes)
+      for (const channel of channels.filter((c) => c.short_id === id)) {
+        const way = name === from ? 1 : -1;
+        channel.local_msat -= way * amount_msat;
+        channel.remote_msat += way * amount_msat;
+      }
+  return { ...paid, held: false };
+}
+
 /** When the onion address starts to work, a few seconds after turning Tor on. */
 let published = 0;
 
@@ -834,7 +847,7 @@ mockIPC(
     if (cmd === "remove_snapshot")
       snapshots = snapshots.filter((s) => s.name !== (args as { name: string }).name);
     if (cmd === "payments") return payments;
-    if (cmd === "pay_invoice") return { ...payments.find((p) => !p.failure), held: false };
+    if (cmd === "pay_invoice") return paySample();
     if (cmd === "create_offer") {
       const { sats, memo } = args as { sats: number | null; memo: string };
       const bolt12 = `lno1${random(`offer-${sats}`, "qpzry9x8gf2tvdw0s3jn54khce6mua7l", 420)}`;

@@ -33,7 +33,6 @@ import type { ImportPlan } from "./bindings/ImportPlan";
 import type { NetworkSummary } from "./bindings/NetworkSummary";
 import type { NodeKind } from "./bindings/NodeKind";
 import type { NodeState } from "./bindings/NodeState";
-import type { Route } from "./bindings/Route";
 import {
   ActionDialog,
   type ActionName,
@@ -63,7 +62,6 @@ import { LncDialog } from "./components/Lnc";
 import { Menu, type MenuItem } from "./components/Menu";
 import { NodeTray } from "./components/NodeTray";
 import { type Action, Palette } from "./components/Palette";
-import { RouteBar } from "./components/Payments";
 import { Quitting } from "./components/Quitting";
 import { Settings } from "./components/Settings";
 import { SnapshotsDialog, type SnapshotsView } from "./components/Snapshots";
@@ -420,7 +418,7 @@ function Workspace({
   const [dock, setDock] = useState<{ tabs: DockTab[]; active?: DockTab }>({ tabs: [] });
   // Kept across nodes, so comparing one tab between several nodes takes one click each.
   const [tab, setTab] = useStored<InspectorTab>("inspector", "info");
-  /** The payment whose route the canvas shows. */
+  /** The hash of the payment that is picked in the list. */
   const [shown, setShown] = useState<string>();
   const [menu, setMenu] = useState<{ target: Selection; at: Position }>();
   const openMenu = useCallback((target: Selection, at: Position) => setMenu({ target, at }), []);
@@ -454,6 +452,7 @@ function Workspace({
   const [paying, setPaying] = useState(false);
   const select = useCallback((target?: Selection) => {
     setSelection(target);
+    setShown(undefined);
     if (target) setPaying(false);
   }, []);
 
@@ -497,12 +496,17 @@ function Workspace({
   const allLinks = network ? withClosing(links(network), closing) : [];
   const link =
     selection?.type === "channel" ? allLinks.find((l) => l.id === selection.id) : undefined;
-  const { data: payments } = usePayments(
-    name,
-    running && (!!shown || !!link || (!!node && tab === "payments")),
-  );
-  const route = running ? payments?.find((p) => p.payment_hash === shown) : undefined;
-  const routes = { payments, route, onRoute: (r?: Route) => setShown(r?.payment_hash) };
+  const payers = nodes.filter((n) => n.kind !== "bitcoind").map((n) => n.name);
+  const canAutoPay = running && payers.length > 1;
+  const showPaying = paying && canAutoPay;
+  /** Whether the panel lists payments. The route of the picked one goes away with the list. */
+  const listing =
+    !showPaying &&
+    running &&
+    (!!link || (node?.status === "running" && node.kind !== "bitcoind" && tab === "payments"));
+  const { data: payments } = usePayments(name, listing);
+  const route = listing ? payments?.find((p) => p.payment_hash === shown) : undefined;
+  const list = { payments, shown, onShow: setShown };
   const height = nodes.find((n) => n.kind === "bitcoind")?.block_height;
   const openDock = (type: DockTab["type"], node: string) => {
     const tab = { type, node };
@@ -668,9 +672,6 @@ function Workspace({
         : [],
     ];
   };
-  const payers = nodes.filter((n) => n.kind !== "bitcoind").map((n) => n.name);
-  const canAutoPay = running && payers.length > 1;
-  const showPaying = paying && canAutoPay;
   const nodeNames = nodes.map((n) => n.name).join(" ");
 
   useEffect(() => {
@@ -897,7 +898,6 @@ function Workspace({
           className={`relative min-w-0 flex-1 ${hovered ? "after:pointer-events-none after:absolute after:inset-0 after:z-10 after:border-2 after:border-accent after:bg-accent/5" : ""}`}
         >
           {changing === "building" && <SetupBar network={name} />}
-          {route && <RouteBar route={route} onClose={() => setShown(undefined)} />}
           {network && (
             <Canvas
               key={layouts}
@@ -946,8 +946,7 @@ function Workspace({
                 onTab={setTab}
                 links={allLinks.filter((l) => l.from === node.name || l.to === node.name)}
                 onChannel={(id) => select({ type: "channel", id })}
-                onPaid={setShown}
-                {...routes}
+                {...list}
                 onDock={openDock}
                 onClose={() => setSelection(undefined)}
               />
@@ -958,7 +957,7 @@ function Workspace({
                 payable={canPay(link)}
                 closable={canClose(link)}
                 onAct={(type) => setChannelDialog({ type, link })}
-                {...routes}
+                {...list}
                 onClose={() => setSelection(undefined)}
               />
             )}
@@ -988,7 +987,6 @@ function Workspace({
         <PayPeerDialog
           network={name}
           link={channelDialog.link}
-          onPaid={setShown}
           onClose={() => setChannelDialog(undefined)}
         />
       )}
@@ -1057,7 +1055,6 @@ function Workspace({
             node={dialog.node}
             peers={peersOf(dialog.node)}
             can={nodes.find((n) => n.name === dialog.node)?.capabilities}
-            onPaid={setShown}
             onClose={() => setDialog(undefined)}
           />
         )

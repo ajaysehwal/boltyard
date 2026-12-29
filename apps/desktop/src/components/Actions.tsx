@@ -49,7 +49,6 @@ interface ActionProps {
   /** What the implementation of the node supports. */
   can?: Capabilities | null;
   /** Called with the payment hash of a paid invoice. */
-  onPaid?: (hash: string) => void;
   /** Called when there is nothing left to do or to show. */
   onDone?: () => void;
 }
@@ -106,7 +105,7 @@ const payRequest = (network: string, node: string, request: string, amount: numb
 
 const isOffer = (request: string) => /^lno1/i.test(request);
 
-function Pay({ network, node, can, onPaid, onDone }: ActionProps) {
+function Pay({ network, node, can, onDone }: ActionProps) {
   const [{ invoiceSat }] = usePreferences();
   const [text, setText] = useState("");
   const [amount, setAmount] = useState(invoiceSat);
@@ -126,10 +125,7 @@ function Pay({ network, node, can, onPaid, onDone }: ActionProps) {
       busy={pay.pending}
       disabled={!request || (offered && !offer)}
       onSubmit={() =>
-        pay.run(
-          [network, node, request, open ? amount : null],
-          (p) => (setText(""), p.held || onPaid?.(p.payment_hash), onDone?.()),
-        )
+        pay.run([network, node, request, open ? amount : null], () => (setText(""), onDone?.()))
       }
     >
       <Field
@@ -140,7 +136,7 @@ function Pay({ network, node, can, onPaid, onDone }: ActionProps) {
       />
       {refused && (
         <p role="status" className="text-warn">
-          This is a BOLT 12 offer, which {node} cannot pay. Core Lightning nodes can.
+          This is a BOLT 12 offer, which {node} cannot pay. Core Lightning and Eclair nodes can.
         </p>
       )}
       {offered && error && (
