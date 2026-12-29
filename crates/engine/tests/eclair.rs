@@ -170,6 +170,51 @@ async fn an_older_bitcoin_core_is_named_before_anything_starts() {
     .await;
 }
 
+/// LND 0.20 does not start with the Bitcoin Core that Eclair needs.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker"]
+async fn nodes_that_would_stop_are_updated_with_bitcoin_core() {
+    let nodes = [(NodeKind::Lnd, 1)];
+    with_network("eclair-lnd", &nodes, async |engine, network, _| {
+        let versions = || -> Result<Vec<_>> {
+            let nodes = engine.spec(network)?.nodes.into_iter();
+            Ok(nodes.map(|n| n.version.unwrap()).collect())
+        };
+        let old = ["31.3", "v0.20.0-beta"];
+        engine.set_node_version(network, "bitcoind", old[0])?;
+        engine.set_node_version(network, "alice", old[1])?;
+        engine.up(network).await?;
+        engine.fund(network, "alice", FUNDS).await?;
+        let refused = engine.set_node_version(network, "bitcoind", "32.1");
+        assert!(refused.unwrap_err().to_string().contains("alice"));
+
+        // A startup command from before Boltyard had Eclair. Nothing changes if one node cannot follow.
+        let eclair = engine.draft_node(NodeKind::Eclair, &["alice".into()])?;
+        let mut chain = engine.spec(network)?.node("bitcoind")?.clone();
+        let command = engine.default_command(NodeKind::Bitcoind);
+        let lines = command.lines().filter(|l| !l.contains("hashblock"));
+        chain.command = Some(lines.collect::<Vec<_>>().join("\n"));
+        engine.configure_node(network, chain.clone())?;
+        let refused = engine.add_node_and_update(network, eclair.clone());
+        assert!(refused.unwrap_err().to_string().contains("hashblock"));
+        assert_eq!(versions()?, old);
+
+        chain.command = None;
+        engine.configure_node(network, chain)?;
+        assert!(engine.add_node(network, eclair.clone()).is_err());
+        assert_eq!(versions()?, old);
+        engine.add_node_and_update(network, eclair.clone())?;
+        // Brings the others along, because Bitcoin Core restarts.
+        engine.start_node(network, &eclair.name).await?;
+        assert_eq!(onchain(&engine.state(network).await?, "alice"), FUNDS);
+        engine
+            .open_channel(network, "alice", &eclair.name, CAPACITY)
+            .await?;
+        Ok(())
+    })
+    .await;
+}
+
 fn docker(args: &[&str]) {
     let done = Command::new("docker").args(args).output().unwrap();
     assert!(done.status.success(), "{args:?}: {done:?}");

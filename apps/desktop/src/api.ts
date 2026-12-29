@@ -27,6 +27,7 @@ import type { Statistics } from "./bindings/Statistics";
 import type { Template } from "./bindings/Template";
 import type { Tor } from "./bindings/Tor";
 import type { Tunnel } from "./bindings/Tunnel";
+import type { VersionChange } from "./bindings/VersionChange";
 
 /** The only place that talks to the Rust side. */
 export const api = {
@@ -51,7 +52,11 @@ export const api = {
   },
   draftNode: (kind: NodeKind, taken: string[]) => invoke<NodeSpec>("draft_node", { kind, taken }),
   spec: (network: string) => invoke<NetworkSpec>("spec", { network }),
-  addNode: (network: string, node: NodeSpec) => invoke<void>("add_node", { network, node }),
+  /** With `update`, others move to versions that work with it. See `versionChanges`. */
+  addNode: (network: string, node: NodeSpec, update: boolean) =>
+    invoke<void>("add_node", { network, node, update }),
+  /** What has to change so that these nodes work in one network. */
+  versionChanges: (nodes: NodeSpec[]) => invoke<VersionChange[]>("version_changes", { nodes }),
   configureNode: (network: string, node: NodeSpec) =>
     invoke<void>("configure_node", { network, node }),
   /** What nodes of a kind start with, unless they have a command of their own. */

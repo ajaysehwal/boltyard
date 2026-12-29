@@ -9,6 +9,7 @@ mod ldk_server;
 mod litd;
 mod lnd;
 mod preimage;
+mod versions;
 
 use std::time::Duration;
 
@@ -22,6 +23,7 @@ pub use eclair::{
     dockerfile as eclair_dockerfile, is_older,
 };
 pub use litd::{LIT_DIR, holds_sessions, litcli, sub_servers};
+pub use versions::{check_lnd, is_too_old_for, known_version};
 
 /// The driver for a Lightning node kind, or `None` for a node that is not one.
 pub fn driver(kind: NodeKind) -> Option<&'static dyn Driver> {
