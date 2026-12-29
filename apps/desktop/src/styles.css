@@ -221,14 +221,20 @@
   }
 }
 
-/* Lights a channel up once, when an automatic payment has moved its balance. */
-.moved {
+/* A payment that runs along a channel once. The whole line counts as 1 long. */
+.payment {
   opacity: 0;
-  animation: moved 900ms ease-out;
+  stroke-dasharray: 0.3 2;
+  animation: payment linear;
 }
-@keyframes moved {
+@keyframes payment {
   from {
     opacity: 1;
+    stroke-dashoffset: 0.3;
+  }
+  to {
+    opacity: 1;
+    stroke-dashoffset: -1;
   }
 }
 

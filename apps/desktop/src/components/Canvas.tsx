@@ -38,6 +38,7 @@ import type { NodeState } from "../bindings/NodeState";
 import type { Route } from "../bindings/Route";
 import {
   arrange,
+  type Balances,
   type Card,
   CARD,
   curve,
@@ -50,6 +51,8 @@ import {
   freePosition,
   type Link,
   links,
+  type Move,
+  moves,
   nearestEnds,
   type Opening,
   type Position,
@@ -72,14 +75,19 @@ type ChannelEdgeType = Edge<
     ends: Ends;
     rooms: Record<keyof Ends, Room>;
     label: number;
+    /** What the picked payment moved through it. */
     flow?: Flow;
     faded: boolean;
     named: boolean;
-    /** Whether to show that a balance has changed. */
-    paying: boolean;
+    pulse?: Pulse;
   },
   "channel"
 >;
+
+/** A payment on its way through a channel. Shown once, with a new key for each. */
+interface Pulse extends Move {
+  key: number;
+}
 
 /** What lines and labels do when they are used. */
 const Events = createContext<Pick<Props, "onSelect" | "onMenu">>({
@@ -214,6 +222,10 @@ const dashes = {
   closing: { strokeDasharray: "6 6" },
 } satisfies Record<ChannelState, SVGProps<SVGPathElement>>;
 
+/** How long a payment takes through a channel, and when it enters the next one. */
+const PULSE_MS = 700;
+const STEP_MS = 520;
+
 /** Lines start in the middle of a port, but React Flow counts from its outside. */
 const edgeOf = (x: number, side: Side) => x + (side === "right" ? -HANDLE / 2 : HANDLE / 2);
 
@@ -221,9 +233,8 @@ const ChannelEdge = memo(
   ({ sourceX, sourceY, targetX, targetY, data, selected }: EdgeProps<ChannelEdgeType>) => {
     const { onSelect, onMenu } = useContext(Events);
     const [hovered, setHovered] = useState(false);
-    const [first] = useState(data?.link.channel.local_msat);
     if (!data) return null;
-    const { link, ends, rooms, label, flow, faded, named, paying } = data;
+    const { link, ends, rooms, label, flow, faded, named, pulse } = data;
     const { channel, from, to, opening } = link;
     const start = { x: edgeOf(sourceX, ends.from), y: sourceY };
     const end = { x: edgeOf(targetX, ends.to), y: targetY };
@@ -260,6 +271,7 @@ const ChannelEdge = memo(
               stroke={flowStyle[flow.outcome].stroke}
               strokeOpacity={0.3}
               strokeWidth={4}
+              pointerEvents="none"
             />
             {flow.outcome !== "failed" && (
               <path
@@ -269,6 +281,7 @@ const ChannelEdge = memo(
                 strokeWidth={4}
                 strokeLinecap="round"
                 strokeDasharray="6 8"
+                pointerEvents="none"
                 className="route-flow"
                 // The path is drawn from the opener, so a payment to them runs backwards.
                 style={{ animationDirection: flow.forward ? "normal" : "reverse" }}
@@ -298,20 +311,26 @@ const ChannelEdge = memo(
               pointerEvents="none"
               {...dashes[channel.state]}
             />
-            {paying && channel.local_msat !== first && (
-              <path
-                // Drawn anew for every balance, which starts the animation again.
-                key={channel.local_msat}
-                d={path}
-                className="moved"
-                fill="none"
-                stroke="var(--ok)"
-                strokeWidth={4}
-                strokeLinecap="round"
-                pointerEvents="none"
-              />
-            )}
           </>
+        )}
+        {pulse && (
+          <path
+            key={pulse.key}
+            d={path}
+            pathLength={1}
+            className="payment"
+            fill="none"
+            stroke="var(--ok)"
+            strokeWidth={4.5}
+            strokeLinecap="round"
+            pointerEvents="none"
+            style={{
+              animationDuration: `${PULSE_MS}ms`,
+              animationDelay: `${pulse.step * STEP_MS}ms`,
+              // The path is drawn from the opener, so a payment to them runs backwards.
+              animationDirection: pulse.forward ? "normal" : "reverse",
+            }}
+          />
         )}
         {(open || named || flow || underway) && (
           <EdgeLabelRenderer>
@@ -436,7 +455,7 @@ interface Props {
   ref: Ref<CanvasHandle>;
   network: NetworkState;
   selection?: Selection;
-  /** A payment to show. Everything it did not touch fades. */
+  /** The payment picked in the list. Everything it did not touch fades. */
   route?: Route;
   onSelect: (selection?: Selection) => void;
   /** Channels that are being opened. */
@@ -464,6 +483,36 @@ function useSpots(nodes: NodeCardType[]) {
       spots.current = Object.fromEntries(nodes.map((n) => [n.id, n.position]));
   }
   return spots.current;
+}
+
+/** Payments to show, noticed by the balances they changed. So it does not matter who made them. */
+function usePulses(channels: Link[]) {
+  const before = useRef(new Map<string, Balances>());
+  const count = useRef(0);
+  const [pulses, setPulses] = useState<ReadonlyMap<string, Pulse>>(new Map());
+  useEffect(() => {
+    const moved = moves(channels, before.current);
+    // Of a payment that has changed only one side so far, the balances from before still count.
+    before.current = new Map(
+      channels.flatMap(({ id, channel }) => {
+        if (channel.state !== "active") return [];
+        const known = moved.has(id) ? undefined : before.current.get(id);
+        return [[id, known ?? channel]];
+      }),
+    );
+    if (!moved.size) return;
+    const key = ++count.current;
+    const fresh = [...moved].map(([id, move]) => [id, { ...move, key }] as const);
+    setPulses((all) => new Map([...all, ...fresh]));
+  }, [channels]);
+  useEffect(() => {
+    if (!pulses.size) return;
+    // Otherwise lines that come back into view would show them again.
+    const last = Math.max(...[...pulses.values()].map((p) => p.step));
+    const timer = setTimeout(() => setPulses(new Map()), last * STEP_MS + PULSE_MS + 100);
+    return () => clearTimeout(timer);
+  }, [pulses]);
+  return pulses;
 }
 
 const same = (a: Card, b: Card) => JSON.stringify(a) === JSON.stringify(b);
@@ -587,7 +636,7 @@ export function Canvas({
     if (names) setLayout((all) => ({ ...Object.fromEntries(placed), ...all }));
   }, [names, setLayout]);
 
-  const paying = !!network.payments;
+  const pulses = usePulses(channels);
   const edges = useMemo<ChannelEdgeType[]>(
     () =>
       channels.map((link) => {
@@ -614,11 +663,11 @@ export function Canvas({
             flow,
             named: amounts || attached,
             faded: route ? !flow : apart,
-            paying,
+            pulse: pulses.get(link.id),
           },
         };
       }),
-    [channels, drawing, endsOf, amounts, selection, route, paying],
+    [channels, drawing, endsOf, amounts, selection, route, pulses],
   );
   // The panel that opens for a selection can cover it, so move the canvas just enough to show it.
   const picked = selection && `${selection.type}/${selection.id}`;

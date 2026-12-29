@@ -6,7 +6,8 @@ Use a fresh network for each scenario. Stop it with `boltyard down NAME` when yo
 
 ## Follow a route
 
-Alice pays Carol through Bob. Select the payment in Alice’s **Payments** tab to highlight the route.
+Alice pays Carol through Bob. It runs along the channels once, whichever
+software made it. Select it in Alice’s **Payments** tab to see the route and what each channel carried.
 Forwarded payments can take up to 15 seconds to appear on LND.
 
 ```bash
@@ -92,8 +93,8 @@ Payments on hold end when enough blocks have passed, and short intervals get the
 ## Automatic payments
 
 In the app, open **Payments** in the toolbar and choose who pays, who is paid, the amounts and the time between
-payments. Each payment is a real invoice between two random nodes of your choice. Channels light up when their
-balance moves, and settings can be changed at any time.
+payments. Each payment is a real invoice between two random nodes of your choice. Each one runs along its
+channels once, and settings can be changed at any time.
 
 - **Paid, skipped and failed** are counted. A payment is skipped if it cannot work right now, for example because
   a channel has run dry or a node is stopped. Failed ones show why.

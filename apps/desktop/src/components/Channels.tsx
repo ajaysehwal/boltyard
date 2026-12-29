@@ -65,12 +65,7 @@ interface LinkProps {
 }
 
 /** Moves money between the two nodes of a channel, without handling an invoice. */
-export function PayPeerDialog({
-  network,
-  link,
-  onPaid,
-  onClose,
-}: LinkProps & { onPaid: (hash: string) => void }) {
+export function PayPeerDialog({ network, link, onClose }: LinkProps) {
   const [{ invoiceSat }] = usePreferences();
   const [amount, setAmount] = useState(invoiceSat);
   const { local_msat, remote_msat } = link.channel;
@@ -91,7 +86,7 @@ export function PayPeerDialog({
       submit={`Pay ${to}`}
       busy={pay.pending}
       onClose={onClose}
-      onSubmit={() => pay.run([], (p) => (onPaid(p.payment_hash), onClose()))}
+      onSubmit={() => pay.run([], onClose)}
     >
       <Direction from={from} to={to} onSwap={() => setForward(!forward)} />
       <Amount label="Amount" value={amount} onChange={setAmount} />

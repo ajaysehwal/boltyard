@@ -2,7 +2,7 @@ import { ArrowRight, Ellipsis, X } from "lucide-react";
 import type { Route } from "../bindings/Route";
 import { attempt, type Step, stops } from "../graph";
 import { useStored } from "../store";
-import { IconButton, Segmented, sats } from "../ui";
+import { Segmented, sats } from "../ui";
 
 const time = new Intl.DateTimeFormat(undefined, {
   month: "short",
@@ -29,13 +29,14 @@ interface ListProps {
   payments?: Route[];
   /** Says what each payment was to this node. */
   node?: string;
-  shown?: Route;
-  onShow: (route?: Route) => void;
+  /** The hash of the picked payment. */
+  shown?: string;
+  onShow: (hash?: string) => void;
 }
 
 const filters = ["all", "failed"] as const;
 
-/** Payments to pick from. The canvas shows the way the picked one went. */
+/** Payments to pick from. The picked one shows the way it went, here and on the canvas. */
 export function PaymentList({ payments, node, shown, onShow }: ListProps) {
   const [filter, setFilter] = useStored<(typeof filters)[number]>("payments", "all");
   if (!payments) return <p className="text-muted">Loading…</p>;
@@ -56,15 +57,15 @@ export function PaymentList({ payments, node, shown, onShow }: ListProps) {
       {!listed.length && <p className="text-muted">No failed payments.</p>}
       <ul className="-mx-2 flex flex-col gap-0.5">
         {listed.map((p) => {
-          const selected = p.payment_hash === shown?.payment_hash;
+          const selected = p.payment_hash === shown;
           return (
-            <li key={p.payment_hash}>
+            <li key={p.payment_hash} className={`rounded-md ${selected ? "bg-hover" : ""}`}>
               <button
                 type="button"
-                aria-pressed={selected}
+                aria-expanded={selected}
                 title={p.failure?.reason}
-                onClick={() => onShow(selected ? undefined : p)}
-                className={`grid w-full grid-cols-[1fr_auto] gap-x-3 rounded-md px-2 py-1.5 text-left hover:bg-hover ${selected ? "bg-hover" : ""}`}
+                onClick={() => onShow(selected ? undefined : p.payment_hash)}
+                className="grid w-full grid-cols-[1fr_auto] gap-x-3 rounded-md px-2 py-1.5 text-left hover:bg-hover"
               >
                 <span className="truncate">
                   {p.from} → {p.to}
@@ -83,6 +84,7 @@ export function PaymentList({ payments, node, shown, onShow }: ListProps) {
                 </span>
                 <span className="text-right text-muted">{time.format(p.created_at * 1000)}</span>
               </button>
+              {selected && <Details route={p} />}
             </li>
           );
         })}
@@ -116,30 +118,36 @@ function Way({ steps, tone }: { steps: Step[]; tone: string }) {
 const paidSteps = (path: Route["paths"][number]): Step[] =>
   stops(path).map((name, i) => ({ name, by: i ? "hop" : "start" }));
 
-/** Spells out the route that the canvas shows. */
-export function RouteBar({ route, onClose }: { route: Route; onClose: () => void }) {
+/** Spells out the way a payment went. */
+function Details({ route }: { route: Route }) {
   const { failure, paths, complete } = route;
   return (
-    <div
-      role="status"
-      className="absolute top-3 left-1/2 z-10 flex w-max max-w-[calc(100%-24px)] -translate-x-1/2 items-start gap-2 rounded-lg border border-line-strong bg-raised py-2 pr-2 pl-3.5 shadow-lg"
-    >
-      <div className="flex min-w-0 flex-col gap-0.5 py-0.5">
-        {failure ? (
-          <Way steps={attempt(route)} tone="text-danger" />
-        ) : (
-          paths.map((path, i) => <Way key={i} steps={paidSteps(path)} tone="text-ok" />)
-        )}
-        {failure && <p className="text-danger select-text">{failure.reason}.</p>}
+    <div className="flex flex-col gap-1 px-2 pt-0.5 pb-2 select-text">
+      {failure ? (
+        <Way steps={attempt(route)} tone="text-danger" />
+      ) : (
+        paths.map((path, i) => (
+          <div key={i} className="flex flex-wrap items-baseline justify-between gap-x-3">
+            <Way steps={paidSteps(path)} tone="text-ok" />
+            {paths.length > 1 && (
+              <span className="text-muted tabular-nums">
+                {sats(path.at(-1)!.amount_msat / 1000)} sat
+              </span>
+            )}
+          </div>
+        ))
+      )}
+      {failure && <p className="text-danger">{failure.reason}.</p>}
+      {failure && !complete && paths.length > 0 && (
+        <p className="text-muted">Not every node reports the way it went.</p>
+      )}
+      {!failure && (
         <p className="text-muted tabular-nums">
-          {sats(route.amount_msat / 1000)} sat
-          {failure ? " not paid" : `, fee ${sats(route.fee_msat)} msat`}
+          Fee {sats(route.fee_msat)} msat
           {paths.length > 1 && `, in ${paths.length} parts`}
-          {!failure && !complete && `. Waiting for the rest of the way to ${route.to}.`}
-          {failure && !complete && paths.length > 0 && ". Not every node reports the way it went."}
+          {!complete && `. Waiting for the rest of the way to ${route.to}.`}
         </p>
-      </div>
-      <IconButton icon={X} label="Hide route" className="-my-0.5" onClick={onClose} />
+      )}
     </div>
   );
 }

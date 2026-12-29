@@ -41,11 +41,12 @@ import { TorIcon } from "./TorIcon";
 const tabs = ["info", "connect", "actions", "payments", "config"] as const;
 export type InspectorTab = (typeof tabs)[number];
 
-interface RouteProps {
+interface PaymentProps {
   /** Payments of the whole network, once loaded. */
   payments?: Route[];
-  route?: Route;
-  onRoute: (route?: Route) => void;
+  /** The hash of the picked one. */
+  shown?: string;
+  onShow: (hash?: string) => void;
 }
 
 interface NodeProps {
@@ -53,14 +54,13 @@ interface NodeProps {
   node: NodeState;
 }
 
-interface InspectorProps extends NodeProps, RouteProps {
+interface InspectorProps extends NodeProps, PaymentProps {
   /** Other Lightning nodes of the network. */
   peers: string[];
   links: Link[];
   tab: InspectorTab;
   onTab: (tab: InspectorTab) => void;
   onChannel: (id: string) => void;
-  onPaid: (hash: string) => void;
   onDock: (type: DockTab["type"], node: string) => void;
   onClose: () => void;
 }
@@ -73,12 +73,11 @@ export function NodeInspector({
   tab: picked,
   onTab,
   onChannel,
-  onPaid,
   onDock,
   onClose,
   payments,
-  route,
-  onRoute,
+  shown,
+  onShow,
 }: InspectorProps) {
   const running = node.status === "running";
   const holds = !!node.capabilities?.hold_invoices;
@@ -124,18 +123,12 @@ export function NodeInspector({
           ) : (
             <>
               {holds && <OpenHoldInvoices network={network} node={node.name} />}
-              <Actions
-                network={network}
-                node={node.name}
-                peers={peers}
-                can={node.capabilities}
-                onPaid={onPaid}
-              />
+              <Actions network={network} node={node.name} peers={peers} can={node.capabilities} />
             </>
           ))}
         {tab === "payments" && running && (
           <Section title="Latest payments">
-            <PaymentList payments={own} node={node.name} shown={route} onShow={onRoute} />
+            <PaymentList payments={own} node={node.name} shown={shown} onShow={onShow} />
           </Section>
         )}
       </div>
@@ -357,7 +350,7 @@ function Miner({ network }: { network: string }) {
 
 export type ChannelAction = "pay" | "close";
 
-interface ChannelProps extends RouteProps {
+interface ChannelProps extends PaymentProps {
   link: Link;
   /** Whether a payment can go through it now. */
   payable: boolean;
@@ -373,8 +366,8 @@ export function ChannelInspector({
   closable,
   onAct,
   payments,
-  route,
-  onRoute,
+  shown,
+  onShow,
   onClose,
 }: ChannelProps) {
   const { channel, from, to } = link;
@@ -433,8 +426,8 @@ export function ChannelInspector({
       <Section title="Payments through this channel">
         <PaymentList
           payments={payments?.filter((p) => flow(p, link))}
-          shown={route}
-          onShow={onRoute}
+          shown={shown}
+          onShow={onShow}
         />
       </Section>
     </div>
