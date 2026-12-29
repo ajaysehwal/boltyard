@@ -39,6 +39,6 @@ Polar is mature and does more. Boltyard focuses on being small, quick and script
 | Export and import | Yes, also from Polar | Yes |
 | Payment simulations | Yes, one payment at a time | Yes |
 | Tested on | macOS, Linux | macOS, Linux, Windows |
-| Ready-made downloads | macOS on Apple silicon, Linux from v0.0.5 | macOS, Linux, Windows |
+| Ready-made downloads | macOS on Apple silicon, Linux | macOS, Linux, Windows |
 
 <sub>Checked in December 2026 against Polar 4.0.0 and its source code. Corrections are welcome.</sub>
