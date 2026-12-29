@@ -41,6 +41,14 @@ cashu: boolean,
  */
 cashu_running: boolean, 
 /**
+ * An LNDhub belongs to this node.
+ */
+lndhub: boolean, 
+/**
+ * Whether that LNDhub is running right now.
+ */
+lndhub_running: boolean, 
+/**
  * Its web interface, while it is running.
  */
 web: WebInterface | null, capabilities: Capabilities | null, 

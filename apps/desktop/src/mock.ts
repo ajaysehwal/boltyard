@@ -350,6 +350,8 @@ const node = (
   lnc: kind === "litd",
   cashu: false,
   cashu_running: false,
+  lndhub: false,
+  lndhub_running: false,
   web: kind === "litd" ? { url: "http://localhost:50014", password: "boltyard" } : null,
   capabilities:
     kind === "bitcoind"
@@ -929,6 +931,7 @@ mockIPC(
       tor: false,
       lnc: false,
       cashu: false,
+      lndhub: false,
       args: [],
       env: {},
     });
@@ -992,6 +995,36 @@ mockIPC(
         public_url: publishedMints.has(target) ? "https://mint.example.org" : null,
         error: null,
       };
+    if (target && cmd === "set_lndhub") {
+      target.lndhub = (args as { on: boolean }).on;
+      target.lndhub_running = target.lndhub && target.status === "running";
+      if (!target.lndhub) publishedHubs.delete(target);
+    }
+    if (target && cmd === "set_lndhub_tunnel") {
+      if ((args as { on: boolean }).on) publishedHubs.add(target);
+      else publishedHubs.delete(target);
+    }
+    if (target && cmd === "add_hub_account") {
+      const login = random(`${target.name}${hubAccounts.length}`, "0123456789abcdef", 20);
+      hubAccounts.push({ login, label: (args as { label: string }).label, balance_sat: 0 });
+      return login;
+    }
+    if (target && cmd === "fund_hub_account") {
+      const { login, sats } = args as { login: string; sats: number };
+      for (const a of hubAccounts) if (a.login === login) a.balance_sat += sats;
+    }
+    if (target && cmd === "lndhub") {
+      const url = target.lndhub && target.status === "running" ? "http://127.0.0.1:50062" : null;
+      const public_url = publishedHubs.has(target) ? "https://hub.example.org" : null;
+      const link = (login: string, at: string) =>
+        `lndhub://${login}:${random(login, "0123456789abcdef", 20)}@${at}`;
+      const accounts = hubAccounts.map((a) => ({
+        ...a,
+        link: link(a.login, url ?? ""),
+        public_link: public_url && link(a.login, public_url),
+      }));
+      return { enabled: target.lndhub, url, public_url, error: null, accounts };
+    }
     if (target && cmd === "set_lnc") target.lnc = (args as { on: boolean }).on;
     if (cmd === "lnc_sessions") return sessions;
     if (cmd === "revoke_lnc_session")
@@ -1165,3 +1198,5 @@ mockIPC(
 );
 
 const publishedMints = new WeakSet<object>();
+const publishedHubs = new WeakSet<object>();
+const hubAccounts: { login: string; label: string; balance_sat: number }[] = [];

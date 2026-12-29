@@ -10,10 +10,12 @@ mod export;
 mod hold;
 mod import;
 mod lnc;
+mod lndhub;
 mod memory;
 mod offers;
 mod polar;
 mod routes;
+mod services;
 mod settings;
 mod snapshots;
 mod state;
@@ -60,6 +62,7 @@ use connect::SavedKeys;
 pub use export::Exported;
 pub use import::{ImportNote, ImportPlan, ImportSource, Imported, ImportedNode, NoteKind};
 pub use lnc::{LncAccess, LncSession, LncStatus, MAILBOX as LNC_MAILBOX, NewLncSession};
+pub use lndhub::{HubAccount, LndHub};
 use memory::Memory;
 use routes::History;
 pub use routes::{FailedChannel, Route, RouteFailure, RouteHop};
@@ -436,6 +439,7 @@ impl Engine {
             // Not a setting: pointing it elsewhere would lose the node's wallet.
             node.volume = current.volume.clone();
             node.cashu = current.cashu;
+            node.lndhub = current.lndhub;
             // One that is not changed gets better with new versions of Boltyard.
             node.command = node.command.take().filter(|command| {
                 let command = command.trim();
@@ -526,11 +530,9 @@ impl Engine {
             .lock()
             .await
             .remove(&(network.into(), node.into()));
-        self.stop_mint(network, node).await?;
+        self.stop_services(network, node).await?;
         self.runtime.rename_node(network, node, name).await?;
-        self.runtime
-            .rename_helper(network, node, name, Helper::Mint)
-            .await?;
+        self.rename_services(network, node, name).await?;
         // They lead to the old name. The onion address is kept with the node's data.
         self.remove_helpers(network, node).await?;
         // First, so that the new name is never shown without its channels.
@@ -690,9 +692,9 @@ impl Engine {
         for node in nodes.iter().filter(|n| n.kind == NodeKind::Eclair) {
             self.build_eclair(node).await?;
         }
-        if nodes.iter().any(|n| n.cashu) {
-            // The nodes work without it, so a failure is left for when the mint starts.
-            let _ = self.runtime.ensure_image(cashu::IMAGE).await;
+        for image in services::images(nodes) {
+            // The nodes work without it, so a failure is left for when the service starts.
+            let _ = self.runtime.ensure_image(image).await;
         }
         if nodes.iter().any(|n| n.lnc) {
             // Before anything stops, because the first download takes a while.
@@ -738,7 +740,7 @@ impl Engine {
         )
         .await?;
         self.reconnect(network, nodes).await?;
-        self.start_mints(network, nodes).await
+        self.start_services(network, nodes).await
     }
 
     /// Fails while a copy of this network runs, or the network that this one is a copy of.
@@ -975,8 +977,7 @@ impl Engine {
     async fn stop_helpers(&self, network: &str, node: &str) -> Result<()> {
         tokio::try_join!(
             self.runtime.remove_helper(network, node, Helper::Tunnel),
-            self.runtime
-                .remove_helper(network, node, Helper::MintTunnel),
+            self.close_service_tunnels(network, node),
             self.runtime.stop_helper(network, node, Helper::Tor),
             self.runtime.stop_helper(network, node, Helper::Lnc),
         )?;
@@ -984,11 +985,8 @@ impl Engine {
     }
 
     async fn remove_helpers(&self, network: &str, node: &str) -> Result<()> {
-        self.stop_mint(network, node).await?;
         tokio::try_join!(
-            self.runtime.remove_helper(network, node, Helper::Mint),
-            self.runtime
-                .remove_helper(network, node, Helper::MintTunnel),
+            self.remove_services(network, node),
             self.runtime.remove_helper(network, node, Helper::Tunnel),
             self.runtime.remove_helper(network, node, Helper::Tor),
             self.runtime.remove_helper(network, node, Helper::Lnc),
@@ -1328,7 +1326,7 @@ impl Engine {
             .lock()
             .await
             .remove(&(network.into(), node.into()));
-        self.stop_mint(network, node).await?;
+        self.stop_services(network, node).await?;
         self.runtime.stop_node(network, node).await?;
         self.emit(network, node, NodeStatus::Stopped);
         Ok(())
@@ -1410,17 +1408,19 @@ impl Engine {
     /// shown with what it last said about itself.
     pub async fn state(&self, network: &str) -> Result<NetworkState> {
         let spec = self.store.load(network)?;
-        let (mut nodes, tunnels, tor, lnc, mints) = tokio::try_join!(
+        let (mut nodes, tunnels, tor, lnc, mints, hubs) = tokio::try_join!(
             try_join_all(spec.nodes.iter().map(|n| self.node_state(&spec, n))),
             self.runtime.helped(network, Helper::Tunnel),
             self.runtime.helped(network, Helper::Tor),
             self.runtime.helped(network, Helper::Lnc),
             self.runtime.helped(network, Helper::Mint),
+            self.runtime.helped(network, Helper::LndHub),
         )?;
         for node in &mut nodes {
             node.tunnel = tunnels.contains(&node.name);
             node.tor = tor.contains(&node.name);
             node.cashu_running = mints.contains(&node.name);
+            node.lndhub_running = hubs.contains(&node.name);
             let built_in = node.capabilities.is_some_and(|c| c.lnc_built_in);
             node.lnc = lnc.contains(&node.name) || built_in && node.status == NodeStatus::Running;
         }

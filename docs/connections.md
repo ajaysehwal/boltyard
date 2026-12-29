@@ -131,3 +131,41 @@ boltyard cashu ecash alice off    # stop it and keep its data
   amber dot, and the **Connect** tab says why.
 
 Turn off the mint before deleting its node.
+
+## LNDhub accounts
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="lndhub.webp">
+  <img alt="The Connect tab of a node, with two LNDhub accounts, their balances and the link of one" src="lndhub-light.webp">
+</picture>
+
+An LNDhub gives several wallets accounts on one LND node. Each has its own balance, and they share the channels
+of the node. Wallets such as ZEUS and BlueWallet can use it. Select the node, then **Connect → Enable LNDhub →
+New account**, and import the link of the account in a wallet.
+
+```sh
+boltyard new shop --template mixed
+boltyard lndhub shop alice on                            # start the hub and print its address
+boltyard lndhub-add shop alice --label Ann --sats 10000  # create an account and print its link
+boltyard lndhub shop alice                               # show the address and all accounts
+boltyard lndhub-fund shop alice <login> 5000             # add test sats
+boltyard lndhub shop alice off                           # stop it and keep the accounts
+```
+
+- **Funds.** **Add funds** gives an account test sats without a payment. Accounts can also be paid with an
+  invoice. The hub does not check that the channels of the node can cover all balances.
+- **Payments.** Accounts of one hub pay each other at once and without a fee. Payments to other nodes use the
+  channels of the node. The sats and the highest possible fee (1%, or 10 sats if that is more) are held back
+  until the payment is done, and what was not needed comes back.
+- **Phones.** Choose **Use from a phone** and confirm, or use `publish` and `unpublish` instead of `on`. The links
+  and QR codes then have a temporary Cloudflare address, which leads only to the hub and is another one each
+  time. Anyone who has it can create an account, and Cloudflare can read the traffic, including logins.
+- **Data.** Accounts are part of the node's data, so also of its snapshots and exports. An export holds their
+  logins. They stay when the node restarts or is renamed, and are deleted with it.
+- **Access.** The hub can create, look up and pay invoices of the node. It cannot open channels or move its coins.
+- **Limits.** There are no on-chain deposits and no onion address. Only LND nodes can have a hub.
+- **Problems.** A hub that cannot start does not keep the network from starting. Its mark on the canvas gets an
+  amber dot, and the **Connect** tab says why.
+
+The hub is a small server that is part of Boltyard, because
+[LndHub.go](https://github.com/getAlby/lndhub.go) cannot pay with LND 0.21 or newer.
