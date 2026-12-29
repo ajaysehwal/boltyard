@@ -1,10 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { Coins, Globe } from "lucide-react";
+import { Globe } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api";
 import type { NodeState } from "../bindings/NodeState";
 import { useAction } from "../store";
-import { Button, CopyRow, Section } from "../ui";
+import { Button, CashuLogo, CopyRow, Section } from "../ui";
 
 /** A mint has its own address and never shares the node's admin tunnel. */
 export function Cashu({ network, node }: { network: string; node: NodeState }) {
@@ -26,7 +26,7 @@ export function Cashu({ network, node }: { network: string; node: NodeState }) {
   const problem = node.cashu && failed ? `${name}: ${failed}` : undefined;
   if (!running) {
     return (
-      <Section title="Cashu mint">
+      <Section title="Cashu mint" icon={<CashuLogo />}>
         <p className="text-muted">
           The mint will start with {name}. Turning it off keeps its data.
         </p>
@@ -39,6 +39,7 @@ export function Cashu({ network, node }: { network: string; node: NodeState }) {
   return (
     <Section
       title="Cashu mint"
+      icon={<CashuLogo />}
       action={
         url ? (
           <span className={remote ? "text-warn" : "text-ok"}>{remote ? "Public" : "Local"}</span>
@@ -93,11 +94,8 @@ export function Cashu({ network, node }: { network: string; node: NodeState }) {
         </p>
       )}
       {!url && (
-        <Button
-          busy={toggle.pending}
-          icon={Coins}
-          onClick={() => toggle.run([network, name, true])}
-        >
+        <Button busy={toggle.pending} onClick={() => toggle.run([network, name, true])}>
+          {!toggle.pending && <CashuLogo />}
           {node.cashu ? "Retry mint" : "Enable Cashu mint"}
         </Button>
       )}
