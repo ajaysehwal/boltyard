@@ -1,25 +1,58 @@
 # Contributing to Boltyard
 
-Bug reports, ideas and pull requests are welcome. For a larger change, please open an
-[issue](https://github.com/ajaysehwal/boltyard/issues) first, so that we can agree on the approach.
+[Report a bug](#report-a-bug) · [Run locally](#run-locally) · [Architecture](#architecture) · [Checks](#checks) · [Pull requests](#pull-requests)
 
-## Setup
+For a small fix, open a pull request directly. For a larger change, start an
+[issue](https://github.com/ajaysehwal/boltyard/issues) with the workflow you want to improve
+and a concrete example.
 
-You need [Docker](https://docs.docker.com/get-docker/), [Rust](https://rustup.rs) 1.90 or newer,
-Node.js and [pnpm](https://pnpm.io). On Linux, also install
-[the libraries that Tauri needs](https://v2.tauri.app/start/prerequisites/#linux).
+## Report a bug
+
+Check the [known limits](docs/troubleshooting.md#known-limits) and search existing issues first.
+In a [new issue](https://github.com/ajaysehwal/boltyard/issues/new), include the following.
+
+- Boltyard version or commit, OS, CPU architecture and Docker version.
+- Template, node implementations and versions, plus the shortest steps to reproduce.
+- Expected and actual results, including any relevant error message.
+
+Remove credentials, payment secrets, QR codes and pairing phrases from logs and screenshots.
+Never attach a network export, snapshot or private key.
+
+## Run locally
+
+Fork the repository, clone your fork and work from the repository root on a branch based on `main`.
+Install [Rust](https://rustup.rs) 1.90+ with rustfmt and Clippy. For the desktop app,
+install Node.js and [pnpm](https://pnpm.io) (CI uses Node.js 26 and pnpm 12.30.1).
+On Linux install [Tauri’s prerequisites](https://v2.tauri.app/start/prerequisites/#linux).
 
 ```bash
-pnpm install
-pnpm --dir apps/desktop tauri dev   # the app, reloading as you edit
-pnpm --dir apps/desktop dev         # only the interface, in a browser with sample data
-cargo run -p boltyard-cli -- help   # the command line
+pnpm install --frozen-lockfile
+pnpm --dir apps/desktop dev
 ```
 
-Set `BOLTYARD_HOME` to a temporary folder to keep your own networks out of the way. In the browser,
-add `?nodes=100` to the address to see a large network.
+Open the printed URL for a browser preview with sample data. Append `?nodes=100` to test a large network.
+For real networks, start [Docker](https://docs.docker.com/get-docker/) and verify `docker ps` works.
 
-## Structure
+```bash
+export BOLTYARD_HOME="$(mktemp -d)"
+cargo run -p boltyard-cli --locked -- help
+pnpm --dir apps/desktop tauri dev
+```
+
+The temporary directory keeps test files separate for this shell. Docker is still shared.
+Use unique network names and remove test networks before discarding their files.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  app["Desktop app<br/>Tauri, React"] --> engine
+  cli["Command line"] --> engine
+  engine["Engine<br/>networks, channels, payments"] --> adapters["Adapters<br/>one driver per implementation"]
+  engine --> runtime["Runtime<br/>containers, volumes, ports"]
+  runtime --> docker[("Docker")]
+  adapters -- "RPC and REST on 127.0.0.1" --> docker
+```
 
 | Path | Responsibility |
 | --- | --- |
@@ -30,11 +63,11 @@ add `?nodes=100` to the address to see a large network.
 | `crates/cli`, `apps/desktop/src-tauri` | Thin clients |
 | `apps/desktop/src` | The interface. Only `api.ts` talks to Rust |
 
-Three rules keep it simple:
+### Design rules
 
 1. **Behaviour belongs in the engine**, so that the app and the command line both get it.
 2. **Docker is the source of truth.** Do not store what is running anywhere else.
-3. **Types are generated.** `cargo test` writes `apps/desktop/src/bindings`. Commit the result and never
+3. **Types are generated.** `cargo test --workspace` writes `apps/desktop/src/bindings`. Commit the result and never
    edit it by hand.
 
 ### Adding an implementation
@@ -45,61 +78,58 @@ Three rules keep it simple:
 
 ## Checks
 
-Run these before opening a pull request:
+For documentation changes, preview the Markdown, follow relative links and try changed examples.
+For code changes, run the checks from [CI](.github/workflows/ci.yml) in the repository root.
 
 ```bash
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
 pnpm --dir apps/desktop format:check
-pnpm --dir apps/desktop check
+pnpm --dir apps/desktop build
 pnpm --dir apps/desktop test
 ```
 
-`pnpm --dir apps/desktop format` formats both the Rust and the interface code.
+`pnpm --dir apps/desktop format` formats Rust and frontend code. The desktop build runs TypeScript checks.
 
-These tests start real nodes and need Docker. They clean up after themselves.
+### Docker integration tests
 
-| Command | Covers | In CI |
-| --- | --- | --- |
-| `cargo test -p boltyard-engine --test automine -- --ignored` | Mining every second while channels open and close | Every pull request |
-| `cargo test -p boltyard-engine --test statistics -- --ignored` | Live statistics of payments, also those made without Boltyard, and of containers | Every pull request |
-| `cargo test -p boltyard-engine --test autopay -- --ignored` | Automatic payments in every direction, channels that run dry and nodes that stop | Every pull request |
-| `cargo test -p boltyard-engine --test command -- --ignored` | Nodes that start with a command of the user, and commands they refuse | Every pull request, without LDK Server |
-| `cargo test -p boltyard-engine --test contract -- --ignored` | Every implementation, and pairs of them | Every pull request, without LDK Server |
-| `cargo test -p boltyard-engine --test hold -- --ignored` | Settling and cancelling hold invoices | Every pull request |
-| `cargo test -p boltyard-engine --test litd -- --ignored` | Routing through Lightning Terminal, its web interface and its data. Needs `curl` | Every pull request |
-| `cargo test -p boltyard-engine --test memory -- --ignored` | Keeping channels visible through renames and restarts | Every pull request |
-| `cargo test -p boltyard-engine --test ports -- --ignored` | Choosing host ports, and moving from busy ones | Every pull request |
-| `cargo test -p boltyard-engine --test resilience -- --ignored` | Broken files, frozen nodes and changes at the same time | Every pull request |
-| `cargo test -p boltyard-engine --test routes -- --ignored` | Following payments through LND and Core Lightning, and explaining those that fail | Every pull request |
-| `cargo test -p boltyard-engine --test shutdown -- --ignored` | Stopping everything on quit | Every pull request |
-| `cargo test -p boltyard-engine --test snapshots -- --ignored` | Saving and restoring networks, and restores that fail | Every pull request |
-| `cargo test -p boltyard-engine --test transfer -- --ignored` | Exporting, importing and duplicating networks, and importing one from Polar's own images | Every pull request |
-| `cargo test -p boltyard-engine --test tunnel -- --ignored` | Public Cloudflare tunnels | Weekly |
-| `cargo test -p boltyard-engine --test tor -- --ignored` | The real Tor network. Needs `curl` | Weekly |
-| `cargo test -p boltyard-engine --test lnc -- --ignored` | Pairing phrases from Lightning Terminal | Weekly |
+Run the suite closest to your change. These tests start real nodes and clean up after themselves.
 
-The LDK Server tests need its image, which you build with
-`docker build -t boltyard/ldk-server:e355309 images/ldk-server`. To skip them, add `--skip ldk`.
+```bash
+cargo test -p boltyard-engine --locked --test routes -- --ignored
+```
+
+Replace `routes` with a suite from [the engine tests](crates/engine/tests).
+
+| Area | Suites |
+| --- | --- |
+| Payments and routing | `routes`, `hold`, `offers`, `autopay`, `statistics` |
+| Network setup and data | `templates`, `automine`, `snapshots`, `transfer`, `memory` |
+| Node behavior | `command`, `contract`, `litd`, `ports`, `resilience`, `shutdown` |
+| External services ([weekly](.github/workflows/network.yml)) | `tor`, `tunnel`, `lnc` |
+
+For `command` and `contract`, [build the LDK Server image](docs/configuration.md#ldk-server)
+or append `--skip ldk` after `--ignored` as CI does. The `litd` and `tor` suites require `curl`.
+The weekly tests use external services, including public tunnels.
 
 ## Pull requests
 
-- Keep each one to a single topic, and add a test for what it changes.
-- Use [Conventional Commits](https://www.conventionalcommits.org) for titles, such as
-  `fix(engine): wait for channels to reconnect`.
-- For changes to the interface, add screenshots in dark and light.
-- Update the README when behaviour changes.
+- [ ] Keep the change focused and explain how to verify it.
+- [ ] Use a [Conventional Commit](https://www.conventionalcommits.org) title such as `fix(engine): wait for channels to reconnect`.
+- [ ] Add tests for changed behavior and list the checks you ran.
+- [ ] Include regenerated bindings if the API changed.
+- [ ] Include light and dark screenshots for interface changes.
+- [ ] Update the [README](README.md) or the relevant [guide](README.md#guides) for user-facing changes.
 
-`main` is protected. A pull request can be merged once CI passes, it is up to date with `main` and its
-conversations are resolved. It is squashed or rebased, so there are no merge commits.
+Keep your branch current with `main` and resolve review conversations. Once CI passes,
+maintainers squash or rebase the pull request.
 
-## Releases
+## Releases for maintainers
 
 Every version has a file in `changelog`, such as `changelog/0.0.1.md`. The app shows them under **What's
 new**, and opens that by itself after an update. The file is also the text of the GitHub release. Write the
-date on the first line, then `##` headings and `-` lists, with every item on one line. Say what changed for
-the people who use Boltyard, not in the code.
+date on the first line, then `##` headings and `-` lists, with every item on one line. Describe the change from a user’s perspective.
 
 1. Set the new version in `Cargo.toml` and `apps/desktop/package.json`, add its changelog, run
    `cargo check` to update `Cargo.lock`, and merge that. A test checks that the versions match.
