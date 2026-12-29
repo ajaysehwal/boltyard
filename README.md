@@ -28,7 +28,7 @@ Choose the desktop app, the `boltyard` CLI, or both.
 | Platform | Get Boltyard |
 | --- | --- |
 | macOS 14.5+ on Apple silicon | [Download the app or CLI](https://github.com/ajaysehwal/boltyard/releases/latest) · [First launch](docs/install.md#macos) |
-| Linux on x86_64 or ARM64 | [Build from source](docs/install.md#build-from-source) · [Linux packages](docs/install.md#linux) start with v0.0.5 |
+| Linux on x86_64 or ARM64 | [Download the app or CLI](https://github.com/ajaysehwal/boltyard/releases/latest) · [Install a package](docs/install.md#linux) |
 
 This README follows `main`. Check the [release notes](https://github.com/ajaysehwal/boltyard/releases)
 for the features in your download.

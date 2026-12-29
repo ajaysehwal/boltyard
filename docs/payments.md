@@ -67,7 +67,7 @@ an existing node to SQLite, and such a node no longer starts with them:
 A node that is added to a running network starts at once, so stop the network first. In Lightning Terminal, the
 options start with `--lnd.` instead of `--`.
 
-On `main`, use the two Core Lightning nodes in the mixed template to pay an offer with no fixed amount.
+Use the two Core Lightning nodes in the mixed template to pay an offer with no fixed amount.
 
 ```bash
 boltyard new offers --template mixed
