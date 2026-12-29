@@ -43,13 +43,13 @@ Fund Alice and open a channel to Bob before expecting automatic payments to succ
 
 | Key | Meaning |
 | --- | --- |
-| `kind` | `bitcoind`, `lnd`, `cln`, `litd` or `ldk-server` |
-| `version` | Tag of the official image |
+| `kind` | `bitcoind`, `lnd`, `cln`, `eclair`, `litd` or `ldk-server` |
+| `version` | Tag of the official image. `0.14.10` for Eclair |
 | `image` | Full image name, to run a build of your own instead |
 | `command` | The node's whole startup command, if it has its own |
 | `args` | Arguments added to that command |
 | `env` | Environment variables |
-| `tor` | Whether the node uses Tor. Not for `bitcoind` and `ldk-server` |
+| `tor` | Whether the node uses Tor. Not for `bitcoind`, `eclair` and `ldk-server` |
 | `lnc` | Whether apps can use Lightning Node Connect. LND only, because it is always on in Lightning Terminal |
 
 ## Startup commands
@@ -73,6 +73,24 @@ boltyard command custom alice --reset
 - Boltyard refuses a command without the ports and logins it needs to use the node. When the node itself refuses
   one, Boltyard shows its message. Wallets and channels stay.
 - A node with its own command does not get later changes to Boltyard's defaults, until you reset it.
+
+## Eclair
+
+ACINQ publishes its image only for Intel and AMD, so Boltyard puts their release on a Java runtime. It does that by
+itself the first time an Eclair node starts, which downloads about 200 MB. The
+[Dockerfile](../images/eclair/Dockerfile) checks the release against a fixed checksum.
+
+- Eclair needs Bitcoin Core 32 or newer. New networks with an Eclair node use 32.1. In one that has an older version,
+  the app asks to update it when you add an Eclair node. On the command line:
+
+  ```bash
+  boltyard set-version demo bitcoind 32.1
+  boltyard add-node demo eclair
+  ```
+- Eclair keeps its on-chain coins in Bitcoin Core. Boltyard gives every node a wallet of its own there, whose name
+  begins with `eclair`. Removing a node leaves its wallet in Bitcoin Core.
+- To run another version, set `image` of the node to one that has Eclair in `/app/eclair-node` or `/opt/eclair`.
+- Java may use up to 256 MB for objects. Set the environment variable `JAVA_OPTS` to change that.
 
 ## LDK Server
 

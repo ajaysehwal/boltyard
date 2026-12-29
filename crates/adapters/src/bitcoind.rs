@@ -38,6 +38,8 @@ pub fn startup() -> Startup {
     options.extend([
         format!("-zmqpubrawblock=tcp://0.0.0.0:{ZMQ_BLOCK_PORT}"),
         format!("-zmqpubrawtx=tcp://0.0.0.0:{ZMQ_TX_PORT}"),
+        // Eclair only takes the hash of a block.
+        format!("-zmqpubhashblock=tcp://0.0.0.0:{ZMQ_BLOCK_PORT}"),
     ]);
     let required = [
         ("-regtest", ""),
@@ -70,6 +72,7 @@ impl Bitcoind {
         cmd.extend(spec.args.iter().cloned());
         Ok(ContainerSpec {
             image: crate::image(spec),
+            entrypoint: None,
             cmd,
             env: BTreeMap::clone(&spec.env),
             ports: vec![RPC_PORT, P2P_PORT, ZMQ_BLOCK_PORT, ZMQ_TX_PORT],

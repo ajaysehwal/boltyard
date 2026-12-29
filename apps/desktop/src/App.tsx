@@ -70,6 +70,7 @@ import { SnapshotsDialog, type SnapshotsView } from "./components/Snapshots";
 import { Sidebar } from "./components/Sidebar";
 import { SetupBar } from "./components/Templates";
 import { DuplicateDialog, ExportDialog, ImportDialog } from "./components/Transfer";
+import { neededBitcoind } from "./bitcoind";
 import { version } from "./changelog";
 import { type Ends, type Link, links, type Position, isOpen, withClosing } from "./graph";
 import { useRestoredLayouts } from "./layout";
@@ -79,6 +80,7 @@ import {
   useAction,
   useCopy,
   useEngineEvents,
+  useImages,
   useNetwork,
   useNetworks,
   useClosing,
@@ -460,12 +462,15 @@ function Workspace({
   const running = awake > 0;
   /** Only some nodes were started, or some have stopped by themselves. */
   const partly = running && awake < nodes.length;
+  const images = useImages().data;
   const dropped = useAction(
     async (kind: NodeKind, screen: Position) => {
       const center = canvas.current?.locate(screen);
       // One at a time, because each name depends on the nodes added before it.
       const added = planning.current.then(async () => {
         const spec = await api.spec(name);
+        // Changes more than the user asked for, so the dialog says that first.
+        if (neededBitcoind([kind], spec.node, images)) return undefined;
         const node = await api.draftNode(
           kind,
           spec.node.map((n) => n.name),
@@ -476,10 +481,14 @@ function Workspace({
       });
       planning.current = added.catch(() => {});
       const node = await added;
+      if (!node) {
+        setAdding(kind);
+        return undefined;
+      }
       if (running) await api.startNode(name, node);
       return node;
     },
-    (node) => `${node} added`,
+    (node) => (node ? `${node} added` : ""),
   );
   const changing = change(name);
   const busy = !!changing;

@@ -170,6 +170,7 @@ impl Driver for Cln {
         env.insert("LIGHTNINGD_NETWORK".into(), "regtest".into());
         Ok(ContainerSpec {
             image: crate::image(spec),
+            entrypoint: None,
             cmd,
             env,
             ports: vec![P2P_PORT, REST_PORT, GRPC_PORT],

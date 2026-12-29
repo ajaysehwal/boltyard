@@ -5,4 +5,9 @@ export type ImageSettings = { kind: NodeKind, repository: string,
 /**
  * The version new networks use.
  */
-version: string, default_version: string, };
+version: string, default_version: string, 
+/**
+ * The Bitcoin Core version for networks with such a node, if it does not work with an older
+ * major version.
+ */
+bitcoind: string | null, };

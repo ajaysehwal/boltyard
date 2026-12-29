@@ -5,16 +5,17 @@ use std::{
     time::Duration,
 };
 
-use boltyard_adapters::{default_version, repository};
+use boltyard_adapters::{ECLAIR_BITCOIND, default_version, repository};
 use boltyard_core::{Error, NodeKind, Result, validate_tag};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-const KINDS: [NodeKind; 5] = [
+const KINDS: [NodeKind; 6] = [
     NodeKind::Bitcoind,
     NodeKind::Lnd,
     NodeKind::Cln,
     NodeKind::Litd,
+    NodeKind::Eclair,
     NodeKind::LdkServer,
 ];
 /// Docker Hub returns at most 100 tags at a time. LND alone publishes one a day.
@@ -35,6 +36,9 @@ pub struct ImageSettings {
     /// The version new networks use.
     pub version: String,
     pub default_version: String,
+    /// The Bitcoin Core version for networks with such a node, if it does not work with an older
+    /// major version.
+    pub bitcoind: Option<String>,
 }
 
 impl Settings {
@@ -51,6 +55,7 @@ impl Settings {
                 repository: repository(kind).into(),
                 version: self.version(kind).into(),
                 default_version: default_version(kind).into(),
+                bitcoind: (kind == NodeKind::Eclair).then(|| ECLAIR_BITCOIND.into()),
             })
             .into()
     }
@@ -115,7 +120,8 @@ pub async fn available_versions(kind: NodeKind) -> Result<Vec<String>> {
         name: String,
     }
 
-    if kind == NodeKind::LdkServer {
+    // Boltyard builds these.
+    if matches!(kind, NodeKind::LdkServer | NodeKind::Eclair) {
         return Ok(vec![default_version(kind).into()]);
     }
     let failed = |e: reqwest::Error| Error::Runtime(format!("cannot list versions: {e}"));

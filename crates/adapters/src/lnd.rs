@@ -337,6 +337,7 @@ pub fn with_tor(mut options: Vec<String>, tor: Option<TorAccess<'_>>, prefix: &s
 pub fn container(spec: &NodeSpec, cmd: Vec<String>) -> ContainerSpec {
     ContainerSpec {
         image: crate::image(spec),
+        entrypoint: None,
         cmd,
         env: spec.env.clone(),
         ports: vec![P2P_PORT, REST_PORT, GRPC_PORT],

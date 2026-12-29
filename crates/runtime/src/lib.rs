@@ -240,6 +240,7 @@ fn node_body(
     ContainerCreateBody {
         image: Some(spec.image.clone()),
         hostname: Some(node.into()),
+        entrypoint: spec.entrypoint.clone(),
         cmd: Some(spec.cmd.clone()),
         env: Some(spec.env.iter().map(|(k, v)| format!("{k}={v}")).collect()),
         labels: Some(labels),
@@ -1091,6 +1092,7 @@ mod tests {
     fn spec_hash_tracks_every_field() {
         let base = ContainerSpec {
             image: "a".into(),
+            entrypoint: None,
             cmd: vec![],
             env: BTreeMap::new(),
             ports: vec![1],
@@ -1100,6 +1102,11 @@ mod tests {
             cmd: vec!["--x".into()],
             ..base.clone()
         };
+        let script = ContainerSpec {
+            entrypoint: Some(vec!["sh".into()]),
+            ..base.clone()
+        };
+        assert_ne!(spec_hash(&base), spec_hash(&script));
         assert_eq!(spec_hash(&base), spec_hash(&base.clone()));
         assert_ne!(spec_hash(&base), spec_hash(&changed));
     }

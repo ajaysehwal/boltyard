@@ -225,6 +225,7 @@ export function useEngineEvents() {
 /** Runs an engine call, then refreshes everything and reports the outcome. */
 export function useAction<Args extends unknown[], Result>(
   call: (...args: Args) => Promise<Result>,
+  /** An empty text shows nothing. */
   success?: string | ((result: Result) => string),
   key?: string[],
 ) {
@@ -234,7 +235,8 @@ export function useAction<Args extends unknown[], Result>(
     mutationKey: key,
     mutationFn: (args: Args) => call(...args),
     onSuccess: (result) => {
-      if (success) toast(typeof success === "string" ? success : success(result));
+      const text = typeof success === "function" ? success(result) : success;
+      if (text) toast(text);
     },
     onError: (error) => toast(String(error), true),
     // Published versions come from the internet and no action here changes them.

@@ -14,7 +14,7 @@
 
 </div>
 
-Boltyard runs Bitcoin Core, LND, Core Lightning and Lightning Terminal in Docker on **regtest**.
+Boltyard runs Bitcoin Core, LND, Core Lightning, Eclair and Lightning Terminal in Docker on **regtest**.
 Start with funded nodes and open channels, send a payment, then follow it hop by hop.
 The desktop app and CLI share the same networks, so you can inspect a test run on the canvas.
 
@@ -88,7 +88,7 @@ Look for a payment from `alice` to `bob`. Run `boltyard down demo` to stop the n
 | Create, save or move networks | [Networks and CLI](docs/networks.md) |
 | Reproduce a failed payment or simulate traffic | [Payments and statistics](docs/payments.md) |
 | Connect a wallet or find a node’s ports | [Connections and remote access](docs/connections.md) |
-| Configure a node or try LDK Server | [Configuration](docs/configuration.md) |
+| Configure a node, or try Eclair or LDK Server | [Configuration](docs/configuration.md) |
 | Diagnose a problem | [Troubleshooting and known limits](docs/troubleshooting.md) |
 | Evaluate Boltyard | [Performance and Polar comparison](docs/comparison.md) |
 

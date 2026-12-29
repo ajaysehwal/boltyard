@@ -31,7 +31,10 @@ use std::{
 };
 
 use async_trait::async_trait;
-use boltyard_adapters::{Bitcoind, LIT_DIR, P2P_PORT, cli, driver, image, litcli, startup};
+use boltyard_adapters::{
+    Bitcoind, ECLAIR_BITCOIND, LIT_DIR, P2P_PORT, check_bitcoind, cli, default_version, driver,
+    eclair_dockerfile, image, is_older, litcli, startup,
+};
 use boltyard_core::{
     Channel, ChannelState, ContainerSpec, Driver, Error, Invoice, LightningNode, NetworkSpec,
     NodeAccess, NodeContext, NodeKind, NodeSpec, Payment, Result, WebInterface, next_name,
@@ -114,14 +117,15 @@ pub struct Engine {
     shutting_down: watch::Sender<bool>,
 }
 
-struct Access<'a> {
-    runtime: &'a Runtime,
-    network: &'a str,
-    node: &'a str,
-    ports: &'a Ports,
+#[derive(Clone)]
+struct Access {
+    runtime: Runtime,
+    network: String,
+    node: String,
+    ports: Ports,
 }
 
-impl Access<'_> {
+impl Access {
     /// A node that crashed can keep its container running and a command in it waiting forever.
     async fn limit<T>(&self, work: impl Future<Output = Result<T>>) -> Result<T> {
         timeout(ANSWER_TIMEOUT, work)
@@ -131,21 +135,28 @@ impl Access<'_> {
 }
 
 #[async_trait]
-impl NodeAccess for Access<'_> {
+impl NodeAccess for Access {
     async fn read_file(&self, path: &str) -> Result<Vec<u8>> {
-        self.limit(self.runtime.read_file(self.network, self.node, path))
+        self.limit(self.runtime.read_file(&self.network, &self.node, path))
             .await
     }
 
     fn host_port(&self, container_port: u16) -> Result<u16> {
         self.ports.get(&container_port).copied().ok_or_else(|| {
-            Error::node(self.node, format!("port {container_port} is not published"))
+            Error::node(
+                &self.node,
+                format!("port {container_port} is not published"),
+            )
         })
     }
 
     async fn exec(&self, command: &[&str]) -> Result<String> {
-        self.limit(self.runtime.exec(self.network, self.node, command))
+        self.limit(self.runtime.exec(&self.network, &self.node, command))
             .await
+    }
+
+    fn share(&self) -> Arc<dyn NodeAccess> {
+        Arc::new(self.clone())
     }
 }
 
@@ -170,6 +181,55 @@ fn lightning_container(node: &NodeSpec, bitcoind_host: &str) -> Result<Container
         bitcoind_host,
         tor: node.tor.then(|| tor::access(&tor_host)),
     })
+}
+
+/// Fails if Bitcoin Core lacks what one of the nodes needs, or if the image of a node cannot be made.
+fn check_nodes(bitcoind: &NodeSpec, nodes: &[&NodeSpec]) -> Result<()> {
+    for node in nodes.iter().filter(|n| n.kind == NodeKind::Eclair) {
+        check_bitcoind(bitcoind)?;
+        eclair_image(node)?;
+    }
+    Ok(())
+}
+
+/// The image of an Eclair node and what builds it. `None` if the node brings its own image.
+///
+/// Boltyard's image is never downloaded: it is not published, and somebody else could take its name.
+fn eclair_image(node: &NodeSpec) -> Result<Option<(String, &'static str)>> {
+    if node.image.is_some() {
+        return Ok(None);
+    }
+    let version = node.version.as_deref();
+    let version = version.unwrap_or_else(|| default_version(NodeKind::Eclair));
+    let dockerfile = eclair_dockerfile(version).ok_or_else(|| {
+        Error::invalid(format!(
+            "Boltyard has no image of Eclair {version}. Use {}, or set `image` of `{}` to an image \
+             that you have",
+            default_version(NodeKind::Eclair),
+            node.name
+        ))
+    })?;
+    Ok(Some((image(node), dockerfile)))
+}
+
+/// Makes a new network use a Bitcoin Core version that its nodes work with.
+fn fit_bitcoind(spec: &mut NetworkSpec) {
+    if !spec.nodes.iter().any(|n| n.kind == NodeKind::Eclair) {
+        return;
+    }
+    let chain = spec
+        .nodes
+        .iter_mut()
+        .filter(|n| n.kind == NodeKind::Bitcoind);
+    for node in chain.filter(|n| n.image.is_none()) {
+        let version = node.version.as_deref();
+        if is_older(
+            version.unwrap_or(default_version(node.kind)),
+            ECLAIR_BITCOIND,
+        ) {
+            node.version = Some(ECLAIR_BITCOIND.into());
+        }
+    }
 }
 
 /// The port of the API that can be used from outside this computer.
@@ -319,6 +379,13 @@ impl Engine {
             // copy of another network, it could clash with a new node.
             node.volume = None;
         }
+        if spec.bitcoind()?.version.is_none() {
+            fit_bitcoind(&mut spec);
+        }
+        check_nodes(
+            spec.bitcoind()?,
+            &spec.lightning_nodes().collect::<Vec<_>>(),
+        )?;
         self.store.create(&spec)?;
         self.memory.forget_network(&spec.name);
         Ok(())
@@ -335,6 +402,7 @@ impl Engine {
         for node in &mut spec.nodes {
             node.version = Some(settings.version(node.kind).into());
         }
+        fit_bitcoind(&mut spec);
         Ok(spec)
     }
 
@@ -350,6 +418,7 @@ impl Engine {
     pub fn add_node(&self, network: &str, node: NodeSpec) -> Result<()> {
         let name = node.name.clone();
         self.store.update(network, |spec| {
+            check_nodes(spec.bitcoind()?, &[&node])?;
             spec.add(node)?;
             self.memory.forget(network, &name);
             Ok(())
@@ -374,6 +443,12 @@ impl Engine {
                 )));
             }
             check_command(&node, &spec.bitcoind()?.name)?;
+            match node.kind {
+                NodeKind::Bitcoind => {
+                    check_nodes(&node, &spec.lightning_nodes().collect::<Vec<_>>())?;
+                }
+                _ => check_nodes(spec.bitcoind()?, &[&node])?,
+            }
             for existing in spec.nodes.iter_mut().filter(|n| n.name == node.name) {
                 *existing = node.clone();
             }
@@ -475,7 +550,18 @@ impl Engine {
             version: Some(version.into()),
             ..NodeSpec::new("node", kind)
         };
+        if kind == NodeKind::Eclair {
+            return self.build_eclair(&spec).await;
+        }
         self.runtime.pull(&image(&spec)).await
+    }
+
+    /// Makes the image of an Eclair node, unless it exists.
+    async fn build_eclair(&self, node: &NodeSpec) -> Result<()> {
+        match eclair_image(node)? {
+            Some((image, dockerfile)) => self.runtime.ensure_built(&image, dockerfile).await,
+            None => Ok(()),
+        }
     }
 
     /// Opens a shell in a node's container where its command-line client just works.
@@ -500,7 +586,7 @@ impl Engine {
             match node.kind {
                 NodeKind::Bitcoind => "getblockchaininfo",
                 NodeKind::LdkServer => "get-node-info",
-                NodeKind::Lnd | NodeKind::Cln | NodeKind::Litd => "getinfo",
+                NodeKind::Lnd | NodeKind::Cln | NodeKind::Eclair | NodeKind::Litd => "getinfo",
             },
         );
         self.runtime.terminal(network, &node.name, &setup).await
@@ -579,6 +665,7 @@ impl Engine {
             // Before anything stops.
             check_command(node, &spec.bitcoind()?.name)?;
         }
+        check_nodes(spec.bitcoind()?, nodes)?;
         self.check_copies(network).await?;
         self.runtime.ensure_network(network).await?;
         if nodes.iter().any(|n| n.tor) {
@@ -586,7 +673,9 @@ impl Engine {
                 .ensure_built(tor::IMAGE, tor::DOCKERFILE)
                 .await?;
         }
-
+        for node in nodes.iter().filter(|n| n.kind == NodeKind::Eclair) {
+            self.build_eclair(node).await?;
+        }
         if nodes.iter().any(|n| n.lnc) {
             // Before anything stops, because the first download takes a while.
             self.runtime.ensure_image(lnc::IMAGE).await?;
@@ -974,12 +1063,7 @@ impl Engine {
         let port = remote_port(node)?;
         let info = self.connect(network, node).await?.info().await?;
         let ports = self.ports(network, name).await?;
-        let access = Access {
-            runtime: &self.runtime,
-            network,
-            node: name,
-            ports: &ports,
-        };
+        let access = self.access(network, name, &ports);
         let address = format!("{host}:{port}");
         for address in [Some(&address), info.onion.as_ref()].into_iter().flatten() {
             let command = tor::is_published(address);
@@ -1123,12 +1207,7 @@ impl Engine {
     }
 
     fn web_of(&self, network: &str, node: &NodeSpec, ports: &Ports) -> Option<WebInterface> {
-        driver(node.kind)?.web(&Access {
-            runtime: &self.runtime,
-            network,
-            node: &node.name,
-            ports,
-        })
+        driver(node.kind)?.web(&self.access(network, &node.name, ports))
     }
 
     /// Gives a running node a public address. It lasts until the node or the network is stopped.
@@ -1200,12 +1279,7 @@ impl Engine {
             self.reachable.lock().await.insert(host.clone());
         }
         let ports = self.ports(network, &node.name).await?;
-        let access = Access {
-            runtime: &self.runtime,
-            network,
-            node: &node.name,
-            ports: &ports,
-        };
+        let access = self.access(network, &node.name, &ports);
         let (link, secret) = lightning_driver(node)?
             .wallet_link(&access, &format!("{host}:443"))
             .await?;
@@ -1260,15 +1334,19 @@ impl Engine {
         ports.ok_or_else(|| Error::invalid(format!("`{node}` is not running")))
     }
 
+    fn access(&self, network: &str, node: &str, ports: &Ports) -> Access {
+        Access {
+            runtime: self.runtime.clone(),
+            network: network.into(),
+            node: node.into(),
+            ports: ports.clone(),
+        }
+    }
+
     async fn chain(&self, spec: &NetworkSpec) -> Result<Bitcoind> {
         let node = &spec.bitcoind()?.name;
         let ports = self.ports(&spec.name, node).await?;
-        let access = Access {
-            runtime: &self.runtime,
-            network: &spec.name,
-            node,
-            ports: &ports,
-        };
+        let access = self.access(&spec.name, node, &ports);
         Bitcoind::connect(node, &access).await
     }
 
@@ -1281,12 +1359,7 @@ impl Engine {
             return Ok(node.clone());
         }
         // The lock is not held here, so one slow node never blocks calls to the others.
-        let access = Access {
-            runtime: &self.runtime,
-            network,
-            node: &spec.name,
-            ports: &ports,
-        };
+        let access = self.access(network, &spec.name, &ports);
         let node = lightning_driver(spec)?.connect(&spec.name, &access).await?;
         self.connections
             .lock()

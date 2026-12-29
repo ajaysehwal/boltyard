@@ -115,12 +115,14 @@ Stop the network in Polar, export it there, and import the `.polar.zip` file.
 
 | Comes across | Stays behind |
 | --- | --- |
-| Bitcoin Core, LND and Core Lightning nodes, with their wallets, keys and names | Eclair, Lightning Terminal, Taproot Assets and btcd nodes |
+| Bitcoin Core, LND, Core Lightning and Eclair nodes, with their wallets, keys and names | Lightning Terminal, Taproot Assets and btcd nodes |
 | The blockchain, channels, balances and payment history | Other Bitcoin Core nodes than the first |
 | Where the nodes are on the canvas, and automatic mining | Custom images, start commands and payment simulations |
 
 - Nodes run the same version from the official images. Versions before Bitcoin Core 27.0, LND 0.18.0 and Core
   Lightning 24.11.1 move up to those, and Core Lightning 25.12 to 25.12.1, because it cannot spend its coins.
+- Eclair nodes run 0.14.10, and Bitcoin Core moves up to 32.1 for them. In Polar they share one on-chain wallet with
+  Bitcoin Core. Here each gets a new one, and the coins from before stay with Bitcoin Core.
 - Channels to a node that stays behind are still listed, but do not work.
 - Certificates are new, so copy them again into apps that use them. Macaroons and runes stay the same.
 - Do not run the network in Polar and in Boltyard at the same time.

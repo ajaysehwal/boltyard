@@ -80,6 +80,7 @@ pub fn docs(kind: NodeKind) -> Vec<Credential> {
             ("gRPC", "https://docs.corelightning.org/docs/grpc"),
         ],
         NodeKind::LdkServer => &[("gRPC", "https://github.com/lightningdevkit/ldk-server")],
+        NodeKind::Eclair => &[("API", "https://acinq.github.io/eclair")],
     };
     pages
         .iter()

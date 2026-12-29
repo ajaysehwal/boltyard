@@ -30,7 +30,7 @@
     "targets": "all",
     "category": "DeveloperTool",
     "shortDescription": "Lightning networks on your computer",
-    "longDescription": "Runs real Bitcoin Core, LND, Core Lightning and Lightning Terminal nodes in Docker on regtest.",
+    "longDescription": "Runs real Bitcoin Core, LND, Core Lightning, Eclair and Lightning Terminal nodes in Docker on regtest.",
     "homepage": "https://github.com/ajaysehwal/boltyard",
     "license": "MIT",
     "linux": {

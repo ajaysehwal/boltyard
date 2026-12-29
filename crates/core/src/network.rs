@@ -16,6 +16,7 @@ pub enum NodeKind {
     Lnd,
     Cln,
     LdkServer,
+    Eclair,
     /// Lightning Terminal, which runs an LND node of its own.
     Litd,
 }
@@ -609,7 +610,7 @@ mod tests {
         };
         let tor = |kind| valid(kind, |n| n.tor = true);
         assert!(tor(NodeKind::Lnd) && tor(NodeKind::Cln) && tor(NodeKind::Litd));
-        assert!(!tor(NodeKind::LdkServer));
+        assert!(!tor(NodeKind::LdkServer) && !tor(NodeKind::Eclair));
         let lnc = |kind| valid(kind, |n| n.lnc = true);
         assert!(lnc(NodeKind::Lnd));
         assert!(!lnc(NodeKind::Cln) && !lnc(NodeKind::LdkServer) && !lnc(NodeKind::Litd));

@@ -10,7 +10,7 @@ use boltyard_adapters::{Bitcoind, P2P_PORT, cli, docs, driver};
 use boltyard_core::{ConnectInfo, Credential, Error, NodeAccess, Result, Secret};
 use boltyard_runtime::Runtime;
 
-use crate::{Access, Engine};
+use crate::Engine;
 
 /// Macaroons, runes and certificates that the user asked for as files, because the ones of the
 /// nodes are inside Docker.
@@ -73,12 +73,7 @@ impl Engine {
         let spec = self.store.load(network)?;
         let node = spec.node(node)?;
         let ports = self.ports(network, &node.name).await?;
-        let access = Access {
-            runtime: &self.runtime,
-            network,
-            node: &node.name,
-            ports: &ports,
-        };
+        let access = self.access(network, &node.name, &ports);
         let mut info = match driver(node.kind) {
             Some(driver) => {
                 let mut info = driver.connect_info(&access).await?;
@@ -94,7 +89,13 @@ impl Engine {
         };
         let (program, options) = cli(node.kind)[0];
         let container = Runtime::container_name(network, &node.name);
-        info.shell = format!("docker exec -it {container} {program} {options}");
+        info.shell = match options.contains('$') {
+            // The options read files in the container, not on this computer.
+            true => {
+                format!("docker exec -it {container} sh -c '{program} {options} \"$@\"' {program}")
+            }
+            false => format!("docker exec -it {container} {program} {options}"),
+        };
         info.docs = docs(node.kind);
         Ok(info)
     }

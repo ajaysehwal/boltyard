@@ -140,6 +140,30 @@ function connectInfo({ name, kind, ports, info }: NetworkState["nodes"][number])
         { label: "gRPC", value: "https://docs.corelightning.org/docs/grpc" },
       ],
     };
+  if (kind === "eclair") {
+    const api = address("API", "http://", 8080);
+    const password = hex(`password ${name}`, 32);
+    return {
+      addresses: [
+        api,
+        { label: "WebSocket", value: `${api.value.replace("http", "ws")}/ws` },
+        peer,
+      ],
+      logins: [
+        {
+          name: "Full",
+          about: "Can do everything. The user name is empty.",
+          secrets: [secret("Password", "api.password", { Text: password })],
+          links: [],
+          env: `ECLAIR_NETWORK=regtest\nECLAIR_API_URL=${api.value}\nECLAIR_API_PASSWORD=${password}`,
+          curl: `curl --user :${password} --request POST ${api.value}/getinfo`,
+        },
+      ],
+      certificates: [],
+      shell: `docker exec -it boltyard-demo--${name} sh -c 'eclair-cli -p $(cat /data/boltyard/password) "$@"' eclair-cli`,
+      docs: [{ label: "API", value: "https://acinq.github.io/eclair" }],
+    };
+  }
   const others = {
     "Lightning Terminal": "Can manage sessions and accounts.",
     "Taproot Assets": "Can do everything with Taproot Assets.",
@@ -190,6 +214,7 @@ const commands: Record<NodeKind, string> = {
   -rpcpassword={{rpcPass}}
   -zmqpubrawblock=tcp://0.0.0.0:28334
   -zmqpubrawtx=tcp://0.0.0.0:28335
+  -zmqpubhashblock=tcp://0.0.0.0:28334
 `,
   lnd: `lnd
   --bitcoin.regtest
@@ -262,6 +287,21 @@ const commands: Record<NodeKind, string> = {
   --lnd.bitcoind.zmqpubrawtx=tcp://{{backendName}}:28335
   --lnd.externalip={{name}}:9735
 `,
+  eclair: `eclair-node.sh
+  -Declair.chain=regtest
+  -Declair.node-alias={{name}}
+  -Declair.api.enabled=true
+  -Declair.api.binding-ip=0.0.0.0
+  -Declair.channel.min-depth-blocks=6
+  -Declair.api.port=8080
+  -Declair.bitcoind.host={{backendName}}
+  -Declair.bitcoind.rpcport=18443
+  -Declair.bitcoind.rpcuser={{rpcUser}}
+  -Declair.bitcoind.rpcpassword={{rpcPass}}
+  -Declair.bitcoind.zmqblock=tcp://{{backendName}}:28334
+  -Declair.bitcoind.zmqtx=tcp://{{backendName}}:28335
+  -Declair.datadir=/data
+`,
   "ldk-server": `ldk-server
   --node-network=regtest
   --node-alias={{name}}
@@ -284,6 +324,7 @@ const versions: Record<NodeKind, string> = {
   lnd: "v0.22.0-beta",
   cln: "v26.12.1",
   litd: "v0.18.0",
+  eclair: "0.14.10",
   "ldk-server": "e355309",
 };
 
@@ -312,12 +353,12 @@ const node = (
     kind === "bitcoind"
       ? null
       : {
-          create_offers: kind === "cln" || kind === "litd",
-          pay_offers: kind === "cln",
-          splicing: false,
-          hold_invoices: kind !== "cln",
-          remote_port: 8080,
-          lnc: kind !== "cln",
+          create_offers: kind === "cln" || kind === "litd" || kind === "eclair",
+          pay_offers: kind === "cln" || kind === "eclair",
+          splicing: kind === "eclair",
+          hold_invoices: kind !== "cln" && kind !== "eclair",
+          remote_port: kind === "eclair" ? null : 8080,
+          lnc: kind !== "cln" && kind !== "eclair",
           lnc_built_in: kind === "litd",
         },
   info:
@@ -332,7 +373,7 @@ const node = (
           synced: true,
         },
   block_height: 144,
-  balance: { onchain_sat, onchain_spendable_sat: onchain_sat - 10_000, lightning_sat },
+  balance: { onchain_sat, onchain_spendable_sat: Math.max(0, onchain_sat - 10_000), lightning_sat },
   channels: [],
 });
 
@@ -566,7 +607,7 @@ const imports: Record<ImportPlan["source"], ImportPlan> = {
       },
       {
         kind: "left-out",
-        text: "dave, an Eclair node. Others keep their channels to it, but cannot use them.",
+        text: "dave, a Lightning Terminal node. Others keep their channels to it, but cannot use them.",
       },
       {
         kind: "changed",
@@ -731,9 +772,14 @@ mockIPC(
           routed: 0,
           earned_msat: 0,
           cpu_percent: null,
-          memory_bytes: { bitcoind: 69e6, lnd: 118e6, cln: 414e6, litd: 240e6, "ldk-server": 6e6 }[
-            n.kind
-          ],
+          memory_bytes: {
+            bitcoind: 69e6,
+            lnd: 118e6,
+            cln: 414e6,
+            litd: 240e6,
+            eclair: 275e6,
+            "ldk-server": 6e6,
+          }[n.kind],
         })),
         history: [],
       };
@@ -872,7 +918,7 @@ mockIPC(
     });
     if (cmd === "add_node") {
       const { node: added } = args as { node: { name: string; kind: NodeKind } };
-      nodes.push(node(added.name, added.kind));
+      nodes.push(node(added.name, added.kind, 0, 0));
       return null;
     }
     const target = nodes.find((n) => n.name === (args as { node?: string }).node);
@@ -957,7 +1003,9 @@ mockIPC(
     }
     if (cmd === "default_command") return commands[(args as { kind: NodeKind }).kind];
     if (cmd === "configure_node") {
-      const { name, kind, command = "" } = (args as { node: NodeSpec }).node;
+      const { name, kind, version, command = "" } = (args as { node: NodeSpec }).node;
+      const changed = nodes.find((n) => n.name === name);
+      if (changed && version) changed.version = version;
       const missing = ["--noseedbackup", "--restlisten"].find((o) => !command.includes(o));
       if (kind === "lnd" && missing)
         throw `the command of ${name} needs \`${missing}\`, or Boltyard cannot use the node`;
@@ -965,7 +1013,11 @@ mockIPC(
       else changedCommands.set(name, command);
       return null;
     }
-    if (cmd === "spec") return { name: "demo", node: nodes.map((n) => spec(n.name, n.kind)) };
+    if (cmd === "spec")
+      return {
+        name: "demo",
+        node: nodes.map((n) => ({ ...spec(n.name, n.kind), version: n.version })),
+      };
     if (cmd === "images")
       return [
         {
@@ -973,24 +1025,35 @@ mockIPC(
           repository: "bitcoin/bitcoin",
           version: "31.3",
           default_version: "31.3",
+          bitcoind: null,
         },
         {
           kind: "lnd",
           repository: "lightninglabs/lnd",
           version: "v0.22.0-beta",
           default_version: "v0.22.0-beta",
+          bitcoind: null,
         },
         {
           kind: "cln",
           repository: "elementsproject/lightningd",
           version: "v26.12.1",
           default_version: "v26.12.1",
+          bitcoind: null,
         },
         {
           kind: "litd",
           repository: "lightninglabs/lightning-terminal",
           version: "v0.18.0",
           default_version: "v0.18.0",
+          bitcoind: null,
+        },
+        {
+          kind: "eclair",
+          repository: "boltyard/eclair",
+          version: "0.14.10",
+          default_version: "0.14.10",
+          bitcoind: "32.1",
         },
       ];
     if (cmd === "available_versions")
