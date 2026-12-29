@@ -17,7 +17,7 @@ import {
   type ReactFlowInstance,
   useNodesState,
 } from "@xyflow/react";
-import { Globe, LayoutGrid, Tag, X } from "lucide-react";
+import { Coins, Globe, LayoutGrid, Tag, X } from "lucide-react";
 import {
   createContext,
   memo,
@@ -145,6 +145,11 @@ const NodeCard = memo(({ data: { state, card, faded }, selected }: NodeProps<Nod
       <div className="flex h-11 items-center gap-2.5 px-4">
         <StatusDot status={status} />
         <span className="flex-1 truncate text-[14px] font-semibold">{name}</span>
+        {state.cashu && (
+          <span role="img" aria-label="Backs a Cashu mint" title="Backs a Cashu mint">
+            <Coins size={15} aria-hidden className="text-accent" />
+          </span>
+        )}
         {state.tunnel && (
           <span role="img" aria-label="Has a public address" title="Has a public address">
             <Globe size={14} aria-hidden className="text-accent" />

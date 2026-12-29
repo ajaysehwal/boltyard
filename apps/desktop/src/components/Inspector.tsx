@@ -29,6 +29,7 @@ import {
   Tabs,
 } from "../ui";
 import { ActionForm, Actions } from "./Actions";
+import { Cashu } from "./Cashu";
 import { Config } from "./Config";
 import { Connection } from "./Connection";
 import type { DockTab } from "./Dock";
@@ -114,6 +115,9 @@ export function NodeInspector({
         )}
         {(tab === "connect" || tab === "actions" || tab === "payments") && !running && (
           <p className="p-4 text-muted">Start this node to use it.</p>
+        )}
+        {tab === "connect" && node.status === "stopped" && node.cashu && (
+          <Cashu network={network} node={node} />
         )}
         {tab === "connect" && running && <Connect network={network} node={node} />}
         {tab === "actions" &&
@@ -320,6 +324,9 @@ function Connect({ network, node }: NodeProps) {
   return (
     <>
       {node.web && <WebAccess network={network} node={node} web={node.web} />}
+      {(node.kind === "lnd" || node.kind === "cln") && (
+        <Cashu key={`cashu-${node.name}`} network={network} node={node} />
+      )}
       <Connection key={node.name} network={network} node={node} />
       {remote && <TorAccess network={network} node={node} />}
       {node.capabilities?.lnc && <LightningNodeConnect network={network} node={node} />}

@@ -94,6 +94,9 @@ pub struct NodeSpec {
     /// Lets apps connect with a pairing phrase, through Lightning Node Connect.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lnc: bool,
+    /// Run a Cashu mint backed by this node.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cashu: bool,
     /// The node's whole startup command, if it is not Boltyard's own. See [`crate::Startup`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -115,6 +118,7 @@ impl NodeSpec {
             volume: None,
             tor: false,
             lnc: false,
+            cashu: false,
             command: None,
             args: Vec::new(),
             env: BTreeMap::new(),
@@ -191,6 +195,9 @@ impl NetworkSpec {
                     "`{}` cannot use Tor, only LND, Core Lightning and Lightning Terminal can",
                     node.name
                 )));
+            }
+            if node.cashu && !matches!(node.kind, NodeKind::Lnd | NodeKind::Cln) {
+                return Err(Error::invalid("a Cashu mint needs LND or Core Lightning"));
             }
             if node.lnc && node.kind == NodeKind::Litd {
                 return Err(Error::invalid(format!(
@@ -611,6 +618,9 @@ mod tests {
         let tor = |kind| valid(kind, |n| n.tor = true);
         assert!(tor(NodeKind::Lnd) && tor(NodeKind::Cln) && tor(NodeKind::Litd));
         assert!(!tor(NodeKind::LdkServer) && !tor(NodeKind::Eclair));
+        let mint = |kind| valid(kind, |n| n.cashu = true);
+        assert!(mint(NodeKind::Lnd) && mint(NodeKind::Cln) && !mint(NodeKind::Eclair));
+        assert!(!mint(NodeKind::LdkServer) && !mint(NodeKind::Litd));
         let lnc = |kind| valid(kind, |n| n.lnc = true);
         assert!(lnc(NodeKind::Lnd));
         assert!(!lnc(NodeKind::Cln) && !lnc(NodeKind::LdkServer) && !lnc(NodeKind::Litd));

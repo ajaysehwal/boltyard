@@ -1,6 +1,7 @@
 import { Channel as Stream, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { AutoPay } from "./bindings/AutoPay";
+import type { CashuMint } from "./bindings/CashuMint";
 import type { Channel } from "./bindings/Channel";
 import type { ConnectInfo } from "./bindings/ConnectInfo";
 import type { Event } from "./bindings/Event";
@@ -124,6 +125,11 @@ export const api = {
   setTor: (network: string, node: string, on: boolean) =>
     invoke<void>("set_tor", { network, node, on }),
   /** Restarts the node if it is running. */
+  cashu: (network: string, node: string) => invoke<CashuMint>("cashu", { network, node }),
+  setCashu: (network: string, node: string, on: boolean) =>
+    invoke<void>("set_cashu", { network, node, on }),
+  setCashuTunnel: (network: string, node: string, on: boolean) =>
+    invoke<void>("set_cashu_tunnel", { network, node, on }),
   setLnc: (network: string, node: string, on: boolean) =>
     invoke<void>("set_lnc", { network, node, on }),
   /** Every session, also those that have ended, newest first. */

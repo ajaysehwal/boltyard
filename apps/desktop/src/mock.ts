@@ -348,6 +348,7 @@ const node = (
   tunnel: false,
   tor: false,
   lnc: kind === "litd",
+  cashu: false,
   web: kind === "litd" ? { url: "http://localhost:50014", password: "boltyard" } : null,
   capabilities:
     kind === "bitcoind"
@@ -926,6 +927,7 @@ mockIPC(
       ...(changedCommands.has(name) && { command: changedCommands.get(name) }),
       tor: false,
       lnc: false,
+      cashu: false,
       args: [],
       env: {},
     });
@@ -973,6 +975,20 @@ mockIPC(
         socks: "127.0.0.1:50050",
       };
     }
+    if (target && cmd === "set_cashu") {
+      target.cashu = (args as { on: boolean }).on;
+      if (!target.cashu) publishedMints.delete(target);
+    }
+    if (target && cmd === "set_cashu_tunnel") {
+      if ((args as { on: boolean }).on) publishedMints.add(target);
+      else publishedMints.delete(target);
+    }
+    if (target && cmd === "cashu")
+      return {
+        enabled: target.cashu,
+        url: target.cashu && target.status === "running" ? "http://127.0.0.1:8085" : null,
+        public_url: publishedMints.has(target) ? "https://mint.example.org" : null,
+      };
     if (target && cmd === "set_lnc") target.lnc = (args as { on: boolean }).on;
     if (cmd === "lnc_sessions") return sessions;
     if (cmd === "revoke_lnc_session")
@@ -1144,3 +1160,5 @@ mockIPC(
   },
   { shouldMockEvents: true },
 );
+
+const publishedMints = new WeakSet<object>();

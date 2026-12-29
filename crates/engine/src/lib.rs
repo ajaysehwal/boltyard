@@ -4,6 +4,7 @@
 
 mod automine;
 mod autopay;
+mod cashu;
 mod connect;
 mod export;
 mod hold;
@@ -54,6 +55,7 @@ use tokio::{
 
 pub use autopay::{AutoPayOutcome, AutoPayTally, AutoPayment};
 pub use boltyard_adapters::docs;
+pub use cashu::CashuMint;
 use connect::SavedKeys;
 pub use export::Exported;
 pub use import::{ImportNote, ImportPlan, ImportSource, Imported, ImportedNode, NoteKind};
@@ -433,6 +435,7 @@ impl Engine {
             let current = spec.node(&node.name)?;
             // Not a setting: pointing it elsewhere would lose the node's wallet.
             node.volume = current.volume.clone();
+            node.cashu = current.cashu;
             // One that is not changed gets better with new versions of Boltyard.
             node.command = node.command.take().filter(|command| {
                 let command = command.trim();
@@ -480,6 +483,11 @@ impl Engine {
         let _guard = self.change(network).await;
         let spec = self.store.load(network)?;
         let target = spec.node(node)?;
+        if target.cashu {
+            return Err(Error::invalid(format!(
+                "The Cashu mint needs {node}. Turn it off before deleting the node and its mint data."
+            )));
+        }
         if !target.kind.is_lightning() {
             return Err(Error::invalid(format!(
                 "the network cannot work without `{node}`"
@@ -518,6 +526,7 @@ impl Engine {
             .lock()
             .await
             .remove(&(network.into(), node.into()));
+        self.stop_mint(network, node).await?;
         self.runtime.rename_node(network, node, name).await?;
         // They lead to the old name. The onion address is kept with the node's data.
         self.remove_helpers(network, node).await?;
@@ -677,6 +686,9 @@ impl Engine {
         }
         for node in nodes.iter().filter(|n| n.kind == NodeKind::Eclair) {
             self.build_eclair(node).await?;
+        }
+        if nodes.iter().any(|n| n.cashu) {
+            self.runtime.ensure_image(cashu::IMAGE).await?;
         }
         if nodes.iter().any(|n| n.lnc) {
             // Before anything stops, because the first download takes a while.
@@ -867,6 +879,15 @@ impl Engine {
         if node.lnc && !works {
             self.start_lnc(network, node).await?;
         }
+        if node.cashu {
+            self.start_mint(network, node).await?;
+        } else if self
+            .runtime
+            .is_helper_running(network, &node.name, Helper::Mint)
+            .await?
+        {
+            self.stop_mint(network, &node.name).await?;
+        }
         self.emit(network, &node.name, NodeStatus::Running);
         Ok(())
     }
@@ -965,6 +986,10 @@ impl Engine {
     }
 
     async fn remove_helpers(&self, network: &str, node: &str) -> Result<()> {
+        self.stop_mint(network, node).await?;
+        self.runtime
+            .remove_helper(network, node, Helper::Mint)
+            .await?;
         tokio::try_join!(
             self.runtime.remove_helper(network, node, Helper::Tunnel),
             self.runtime.remove_helper(network, node, Helper::Tor),
@@ -1297,6 +1322,7 @@ impl Engine {
             .lock()
             .await
             .remove(&(network.into(), node.into()));
+        self.stop_mint(network, node).await?;
         self.runtime.stop_node(network, node).await?;
         self.emit(network, node, NodeStatus::Stopped);
         Ok(())

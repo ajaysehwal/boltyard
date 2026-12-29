@@ -380,7 +380,7 @@ impl Engine {
         let network = &old.name;
         try_join_all(old.nodes.iter().map(|node| async move {
             // They hold on to the old data. The next start creates them again.
-            for helper in [Helper::Tor, Helper::Lnc] {
+            for helper in [Helper::Tor, Helper::Lnc, Helper::Mint] {
                 self.runtime
                     .remove_helper(network, &node.name, helper)
                     .await?;

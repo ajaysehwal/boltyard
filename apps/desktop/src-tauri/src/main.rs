@@ -367,6 +367,50 @@ async fn set_tor(
 }
 
 #[tauri::command]
+async fn cashu(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+) -> CommandResult<boltyard_engine::CashuMint> {
+    app.engine(&handle)
+        .await?
+        .cashu(&network, &node)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn set_cashu(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+    on: bool,
+) -> CommandResult<()> {
+    app.engine(&handle)
+        .await?
+        .set_cashu(&network, &node, on)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn set_cashu_tunnel(
+    app: State<'_, App>,
+    handle: AppHandle,
+    network: String,
+    node: String,
+    on: bool,
+) -> CommandResult<()> {
+    app.engine(&handle)
+        .await?
+        .set_cashu_tunnel(&network, &node, on)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
 async fn set_lnc(
     app: State<'_, App>,
     handle: AppHandle,
@@ -1223,6 +1267,9 @@ fn main() {
             close_tunnel,
             tor,
             set_tor,
+            cashu,
+            set_cashu,
+            set_cashu_tunnel,
             set_lnc,
             lnc_sessions,
             add_lnc_session,
