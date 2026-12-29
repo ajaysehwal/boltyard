@@ -127,7 +127,7 @@ boltyard cashu ecash alice off    # stop it and keep its data
 - **Data.** The keys and database of the mint are part of the node's data, so also of its snapshots and exports.
 - **Snapshots.** Going back to one also takes back the mint, but not your wallet. Use a separate test wallet,
   and keep its state from the same time.
-- **Problems.** A mint that cannot start does not keep the network from starting. Its coin on the canvas turns
-  amber, and the **Connect** tab says why.
+- **Problems.** A mint that cannot start does not keep the network from starting. Its logo on the canvas gets an
+  amber dot, and the **Connect** tab says why.
 
 Turn off the mint before deleting its node.

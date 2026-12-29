@@ -17,7 +17,7 @@ import {
   type ReactFlowInstance,
   useNodesState,
 } from "@xyflow/react";
-import { Coins, Globe, LayoutGrid, Tag, X } from "lucide-react";
+import { Globe, LayoutGrid, Tag, X } from "lucide-react";
 import {
   createContext,
   memo,
@@ -65,7 +65,7 @@ import {
 import { endsKey, layoutKey } from "../layout";
 import { usePreferences } from "../preferences";
 import { useStored } from "../store";
-import { KindMark, StatusDot, sats, short } from "../ui";
+import { CashuLogo, KindMark, StatusDot, sats, short } from "../ui";
 import { TorIcon } from "./TorIcon";
 
 type NodeCardType = Node<{ state: NodeState; card: Card; faded: boolean }, "card">;
@@ -148,8 +148,11 @@ const NodeCard = memo(({ data: { state, card, faded }, selected }: NodeProps<Nod
         <StatusDot status={status} />
         <span className="flex-1 truncate text-[14px] font-semibold">{name}</span>
         {state.cashu && (
-          <span role="img" aria-label={mintTitle} title={mintTitle}>
-            <Coins size={15} aria-hidden className={mintDown ? "text-warn" : "text-accent"} />
+          <span role="img" aria-label={mintTitle} title={mintTitle} className="relative">
+            <CashuLogo className="size-4.5" />
+            {mintDown && (
+              <span className="absolute -right-1 -bottom-1 size-2.5 rounded-full border-2 border-surface bg-warn" />
+            )}
           </span>
         )}
         {state.tunnel && (
@@ -159,7 +162,7 @@ const NodeCard = memo(({ data: { state, card, faded }, selected }: NodeProps<Nod
         )}
         {state.tor && (
           <span role="img" aria-label="Has an onion address" title="Has an onion address">
-            <TorIcon size={14} aria-hidden className="text-accent" />
+            <TorIcon size={17} aria-hidden />
           </span>
         )}
         <KindMark kind={kind} />

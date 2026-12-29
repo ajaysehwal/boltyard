@@ -19,6 +19,7 @@ import {
 } from "react";
 import type { NodeKind } from "./bindings/NodeKind";
 import bitcoind from "./logos/bitcoind.svg";
+import cashu from "./logos/cashu.svg";
 import cln from "./logos/cln.png";
 import eclair from "./logos/eclair.png";
 import litd from "./logos/litd.svg";
@@ -68,6 +69,11 @@ export function KindMark({ kind, beside }: { kind: NodeKind; beside?: boolean })
     </span>
   );
 }
+
+/** The logo of Cashu, next to text that says what it stands for. */
+export const CashuLogo = ({ className = "size-4" }: { className?: string }) => (
+  <img src={cashu} alt="" draggable={false} className={`shrink-0 object-contain ${className}`} />
+);
 
 const variants = {
   primary: "bg-accent text-on-accent hover:brightness-110 disabled:bg-hover disabled:text-muted",
@@ -522,15 +528,21 @@ export function Section({
   title,
   action,
   children,
+  icon,
 }: {
   title: string;
+  /** Shown before the title. */
+  icon?: ReactNode;
   action?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <section className="flex flex-col gap-3 border-b border-line p-4 last:border-b-0">
       <div className="flex items-center justify-between">
-        <h3 className="font-semibold">{title}</h3>
+        <h3 className="flex items-center gap-2 font-semibold">
+          {icon}
+          {title}
+        </h3>
         {action}
       </div>
       {children}
