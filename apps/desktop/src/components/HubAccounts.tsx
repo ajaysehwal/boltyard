@@ -37,6 +37,7 @@ export function HubAccountsDialog({ network, node, accounts, initial, onClose }:
             ? `${nameOf(shown)} on ${node}`
             : `Accounts of ${node}`
       }
+      size="medium"
       leading={
         view !== "list" && <IconButton icon={ArrowLeft} label="All accounts" onClick={back} />
       }
@@ -61,7 +62,7 @@ export function HubAccountsDialog({ network, node, accounts, initial, onClose }:
               New account
             </Button>
           </div>
-          <div className="h-80 overflow-y-auto border-t border-line">
+          <div className="h-100 overflow-y-auto border-t border-line">
             {accounts.length ? (
               <ul className="divide-y divide-line">
                 {accounts.map((account) => (

@@ -249,6 +249,7 @@ function Sessions({
         </p>
         {!builtIn && (
           <Button
+            variant="off"
             busy={turnOff.pending}
             title="Restarts the node. Sessions work again when you turn it back on."
             onClick={() => turnOff.run([], onClose)}

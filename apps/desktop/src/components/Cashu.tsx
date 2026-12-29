@@ -28,7 +28,11 @@ export function Cashu({ network, node }: { network: string; node: NodeState }) {
         <p className="text-muted">
           The mint will start with {name}. Turning it off keeps its data.
         </p>
-        <Button busy={toggle.pending} onClick={() => toggle.run([network, name, false])}>
+        <Button
+          variant="off"
+          busy={toggle.pending}
+          onClick={() => toggle.run([network, name, false])}
+        >
           Turn off mint
         </Button>
       </Section>
@@ -74,6 +78,7 @@ export function Cashu({ network, node }: { network: string; node: NodeState }) {
       )}
       {node.cashu && (
         <Button
+          variant="off"
           busy={toggle.pending}
           disabled={tunnel.pending}
           onClick={() => toggle.run([network, name, false])}

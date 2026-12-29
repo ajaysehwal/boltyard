@@ -158,6 +158,8 @@ boltyard lndhub shop alice off                           # stop it and keep the 
 - **Payments.** Accounts of one hub pay each other at once and without a fee. Payments to other nodes use the
   channels of the node. The sats and the highest possible fee (1%, or 10 sats if that is more) are held back
   until the payment is done, and what was not needed comes back.
+- **Emulators.** Wallets in the iOS Simulator use the normal link. In the Android emulator, replace
+  `127.0.0.1` in the link with `10.0.2.2`.
 - **Phones.** The links only work on this computer at first. Choose **Use from a phone** and confirm, or use
   `publish` and `unpublish` instead of `on`. The links then have a temporary Cloudflare address, which leads only
   to the hub and is another one each time, and each account shows a QR code. Anyone who has the address can
