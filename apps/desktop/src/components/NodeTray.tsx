@@ -105,7 +105,7 @@ export function NodeTray({ open, onHover, onDrop, onPick, onClose }: Props) {
                   {versions.get(kind)}
                 </span>
               </span>
-              <KindMark kind={kind} />
+              <KindMark kind={kind} beside />
             </button>
           ))}
           <p className="ml-1 hidden text-muted @3xl:block">
@@ -121,7 +121,7 @@ export function NodeTray({ open, onHover, onDrop, onPick, onClose }: Props) {
             className="pointer-events-none fixed z-50 flex h-11 w-56 -translate-1/2 cursor-grabbing items-center justify-between rounded-xl border border-accent bg-surface px-3.5 text-[14px] font-semibold opacity-90 shadow-xl"
           >
             {kinds[drag.kind].label}
-            <KindMark kind={drag.kind} />
+            <KindMark kind={drag.kind} beside />
           </div>,
           document.body,
         )}

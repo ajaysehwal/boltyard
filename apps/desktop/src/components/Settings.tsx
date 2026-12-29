@@ -182,7 +182,7 @@ function ImageRow({ image }: { image: ImageSettings }) {
       <div className="mr-auto min-w-0">
         <p className="flex items-center gap-2 font-medium">
           {kinds[kind].label}
-          <KindMark kind={kind} />
+          <KindMark kind={kind} beside />
         </p>
         <p className="truncate font-mono text-[12px] text-muted select-text">{repository}</p>
       </div>
