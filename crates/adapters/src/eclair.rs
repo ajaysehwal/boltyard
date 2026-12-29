@@ -72,23 +72,31 @@ pub fn check_bitcoind(bitcoind: &NodeSpec) -> Result<()> {
         )));
     }
     let options = bitcoind::Bitcoind::container(bitcoind)?.cmd;
-    // The last one counts.
-    let value = |wanted: &str| {
-        options.iter().rev().find_map(|option| {
-            let (name, value) = option.split_once('=').unwrap_or((option, ""));
-            (name.trim_start_matches('-') == wanted).then_some(value)
-        })
-    };
+    let options = options.iter().map(|option| {
+        let (name, value) = option.split_once('=').unwrap_or((option, ""));
+        (name.trim_start_matches('-'), value)
+    });
     let missing = |option: &str| {
         Error::invalid(format!(
             "Eclair needs `{option}` in the startup command of `{name}`"
         ))
     };
-    if value("txindex").is_none_or(|v| v == "0") {
+    // The last one counts. Bitcoin Core takes values that are not numbers for no.
+    let is_yes = |value: &str| value.is_empty() || value.parse().is_ok_and(|v: i64| v != 0);
+    let index = options.clone().rev().find_map(|(name, value)| match name {
+        "txindex" => Some(is_yes(value)),
+        "notxindex" => Some(!is_yes(value)),
+        _ => None,
+    });
+    if index != Some(true) {
         return Err(missing("-txindex"));
     }
     let blocks = format!(":{}", bitcoind::ZMQ_BLOCK_PORT);
-    if value("zmqpubhashblock").is_none_or(|v| !v.ends_with(&blocks)) {
+    // There can be several, for other programs.
+    if !options
+        .into_iter()
+        .any(|(name, value)| name == "zmqpubhashblock" && value.ends_with(&blocks))
+    {
         return Err(missing(&format!("-zmqpubhashblock=tcp://0.0.0.0{blocks}")));
     }
     Ok(())
@@ -544,6 +552,18 @@ fn offered_msat(offer: &Value) -> Option<u64> {
         .checked_add(msat)
 }
 
+/// The payment hashes in a file with one in each line. It can come from an import, and Eclair would
+/// refuse anything else.
+fn hashes(file: &[u8]) -> Vec<String> {
+    let lines = String::from_utf8_lossy(file);
+    let hashes = lines.lines().filter(|line| is_hash(line));
+    hashes.map(Into::into).collect()
+}
+
+fn is_hash(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 /// Why Eclair refused a request.
 fn refusal(method: &str, body: &Value) -> String {
     let error = text(&body["error"]);
@@ -679,7 +699,7 @@ impl EclairNode {
 
     /// Remembers a payment, in case it fails. A problem with that must not stop the payment.
     async fn note_tried(&self, hash: &str) {
-        if !hash.is_empty() && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if is_hash(hash) {
             let note = ["sh", "-c", NOTE_TRIED, "sh", hash];
             let _ = self.access.exec(&note).await;
         }
@@ -764,8 +784,7 @@ impl EclairNode {
     async fn tried(&self) -> Vec<String> {
         // There is no file until the first payment.
         let file = self.access.read_file(TRIED_PATH).await.unwrap_or_default();
-        let lines = String::from_utf8_lossy(&file);
-        lines.lines().map(Into::into).collect()
+        hashes(&file)
     }
 
     /// How a payment went, from every attempt to make it. `None` if it is still on its way.
@@ -1040,6 +1059,13 @@ mod tests {
             assert!(error.contains(option), "{error}");
         }
 
+        let and = |more: &str| with("32.1", Some(&format!("{}\n  {more}\n", full.trim_end())));
+        and("-zmqpubhashblock=tcp://0.0.0.0:5555").unwrap();
+        and("-notxindex=0").unwrap();
+        for more in ["-txindex=0", "-txindex=false", "-notxindex"] {
+            assert!(and(more).is_err(), "{more}");
+        }
+
         let mut own = NodeSpec::new("bitcoind", NodeKind::Bitcoind);
         assert!(check_bitcoind(&own).is_err(), "the default is older");
         own.image = Some("mine/bitcoin:latest".into());
@@ -1109,6 +1135,14 @@ mod tests {
             [102_000, 101_000, 100_000]
         );
         assert_eq!(amounts(&[], 5, &updates), [0; 0]);
+    }
+
+    #[test]
+    fn only_hashes_are_read_from_the_list_of_payments() {
+        let (a, b) = ("a1".repeat(32), "0f".repeat(32));
+        let file = format!("{a}\nnot-a-hash\n\n{b}\n{}", &a[..20]);
+        assert_eq!(hashes(file.as_bytes()), [a, b]);
+        assert!(hashes(&[0xff, b'\n']).is_empty());
     }
 
     #[test]
