@@ -299,6 +299,7 @@ impl Engine {
 
         self.memory.replace(network, saved.seen);
         self.watched().reset(network);
+        self.timelines().restored(network);
         self.leave_behind(&current, &restored).await?;
         if !running.is_empty() {
             let nodes: Vec<_> = restored.lightning_nodes().collect();

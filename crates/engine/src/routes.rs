@@ -158,7 +158,7 @@ fn route(nodes: &[History], sender: &History, payment: &SentPayment) -> Route {
         fee_msat: payment.fee_msat,
         paths,
         complete,
-        failure: failure.map(|f| explain(nodes, sender, &payment, f)),
+        failure: failure.map(|f| explain(&name, &sender.pubkey, &payment.destination, f)),
     }
 }
 
@@ -182,16 +182,18 @@ fn name(nodes: &[History], pubkey: &str) -> String {
     node.map_or(pubkey, |n| &n.name).to_owned()
 }
 
-fn explain(
-    nodes: &[History],
-    sender: &History,
-    payment: &SentPayment,
+/// Puts a failure into words. `sender` and `destination` are public keys, or empty if nobody knows
+/// them, and `name` gives a node its name.
+pub(crate) fn explain(
+    name: &dyn Fn(&str) -> String,
+    sender: &str,
+    destination: &str,
     failure: Failure,
 ) -> RouteFailure {
-    let (from, to) = (&sender.name, name(nodes, &payment.destination));
+    let (from, to) = (&name(sender), name(destination));
     let at = failure.at.map(|at| FailedChannel {
-        from: name(nodes, at.from.as_ref().unwrap_or(&sender.pubkey)),
-        to: name(nodes, &at.to),
+        from: name(at.from.as_deref().unwrap_or(sender)),
+        to: name(&at.to),
         channel: at.channel,
     });
     let passing = at.as_ref().filter(|at| at.from != *from);
@@ -209,7 +211,7 @@ fn explain(
         (Some(FailureReason::Refused), _) => {
             format!("{to} did not accept it. The invoice may be canceled, expired or already paid")
         }
-        (Some(FailureReason::NoRoute), _) if payment.destination.is_empty() => {
+        (Some(FailureReason::NoRoute), _) if destination.is_empty() => {
             format!("{from} found no route for this amount")
         }
         (Some(FailureReason::NoRoute), _) => {

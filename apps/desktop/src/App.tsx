@@ -1,4 +1,5 @@
 import {
+  Activity,
   ArrowUpRight,
   Cable,
   Camera,
@@ -52,7 +53,7 @@ import {
   RenameNodeDialog,
 } from "./components/Dialogs";
 import { ChangelogDialog } from "./components/Changelog";
-import { Dock, type DockTab, sameTab, statisticsTab } from "./components/Dock";
+import { Dock, type DockTab, eventsTab, sameTab, statisticsTab } from "./components/Dock";
 import {
   type ChannelAction,
   ChannelInspector,
@@ -507,7 +508,9 @@ function Workspace({
       const rest = tabs.filter((t) => !sameTab(t, tab));
       return { tabs: rest, active: sameTab(tab, active) ? rest.at(-1) : active };
     });
-  const showsStatistics = !!dock.active && sameTab(dock.active, statisticsTab);
+  const showsTab = (tab: DockTab) => !!dock.active && sameTab(dock.active, tab);
+  const toggleTab = (tab: DockTab) =>
+    showsTab(tab) ? closeDock(tab) : openDock(tab.type, tab.node);
   const peersOf = (node: string) =>
     nodes.filter((n) => n.kind !== "bitcoind" && n.name !== node).map((n) => n.name);
 
@@ -697,6 +700,11 @@ function Workspace({
         : []),
       {
         group: name,
+        label: "Show events",
+        run: () => openDock(eventsTab.type, eventsTab.node),
+      },
+      {
+        group: name,
         label: "Show statistics",
         run: () => openDock(statisticsTab.type, statisticsTab.node),
       },
@@ -837,15 +845,18 @@ function Workspace({
         )}
         <span aria-hidden className="mx-1 h-5 w-px bg-line" />
         <IconButton
+          icon={Activity}
+          label="Events"
+          aria-pressed={showsTab(eventsTab)}
+          className="aria-pressed:bg-hover aria-pressed:text-text"
+          onClick={() => toggleTab(eventsTab)}
+        />
+        <IconButton
           icon={ChartColumn}
           label="Statistics"
-          aria-pressed={showsStatistics}
+          aria-pressed={showsTab(statisticsTab)}
           className="aria-pressed:bg-hover aria-pressed:text-text"
-          onClick={() =>
-            showsStatistics
-              ? closeDock(statisticsTab)
-              : openDock(statisticsTab.type, statisticsTab.node)
-          }
+          onClick={() => toggleTab(statisticsTab)}
         />
         <IconButton
           icon={RefreshCw}

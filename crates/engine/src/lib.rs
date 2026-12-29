@@ -5,6 +5,7 @@
 mod automine;
 mod autopay;
 mod connect;
+mod events;
 mod export;
 mod hold;
 mod import;
@@ -51,6 +52,7 @@ use tokio::{
 pub use autopay::{AutoPayOutcome, AutoPayTally, AutoPayment};
 pub use boltyard_adapters::docs;
 use connect::SavedKeys;
+pub use events::{EventKind, EventLevel, EventTopic, NetworkEvent, NetworkEvents, event_file};
 pub use export::Exported;
 pub use import::{ImportNote, ImportPlan, ImportSource, Imported, ImportedNode, NoteKind};
 pub use lnc::{LncAccess, LncSession, LncStatus, MAILBOX as LNC_MAILBOX, NewLncSession};
@@ -111,6 +113,9 @@ pub struct Engine {
     watched: std::sync::Mutex<statistics::Watched>,
     /// Wakes [`Engine::watch_statistics`] up when there is something new to watch.
     watched_changed: Notify,
+    timelines: std::sync::Mutex<events::Timelines>,
+    /// Wakes [`Engine::watch_events`] up when a node has started.
+    node_started: Notify,
     shutting_down: watch::Sender<bool>,
 }
 
@@ -265,6 +270,8 @@ impl Engine {
             auto_pay_changed: Notify::new(),
             watched: std::sync::Mutex::default(),
             watched_changed: Notify::new(),
+            timelines: std::sync::Mutex::default(),
+            node_started: Notify::new(),
             shutting_down: watch::Sender::new(false),
         })
     }
@@ -291,6 +298,14 @@ impl Engine {
     }
 
     fn emit(&self, network: &str, node: &str, status: NodeStatus) {
+        match status {
+            NodeStatus::Starting => self.timelines().starting(network),
+            NodeStatus::Running => {
+                self.timelines().started(network, node);
+                self.node_started.notify_one();
+            }
+            NodeStatus::Stopped => {}
+        }
         // Sending fails only when nobody listens, which is normal for the CLI.
         let _ = self.events.send(Event {
             network: network.into(),
@@ -411,9 +426,13 @@ impl Engine {
         // First, so that nothing else has changed if it fails.
         self.saved_keys.delete(network, Some(node))?;
         self.remove_helpers(network, node).await?;
-        self.runtime
+        self.timelines().halting(network, node);
+        let removed = self
+            .runtime
             .remove_node(network, node, target.volume())
-            .await?;
+            .await;
+        self.timelines().halted(network, node);
+        removed?;
         self.connections
             .lock()
             .await
@@ -441,7 +460,10 @@ impl Engine {
             .lock()
             .await
             .remove(&(network.into(), node.into()));
-        self.runtime.rename_node(network, node, name).await?;
+        self.timelines().halting(network, node);
+        let renamed = self.runtime.rename_node(network, node, name).await;
+        self.timelines().halted(network, node);
+        renamed?;
         // They lead to the old name. The onion address is kept with the node's data.
         self.remove_helpers(network, node).await?;
         // First, so that the new name is never shown without its channels.
@@ -451,6 +473,7 @@ impl Engine {
             self.store.update(network, |spec| spec.rename(node, name))?;
             watched.rename(network, node, name);
         }
+        self.timelines().renamed(network, node, name);
         self.emit(network, name, NodeStatus::Stopped);
         Ok(())
     }
@@ -1221,7 +1244,10 @@ impl Engine {
             .lock()
             .await
             .remove(&(network.into(), node.into()));
-        self.runtime.stop_node(network, node).await?;
+        self.timelines().halting(network, node);
+        let stopped = self.runtime.stop_node(network, node).await;
+        self.timelines().halted(network, node);
+        stopped?;
         self.emit(network, node, NodeStatus::Stopped);
         Ok(())
     }
@@ -1252,6 +1278,7 @@ impl Engine {
         self.store.delete(network)?;
         self.memory.forget_network(network);
         self.watched().forget(network);
+        self.timelines().forget(network);
         Ok(())
     }
 

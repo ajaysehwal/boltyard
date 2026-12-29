@@ -23,6 +23,7 @@ import type { PlannedChannel } from "./bindings/PlannedChannel";
 import type { Route } from "./bindings/Route";
 import type { SetupProgress } from "./bindings/SetupProgress";
 import type { Snapshot } from "./bindings/Snapshot";
+import type { NetworkEvents } from "./bindings/NetworkEvents";
 import type { Statistics } from "./bindings/Statistics";
 import type { Template } from "./bindings/Template";
 import type { Tor } from "./bindings/Tor";
@@ -107,6 +108,13 @@ export const api = {
   /** Counts from the first call on. Null until the first reading. */
   statistics: (network: string) => invoke<Statistics | null>("statistics", { network }),
   resetStatistics: (network: string) => invoke<void>("reset_statistics", { network }),
+  /** What happened since the last answer, whose epoch and revision these are. */
+  events: (network: string, seen: [number, number] | null) =>
+    invoke<NetworkEvents>("network_events", { network, seen }),
+  clearEvents: (network: string) => invoke<void>("clear_events", { network }),
+  /** Asks where to save them. Null if the user cancels, otherwise how many were saved. */
+  exportEvents: (network: string, ids: number[]) =>
+    invoke<number | null>("export_events", { network, ids }),
   /** Shows the web interface of a running node in the browser. */
   openWeb: (network: string, node: string) => invoke<void>("open_web", { network, node }),
   /** Null without a tunnel, and until its address works. */

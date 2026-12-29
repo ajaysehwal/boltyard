@@ -782,6 +782,13 @@ impl Runtime {
         Ok(())
     }
 
+    /// How a node ended that is not running any more. `None` if it runs, or is gone.
+    pub async fn exit_code(&self, network: &str, node: &str) -> Result<Option<i64>> {
+        let info = self.inspect(&object_name(network, node)).await?;
+        let ended = info.filter(|i| !is_running(i)).and_then(|i| i.state);
+        Ok(ended.and_then(|s| s.exit_code))
+    }
+
     /// Published ports of a running node, or `None` if it is not running.
     pub async fn running_ports(&self, network: &str, node: &str) -> Result<Option<Ports>> {
         let info = self.inspect(&object_name(network, node)).await?;

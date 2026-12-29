@@ -2,11 +2,13 @@
 
 mod bitcoind;
 mod cln;
+mod cln_events;
 mod connect;
 mod http;
 mod ldk_server;
 mod litd;
 mod lnd;
+mod lnd_events;
 mod preimage;
 
 use std::time::Duration;

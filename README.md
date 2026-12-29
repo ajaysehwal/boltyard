@@ -28,6 +28,7 @@ built with Rust and Tauri.
 - **Automatic mining.** Get a new block every 30 seconds, every 5 minutes, or at any interval of your own.
 - **Automatic payments.** Let nodes pay each other at an interval, with random amounts, to give your software live traffic.
 - **Live statistics.** See payments, failures and routing fees as they happen, and the processor and memory use of every node.
+- **Event timeline.** See what happened on every node in one list, follow a payment through all of them, and export it as JSON.
 - **Hold invoices.** Keep a payment waiting on an LND or Lightning Terminal node, then settle it or send it back.
 - **BOLT 12 offers.** Create one with a fixed or an open amount, and pay it as often as you like.
 - **Payment routes.** See the way a payment went on the canvas, hop by hop, with amounts and fees.
@@ -88,6 +89,11 @@ failed is shown in red, up to the channel where it stopped.
 **Watch the traffic.** Statistics count every payment between the nodes, and show what each node uses.
 
 <img alt="Paid and failed payments over the last 3 minutes, and the numbers of every node, below the network" src="docs/statistics.webp">
+
+**See what happened.** Events of all nodes are in one list, so nobody has to read several logs. Pick one for
+its details, or to follow its payment from node to node.
+
+<img alt="A payment that failed at bob because of too little balance, among the events of all nodes, with its details" src="docs/events.webp">
 
 **Do more from a node.** Right-click one for its actions, or open its panel for addresses, credentials, a tunnel and Tor.
 
@@ -256,6 +262,34 @@ On the command line, they are counted for as long as the command runs:
 ```bash
 boltyard stats demo                     # until Ctrl+C
 boltyard stats demo --for 1m --json     # for scripts, prints the numbers at the end
+```
+
+### Event timeline
+
+The pulse button in the toolbar opens **Events** below the canvas. It lists what happens on every node, in order:
+
+- **Payments** that start, are passed on, held, received, settled or failed, with the reason
+- **Invoices** that are created, canceled or expired
+- **Channels** that open and close, **blocks**, and **nodes** that start, stop or crash
+
+Search it, show only some types, one node or only problems, or pause it to read. Select an event for its details,
+and **Follow this payment** to see only the steps of that payment, on every node, with the time since the first.
+
+- **Everything counts**, also what your own software or a terminal does.
+- **It is only kept in memory.** Boltyard records while it is open, up to the latest 5,000 events of each network, and
+  forgets them when it quits. Nothing is sent anywhere.
+- **Export saves what is shown** as JSON. It has names, amounts, payment hashes and public keys, but never preimages,
+  invoices, descriptions, macaroons or passwords.
+- **Some times are not exact.** Nodes do not say when a channel opened, and give the time of some invoices only in
+  seconds. Those events say so in their details.
+- **LDK Server** reports its channels, starts and stops, but not its payments yet.
+
+On the command line, events are shown for as long as the command runs:
+
+```bash
+boltyard events demo                                  # until Ctrl+C
+boltyard events demo --type payments --node alice
+boltyard events demo --for 1m --json > events.json    # for scripts, the same as an export
 ```
 
 ### Templates

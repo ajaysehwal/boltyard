@@ -21,6 +21,7 @@ import type { NodeState } from "./bindings/NodeState";
 import type { NodeKind } from "./bindings/NodeKind";
 import type { PlannedChannel } from "./bindings/PlannedChannel";
 import type { SetupProgress } from "./bindings/SetupProgress";
+import { addEvents, type EventLog, noEvents } from "./events";
 import { packLayout, unpackLayout } from "./layout";
 import { type Ends, links, type Opening } from "./graph";
 import { portName } from "./ports";
@@ -103,6 +104,20 @@ export const useStatistics = (network: string, enabled: boolean) =>
     queryFn: () => api.statistics(network),
     enabled,
     refetchInterval: (query) => (query.state.data ? 2000 : 500),
+  });
+
+/** Only while they are shown. The engine goes on recording in the meantime. */
+export const useEvents = (network: string, enabled: boolean) =>
+  useQuery({
+    queryKey: ["events", network],
+    queryFn: async ({ client, queryKey }) => {
+      const before = client.getQueryData<EventLog>(queryKey) ?? noEvents;
+      return addEvents(before, await api.events(network, [before.epoch, before.revision]));
+    },
+    enabled,
+    refetchInterval: 400,
+    // There can be thousands, and what did not change is the same already.
+    structuralSharing: false,
   });
 
 export const useImages = () => useQuery({ queryKey: ["images"], queryFn: api.images });

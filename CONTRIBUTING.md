@@ -67,6 +67,7 @@ These tests start real nodes and need Docker. They clean up after themselves.
 | `cargo test -p boltyard-engine --test autopay -- --ignored` | Automatic payments in every direction, channels that run dry and nodes that stop | Every pull request |
 | `cargo test -p boltyard-engine --test command -- --ignored` | Nodes that start with a command of the user, and commands they refuse | Every pull request, without LDK Server |
 | `cargo test -p boltyard-engine --test contract -- --ignored` | Every implementation, and pairs of them | Every pull request, without LDK Server |
+| `cargo test -p boltyard-engine --test events -- --ignored` | The timeline of payments, invoices, channels, blocks and nodes, also after crashes and renames | Every pull request |
 | `cargo test -p boltyard-engine --test hold -- --ignored` | Settling and cancelling hold invoices | Every pull request |
 | `cargo test -p boltyard-engine --test litd -- --ignored` | Routing through Lightning Terminal, its web interface and its data. Needs `curl` | Every pull request |
 | `cargo test -p boltyard-engine --test memory -- --ignored` | Keeping channels visible through renames and restarts | Every pull request |

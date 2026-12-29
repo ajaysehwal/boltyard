@@ -1,6 +1,21 @@
 export const clock = (at: Date) =>
   at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
+/** Microseconds since 1970 as a time with milliseconds, as in "14:03:09.250". */
+export function exact(micros: number) {
+  const at = new Date(micros / 1000);
+  const pad = (n: number, digits = 2) => `${n}`.padStart(digits, "0");
+  return `${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())}.${pad(at.getMilliseconds(), 3)}`;
+}
+
+/** How long something took, as in "0.4 ms", "85 ms" or "2.31 s". */
+export function duration(micros: number) {
+  if (micros < 10_000) return `${(micros / 1000).toFixed(1)} ms`;
+  if (micros < 1_000_000) return `${Math.round(micros / 1000)} ms`;
+  if (micros < 60_000_000) return `${(micros / 1_000_000).toFixed(2)} s`;
+  return countdown(Math.round(micros / 1_000_000));
+}
+
 /** Seconds since 1970 as a time if that was today, otherwise as a date. */
 export function when(seconds: number) {
   const at = new Date(seconds * 1000);
