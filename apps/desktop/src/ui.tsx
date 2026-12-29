@@ -528,21 +528,15 @@ export function Section({
   title,
   action,
   children,
-  icon,
 }: {
   title: string;
-  /** Shown before the title. */
-  icon?: ReactNode;
   action?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <section className="flex flex-col gap-3 border-b border-line p-4 last:border-b-0">
       <div className="flex items-center justify-between">
-        <h3 className="flex items-center gap-2 font-semibold">
-          {icon}
-          {title}
-        </h3>
+        <h3 className="font-semibold">{title}</h3>
         {action}
       </div>
       {children}

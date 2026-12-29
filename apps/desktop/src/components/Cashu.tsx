@@ -26,7 +26,7 @@ export function Cashu({ network, node }: { network: string; node: NodeState }) {
   const problem = node.cashu && failed ? `${name}: ${failed}` : undefined;
   if (!running) {
     return (
-      <Section title="Cashu mint" icon={<CashuLogo />}>
+      <Section title="Cashu mint">
         <p className="text-muted">
           The mint will start with {name}. Turning it off keeps its data.
         </p>
@@ -39,7 +39,6 @@ export function Cashu({ network, node }: { network: string; node: NodeState }) {
   return (
     <Section
       title="Cashu mint"
-      icon={<CashuLogo />}
       action={
         url ? (
           <span className={remote ? "text-warn" : "text-ok"}>{remote ? "Public" : "Local"}</span>
