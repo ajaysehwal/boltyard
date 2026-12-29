@@ -1,4 +1,4 @@
-# Builds the downloads for macOS. A tag such as v0.0.1 puts them into a draft release, which a person
+# Builds the downloads for macOS and Linux. A tag such as v0.0.1 puts them into a draft release, which a person
 # checks and publishes. Everything else only builds them, to show that it works.
 name: Release
 
@@ -8,6 +8,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/release.yml
+      - scripts/package-linux.sh
       - scripts/package-macos.sh
       - apps/desktop/src-tauri/tauri.conf.json
   workflow_dispatch:
@@ -24,7 +25,7 @@ env:
 
 jobs:
   # Builds for Apple silicon on an Intel Mac, because GitHub often has no free Apple silicon ones.
-  package:
+  macos:
     name: Package for macOS
     runs-on: macos-26-intel
     timeout-minutes: 60
@@ -62,10 +63,46 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # On the oldest system that the packages support, because they need its libraries or newer ones.
+  linux:
+    name: Package for Linux (${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.30.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Install Tauri's system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libxdo-dev libssl-dev
+      - name: Set up Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      # No build cache here either.
+      - run: pnpm install --frozen-lockfile
+      - run: scripts/package-linux.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
   draft:
     name: Draft the release
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: package
+    needs: [macos, linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

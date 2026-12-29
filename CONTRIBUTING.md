@@ -6,7 +6,8 @@ Bug reports, ideas and pull requests are welcome. For a larger change, please op
 ## Setup
 
 You need [Docker](https://docs.docker.com/get-docker/), [Rust](https://rustup.rs) 1.90 or newer,
-Node.js and [pnpm](https://pnpm.io).
+Node.js and [pnpm](https://pnpm.io). On Linux, also install
+[the libraries that Tauri needs](https://v2.tauri.app/start/prerequisites/#linux).
 
 ```bash
 pnpm install
@@ -106,5 +107,5 @@ the people who use Boltyard, not in the code.
 3. GitHub builds the downloads and creates a draft release, which only maintainers can see.
 4. Try the downloads and publish the draft.
 
-`scripts/package-macos.sh` builds the same files into `dist` on your own Mac. Never publish those: they
-contain the names of folders on your Mac, such as your user name.
+`scripts/package-macos.sh` and `scripts/package-linux.sh` build the same files into `dist` on your own
+computer. Never publish those: they contain the names of your folders, such as your user name.
