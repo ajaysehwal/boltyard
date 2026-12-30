@@ -156,7 +156,7 @@ function Account({ network, node, account }: HubProps & { account: HubAccount })
         </>
       ) : (
         <p className="-mt-1 text-muted">
-          Works for wallets on this computer. For a phone, choose Use from a phone in the Connect
+          Works for wallets on this computer. For a phone, choose Use from a phone in the Services
           tab, and a QR code shows up here.
         </p>
       )}
