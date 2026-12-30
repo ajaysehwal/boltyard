@@ -7,6 +7,7 @@ mod ports;
 mod volumes;
 
 use std::{
+    borrow::Cow,
     collections::{BTreeSet, HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
     io::{ErrorKind, Read},
@@ -279,6 +280,16 @@ fn labels(network: &str) -> HashMap<String, String> {
 pub struct Running {
     pub container: String,
     pub ports: Ports,
+}
+
+/// Docker downloads every tag of an image without one, but looks for `latest` when it runs it.
+fn with_tag(image: &str) -> Cow<'_, str> {
+    // A port of the registry comes before the last slash.
+    let name = image.rsplit('/').next().unwrap_or(image);
+    match name.contains([':', '@']) {
+        true => image.into(),
+        false => format!("{image}:latest").into(),
+    }
 }
 
 fn is_running(info: &ContainerInspectResponse) -> bool {
@@ -617,7 +628,9 @@ impl Runtime {
     /// Downloads an image, or the newest build of it when it is already here.
     pub async fn pull(&self, image: &str) -> Result<()> {
         tracing::info!(image, "pulling image");
-        let options = CreateImageOptionsBuilder::new().from_image(image).build();
+        let options = CreateImageOptionsBuilder::new()
+            .from_image(&with_tag(image))
+            .build();
         let pull = self.docker.create_image(Some(options), None, None);
         pull.try_for_each(|_| async { Ok(()) })
             .await
@@ -1142,6 +1155,19 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
+
+    #[test]
+    fn an_image_without_a_tag_means_the_latest() {
+        for (image, whole) in [
+            ("lnd", "lnd:latest"),
+            ("localhost:5000/lnd", "localhost:5000/lnd:latest"),
+            ("localhost:5000/lnd:v1", "localhost:5000/lnd:v1"),
+            ("me/lnd:v1", "me/lnd:v1"),
+            ("me/lnd@sha256:12", "me/lnd@sha256:12"),
+        ] {
+            assert_eq!(with_tag(image), whole);
+        }
+    }
 
     #[cfg(unix)]
     #[tokio::test]
