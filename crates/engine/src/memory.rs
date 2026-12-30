@@ -5,14 +5,16 @@ use std::{
     collections::{BTreeMap, HashSet},
     fs,
     path::{Path, PathBuf},
-    sync::{Mutex, PoisonError},
 };
 
 use boltyard_core::{Balance, Channel, ChannelState, NodeInfo};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
-use crate::state::{NodeState, NodeStatus};
+use crate::{
+    files::{Lock, replace},
+    state::{NodeState, NodeStatus},
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Seen {
@@ -30,14 +32,14 @@ pub(crate) type Nodes = BTreeMap<String, Seen>;
 pub(crate) struct Memory {
     dir: PathBuf,
     /// Held while a file is read and replaced.
-    lock: Mutex<()>,
+    lock: Lock,
 }
 
 impl Memory {
     pub fn new(home: &Path) -> Self {
         Self {
             dir: home.join("seen"),
-            lock: Mutex::default(),
+            lock: Lock::new(home, "seen"),
         }
     }
 
@@ -86,7 +88,10 @@ impl Memory {
     }
 
     fn update(&self, network: &str, change: impl FnOnce(&mut Nodes)) {
-        let _guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+        let held = self.lock.hold();
+        if let Err(e) = &held {
+            warn!("others may write at the same time: {e}");
+        }
         let path = self.dir.join(format!("{network}.toml"));
         let text = fs::read_to_string(&path).unwrap_or_default();
         let before: Nodes = toml::from_str(&text).unwrap_or_else(|e| {
@@ -108,10 +113,7 @@ impl Memory {
             return Ok(fs::remove_file(path)?);
         }
         fs::create_dir_all(&self.dir)?;
-        // Replaced in one step, so that nobody reads half a file.
-        let temp = path.with_extension("tmp");
-        fs::write(&temp, toml::to_string(nodes)?)?;
-        Ok(fs::rename(&temp, path)?)
+        Ok(replace(path, &toml::to_string(nodes)?)?)
     }
 }
 

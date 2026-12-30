@@ -10,6 +10,8 @@ use boltyard_core::{Error, NodeKind, Result, validate_tag};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::files::{Lock, replace};
+
 const KINDS: [NodeKind; 6] = [
     NodeKind::Bitcoind,
     NodeKind::Lnd,
@@ -59,12 +61,15 @@ impl Settings {
 
 pub struct SettingsFile {
     path: PathBuf,
+    /// Held while the file is read and replaced.
+    lock: Lock,
 }
 
 impl SettingsFile {
     pub fn new(home: &Path) -> Self {
         Self {
             path: home.join("settings.toml"),
+            lock: Lock::new(home, "settings"),
         }
     }
 
@@ -85,6 +90,7 @@ impl SettingsFile {
     }
 
     pub fn set_version(&self, kind: NodeKind, version: Option<String>) -> Result<()> {
+        let _held = self.lock.hold()?;
         let mut settings = self.load()?;
         match version {
             Some(version) => {
@@ -98,9 +104,7 @@ impl SettingsFile {
 
     fn save(&self, settings: &Settings) -> Result<()> {
         let text = toml::to_string_pretty(settings).map_err(|e| Error::invalid(e.to_string()))?;
-        let temp = self.path.with_extension("tmp");
-        fs::write(&temp, text).map_err(|e| self.io_err(e))?;
-        fs::rename(&temp, &self.path).map_err(|e| self.io_err(e))
+        replace(&self.path, &text).map_err(|e| self.io_err(e))
     }
 }
 
