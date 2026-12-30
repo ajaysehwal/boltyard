@@ -83,42 +83,44 @@ export function NodeTray({ open, onHover, onDrop, onPick, onClose }: Props) {
     >
       <div className="@container overflow-hidden">
         <div className="flex items-center gap-3 border-b border-line px-4 py-3">
-          {offered.map((kind) => (
-            <button
-              key={kind}
-              type="button"
-              onPointerDown={onPointerDown}
-              onPointerMove={(e) => onPointerMove(e, kind)}
-              onPointerUp={(e) => onPointerUp(e, kind)}
-              onPointerCancel={stop}
-              // A drag ends with a click too, which must not open the dialog.
-              onClick={() => !dragged.current && onPick(kind)}
-              onKeyDown={() => {
-                dragged.current = false;
-              }}
-              className={`flex h-14 w-56 cursor-grab touch-none items-center gap-2.5 rounded-lg border border-line-strong bg-raised pr-3 pl-2 text-left transition-colors hover:bg-hover active:cursor-grabbing ${drag?.kind === kind ? "opacity-50" : ""}`}
-            >
-              <GripVertical size={15} aria-hidden className="text-muted" />
-              <span className="min-w-0 flex-1">
-                <span className="block font-medium whitespace-nowrap">{kinds[kind].label}</span>
-                <span className="block truncate font-mono text-[11px] text-muted">
-                  {versions.get(kind)}
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
+            {offered.map((kind) => (
+              <button
+                key={kind}
+                type="button"
+                onPointerDown={onPointerDown}
+                onPointerMove={(e) => onPointerMove(e, kind)}
+                onPointerUp={(e) => onPointerUp(e, kind)}
+                onPointerCancel={stop}
+                // A drag ends with a click too, which must not open the dialog.
+                onClick={() => !dragged.current && onPick(kind)}
+                onKeyDown={() => {
+                  dragged.current = false;
+                }}
+                className={`flex h-14 w-48 shrink-0 cursor-grab touch-none items-center gap-2.5 rounded-lg border border-line-strong bg-raised pr-3 pl-2 text-left transition-colors hover:bg-hover active:cursor-grabbing ${drag?.kind === kind ? "opacity-50" : ""}`}
+              >
+                <GripVertical size={15} aria-hidden className="text-muted" />
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium whitespace-nowrap">{kinds[kind].label}</span>
+                  <span className="block truncate font-mono text-[11px] text-muted">
+                    {versions.get(kind)}
+                  </span>
                 </span>
-              </span>
-              <KindMark kind={kind} beside />
-            </button>
-          ))}
-          <p className="ml-1 hidden text-muted @3xl:block">
-            Drag onto the canvas, or click to choose a name first.
-          </p>
-          <IconButton icon={X} label="Close" className="ml-auto" onClick={onClose} />
+                <KindMark kind={kind} beside />
+              </button>
+            ))}
+            <p className="ml-1 hidden text-muted @3xl:block">
+              Drag onto the canvas, or click to choose a name first.
+            </p>
+          </div>
+          <IconButton icon={X} label="Close" className="mt-3 self-start" onClick={onClose} />
         </div>
       </div>
       {drag &&
         createPortal(
           <div
             style={{ left: drag.x, top: drag.y }}
-            className="pointer-events-none fixed z-50 flex h-11 w-56 -translate-1/2 cursor-grabbing items-center justify-between rounded-xl border border-accent bg-surface px-3.5 text-[14px] font-semibold opacity-90 shadow-xl"
+            className="pointer-events-none fixed z-50 flex h-11 w-48 -translate-1/2 cursor-grabbing items-center justify-between rounded-xl border border-accent bg-surface px-3.5 text-[14px] font-semibold opacity-90 shadow-xl"
           >
             {kinds[drag.kind].label}
             <KindMark kind={drag.kind} beside />
