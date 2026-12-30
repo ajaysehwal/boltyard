@@ -444,6 +444,9 @@ impl Engine {
             let current = spec.node(&node.name)?;
             // Not a setting: pointing it elsewhere would lose the node's wallet.
             node.volume = current.volume.clone();
+            // These have switches of their own, which others may have used since this was read.
+            node.tor = current.tor;
+            node.lnc = current.lnc;
             node.cashu = current.cashu;
             node.lndhub = current.lndhub;
             // One that is not changed gets better with new versions of Boltyard.
