@@ -1,16 +1,17 @@
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    sync::{Mutex, PoisonError},
 };
 
 use boltyard_core::{Error, NetworkSpec, Result, validate_name};
+
+use crate::files::{Lock, replace};
 
 /// Network specs on disk, one TOML file each.
 pub struct Store {
     dir: PathBuf,
     /// Held while a file is read and replaced.
-    lock: Mutex<()>,
+    lock: Lock,
 }
 
 fn io_err(path: &Path) -> impl Fn(io::Error) -> Error {
@@ -27,7 +28,7 @@ impl Store {
         fs::create_dir_all(&dir).map_err(io_err(&dir))?;
         Ok(Self {
             dir,
-            lock: Mutex::default(),
+            lock: Lock::new(home, "networks"),
         })
     }
 
@@ -73,6 +74,7 @@ impl Store {
 
     pub fn create(&self, spec: &NetworkSpec) -> Result<()> {
         spec.validate()?;
+        let _held = self.lock.hold()?;
         if self.path(&spec.name)?.exists() {
             return Err(Error::invalid(format!(
                 "network `{}` already exists",
@@ -91,23 +93,21 @@ impl Store {
         name: &str,
         change: impl FnOnce(&mut NetworkSpec) -> Result<()>,
     ) -> Result<()> {
-        let _guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+        let _held = self.lock.hold()?;
         let mut spec = self.load(name)?;
         change(&mut spec)?;
         self.save(&spec)
     }
 
-    /// Replaces the file in one step, so a crash never leaves half a spec behind.
     fn save(&self, spec: &NetworkSpec) -> Result<()> {
         spec.validate()?;
         let path = self.path(&spec.name)?;
-        let temp = path.with_extension("tmp");
-        fs::write(&temp, spec.to_toml()?).map_err(io_err(&temp))?;
-        fs::rename(&temp, &path).map_err(io_err(&path))
+        replace(&path, &spec.to_toml()?).map_err(io_err(&path))
     }
 
     pub fn delete(&self, name: &str) -> Result<()> {
         let path = self.path(name)?;
+        let _held = self.lock.hold()?;
         fs::remove_file(&path).map_err(io_err(&path))
     }
 }
@@ -151,6 +151,18 @@ mod tests {
             "{error}"
         );
         fs::remove_file(networks.join("copy.toml")).unwrap();
+
+        // Another program has a store of its own.
+        let add = |name: String| {
+            let other = Store::open(&home).unwrap();
+            other.update("demo", |s| s.add(NodeSpec::new(name, NodeKind::Lnd)))
+        };
+        std::thread::scope(|scope| {
+            for i in 0..16 {
+                scope.spawn(move || add(format!("n{i}")).unwrap());
+            }
+        });
+        assert_eq!(store.load("demo").unwrap().nodes.len(), 17);
 
         store.delete("demo").unwrap();
         assert!(matches!(store.load("demo"), Err(Error::NotFound { .. })));

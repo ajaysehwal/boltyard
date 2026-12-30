@@ -7,6 +7,7 @@ mod autopay;
 mod cashu;
 mod connect;
 mod export;
+mod files;
 mod hold;
 mod import;
 mod lnc;
