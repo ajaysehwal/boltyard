@@ -274,6 +274,13 @@ fn labels(network: &str) -> HashMap<String, String> {
     HashMap::from([(LABEL_NETWORK.into(), network.into())])
 }
 
+/// A node's container. A node that was recreated has another one, even with the same ports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Running {
+    pub container: String,
+    pub ports: Ports,
+}
+
 fn is_running(info: &ContainerInspectResponse) -> bool {
     info.state.as_ref().and_then(|s| s.running).unwrap_or(false)
 }
@@ -800,10 +807,19 @@ impl Runtime {
         Ok(())
     }
 
+    /// The container of a running node, or `None` if it is not running.
+    pub async fn running_node(&self, network: &str, node: &str) -> Result<Option<Running>> {
+        let info = self.inspect(&object_name(network, node)).await?;
+        Ok(info.filter(is_running).map(|info| Running {
+            ports: published_ports(&info),
+            container: info.id.unwrap_or_default(),
+        }))
+    }
+
     /// Published ports of a running node, or `None` if it is not running.
     pub async fn running_ports(&self, network: &str, node: &str) -> Result<Option<Ports>> {
-        let info = self.inspect(&object_name(network, node)).await?;
-        Ok(info.filter(is_running).map(|i| published_ports(&i)))
+        let running = self.running_node(network, node).await?;
+        Ok(running.map(|r| r.ports))
     }
 
     /// What a node uses right now, or `None` if it is not running.
