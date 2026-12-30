@@ -123,3 +123,30 @@ async fn a_network_can_be_watched_during_its_first_start() {
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker"]
+async fn a_network_made_again_by_another_program_can_be_used() {
+    let nodes = [(NodeKind::Lnd, 1), (NodeKind::Cln, 1)];
+    with_network("again", &nodes, async |engine, network, home| {
+        engine.up(network).await?;
+        let before = engine.state(network).await?;
+
+        let other = Engine::new(home).await?;
+        other.remove(network).await?;
+        other.create(&other.draft(network, &nodes)?)?;
+        other.up(network).await?;
+
+        let after = engine.state(network).await?;
+        for (old, new) in before.nodes.iter().zip(&after.nodes) {
+            // Otherwise this would work without connecting again.
+            assert_eq!(old.ports, new.ports);
+            assert_eq!(new.status, NodeStatus::Running, "{new:?}");
+        }
+        for node in ["alice", "bob"] {
+            engine.create_invoice(network, node, 1000, "").await?;
+        }
+        Ok(())
+    })
+    .await;
+}

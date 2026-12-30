@@ -45,7 +45,7 @@ use boltyard_core::{
     NodeAccess, NodeContext, NodeKind, NodeSpec, Payment, Result, WebInterface, next_name,
     validate_tag,
 };
-use boltyard_runtime::{Helper, HelperSpec, Ports, Runtime, Started};
+use boltyard_runtime::{Helper, HelperSpec, Ports, Running, Runtime, Started};
 pub use boltyard_runtime::{Terminal, TerminalInput};
 use futures_util::{
     Stream, StreamExt,
@@ -96,8 +96,8 @@ const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
 const RETRY_INTERVAL: Duration = Duration::from_millis(150);
 
 type NodeKey = (String, String);
-/// The ports are kept to notice a node that was recreated elsewhere.
-type Connection = (Ports, Arc<dyn LightningNode>);
+/// The container is kept to notice a node that was recreated, also by another program.
+type Connection = (Running, Arc<dyn LightningNode>);
 
 pub struct Engine {
     runtime: Runtime,
@@ -276,6 +276,10 @@ async fn answer<T>(node: &str, work: impl Future<Output = Result<T>>) -> Result<
 async fn is_synced(node: &dyn LightningNode, height: u32) -> Result<Option<()>> {
     let info = node.info().await?;
     Ok((info.synced && info.block_height >= height).then_some(()))
+}
+
+fn not_running(node: &str) -> Error {
+    Error::invalid(format!("`{node}` is not running"))
 }
 
 fn quitting() -> Error {
@@ -1365,7 +1369,7 @@ impl Engine {
 
     async fn ports(&self, network: &str, node: &str) -> Result<Ports> {
         let ports = self.runtime.running_ports(network, node).await?;
-        ports.ok_or_else(|| Error::invalid(format!("`{node}` is not running")))
+        ports.ok_or_else(|| not_running(node))
     }
 
     fn access(&self, network: &str, node: &str, ports: &Ports) -> Access {
@@ -1385,20 +1389,21 @@ impl Engine {
     }
 
     async fn connect(&self, network: &str, spec: &NodeSpec) -> Result<Arc<dyn LightningNode>> {
-        let ports = self.ports(network, &spec.name).await?;
+        let running = self.runtime.running_node(network, &spec.name).await?;
+        let running = running.ok_or_else(|| not_running(&spec.name))?;
         let key = (network.to_owned(), spec.name.clone());
         if let Some((known, node)) = self.connections.lock().await.get(&key)
-            && *known == ports
+            && *known == running
         {
             return Ok(node.clone());
         }
         // The lock is not held here, so one slow node never blocks calls to the others.
-        let access = self.access(network, &spec.name, &ports);
+        let access = self.access(network, &spec.name, &running.ports);
         let node = lightning_driver(spec)?.connect(&spec.name, &access).await?;
         self.connections
             .lock()
             .await
-            .insert(key, (ports, node.clone()));
+            .insert(key, (running, node.clone()));
         Ok(node)
     }
 
