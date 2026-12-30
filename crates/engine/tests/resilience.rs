@@ -150,3 +150,25 @@ async fn a_network_made_again_by_another_program_can_be_used() {
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker"]
+async fn saving_old_settings_leaves_tor_and_lnc_on() {
+    with_network(
+        "old",
+        &[(NodeKind::Lnd, 1)],
+        async |engine, network, home| {
+            let mut old = engine.spec(network)?.node("alice")?.clone();
+            let other = Engine::new(home).await?;
+            other.set_tor(network, "alice", true).await?;
+            other.set_lnc(network, "alice", true).await?;
+            old.env.insert("A".into(), "1".into());
+            engine.configure_node(network, old)?;
+            let spec = engine.spec(network)?;
+            let alice = spec.node("alice")?;
+            assert!(alice.tor && alice.lnc && alice.env.contains_key("A"));
+            Ok(())
+        },
+    )
+    .await;
+}
