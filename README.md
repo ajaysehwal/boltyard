@@ -18,7 +18,10 @@ Boltyard runs Bitcoin Core, LND, Core Lightning, Eclair and Lightning Terminal i
 Start with funded nodes and open channels, send a payment, then follow it hop by hop.
 The desktop app and CLI share the same networks, so you can inspect a test run on the canvas.
 
-![A payment from Alice to Bob routed through Carol, with the path highlighted on the Boltyard canvas](docs/payment-route.webp)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/overview-light.webp">
+  <img alt="The Boltyard app: a payment from Alice to Dave splits through Bob and Carol, with every step shown on the canvas and in the list of payments" src="docs/overview-dark.webp">
+</picture>
 
 ## Install
 
@@ -67,12 +70,34 @@ Look for a payment from `alice` to `bob`. Run `boltyard down demo` to stop the n
 - [x] Mix Lightning implementations and [choose versions, images and startup commands](docs/configuration.md).
 - [x] [Import a Polar network](docs/networks.md#from-polar) or duplicate an existing setup.
 
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/templates-light.webp">
+  <img alt="The New network window with seven templates, such as First payment, Shop and Split payment, and an empty network" src="docs/templates-dark.webp">
+</picture>
+
+Drag a node onto the canvas to add it to a running network:
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/add-nodes-light.webp">
+  <img alt="Cards for LND, Core Lightning, Eclair and Lightning Terminal above a network on the canvas" src="docs/add-nodes-dark.webp">
+</picture>
+
 **Test payments**
 
 - [x] Create invoices, settle or cancel hold invoices, and try [BOLT 12 offers](docs/payments.md#bolt-12-offers) on supported nodes.
 - [x] [Mine blocks and send payments automatically](docs/payments.md#automatic-mining).
 - [x] Inspect routes, fees and failures alongside [live node statistics](docs/payments.md#live-statistics).
 - [x] [Save and restore snapshots](docs/networks.md#snapshots) to repeat a test from the same starting point.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/split-payment-light.gif">
+  <img alt="Picking payments from Alice's list: the canvas shows the way each one went, first split through Bob and Carol, then only through Carol" src="docs/split-payment-dark.gif">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/live-statistics-light.webp">
+  <img alt="Live statistics: a chart of paid and failed payments, and what each node sent, received, routed and earned" src="docs/live-statistics-dark.webp">
+</picture>
 
 **Connect your software**
 
@@ -81,6 +106,11 @@ Look for a payment from `alice` to `bob`. Run `boltyard down demo` to stop the n
 - [x] Run a [Cashu mint](docs/connections.md#cashu-mints) on an LND or Core Lightning node.
 - [x] Give wallets [LNDhub accounts](docs/connections.md#lndhub-accounts) on an LND node.
 - [x] Script networks with [TOML](docs/configuration.md) and [JSON output](docs/networks.md#command-line).
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/services-light.webp">
+  <img alt="Two tabs of a node: Services, with a Cashu mint, LNDhub accounts and Tor, and Connect, with addresses, a macaroon and wallet links" src="docs/services-dark.webp">
+</picture>
 
 ## Guides
 
