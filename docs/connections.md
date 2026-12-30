@@ -2,7 +2,8 @@
 
 # Connect a wallet or app
 
-Select a node and open **Connect**. Use the least privileged credential your app needs. Keep credentials, pairing phrases and QR codes out of logs and screenshots.
+Select a node and open **Connect** for its addresses and credentials. **Services** has everything that can be turned
+on for it: a Cashu mint, LNDhub, Tor, Lightning Node Connect and a tunnel. Use the least privileged credential your app needs. Keep credentials, pairing phrases and QR codes out of logs and screenshots.
 
 ## Nodes and ports
 
@@ -57,11 +58,11 @@ not exist on regtest.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="phone-dark.png">
-  <img alt="The Connect tab of a node, with a QR code for a wallet and its onion addresses" src="phone-light.png">
+  <img alt="The Services tab of a node, with a QR code for a wallet and its onion addresses" src="phone-light.png">
 </picture>
 
-A node's **Connect** tab shows a QR code for wallets that accept LND Connect or CLNRest links, such as
-ZEUS. **Anyone with that link controls the node.**
+Turn on Tor or open a tunnel in a node's **Services** tab. It then shows a QR code for wallets that accept
+LND Connect or CLNRest links, such as ZEUS. **Anyone with that link controls the node.**
 
 | | Tunnel | Tor |
 | --- | --- | --- |
@@ -82,7 +83,7 @@ still connect to each other directly, so this tests Tor support but does not mak
 ### Lightning Node Connect
 
 Apps built with [`lnc-web`](https://github.com/lightninglabs/lnc-web) connect to an LND or Lightning
-Terminal node with a pairing phrase instead of an address, a certificate and a macaroon. The **Connect** tab lists the sessions
+Terminal node with a pairing phrase instead of an address, a certificate and a macaroon. The **Services** tab lists the sessions
 of a node, also those that have ended, and creates and revokes them. So does the command line:
 
 ```sh
@@ -106,11 +107,11 @@ Replace `ID` with the session ID from `lnc-ls`.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="cashu-dark.png">
-  <img alt="The Connect tab of a node, with the address of its Cashu mint below Tor" src="cashu-light.png">
+  <img alt="The Services tab of a node, with the address of its Cashu mint" src="cashu-light.png">
 </picture>
 
 An LND or Core Lightning node can run a [CDK mint](https://github.com/cashubtc/cdk). Select the node, then
-**Connect → Enable Cashu mint**, and copy the address into a test wallet on this computer. Request a top-up and
+**Services → Enable Cashu mint**, and copy the address into a test wallet on this computer. Request a top-up and
 pay its invoice from another node. For the other direction, create an invoice on that node and pay it with ecash.
 
 ```sh
@@ -128,7 +129,7 @@ boltyard cashu ecash alice off    # stop it and keep its data
 - **Snapshots.** Going back to one also takes back the mint, but not your wallet. Use a separate test wallet,
   and keep its state from the same time.
 - **Problems.** A mint that cannot start does not keep the network from starting. Its logo on the canvas gets an
-  amber dot, and the **Connect** tab says why.
+  amber dot, and the **Services** tab says why.
 
 Turn off the mint before deleting its node.
 
@@ -136,11 +137,11 @@ Turn off the mint before deleting its node.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="lndhub.webp">
-  <img alt="The LNDhub accounts of a node with their balances, in front of the Connect tab" src="lndhub-light.webp">
+  <img alt="The LNDhub accounts of a node with their balances, in front of the Services tab" src="lndhub-light.webp">
 </picture>
 
 An LNDhub gives several wallets accounts on one LND node. Each has its own balance, and they share the channels
-of the node. Wallets such as ZEUS and BlueWallet can use it. Select the node, then **Connect → Enable LNDhub →
+of the node. Wallets such as ZEUS and BlueWallet can use it. Select the node, then **Services → Enable LNDhub →
 New account**, and import the link of the account in a wallet. **Accounts** lists all of them. Select one to see
 its balance and link, or to add funds.
 
@@ -169,7 +170,7 @@ boltyard lndhub shop alice off                           # stop it and keep the 
 - **Access.** The hub can create, look up and pay invoices of the node. It cannot open channels or move its coins.
 - **Limits.** There are no on-chain deposits and no onion address. Only LND nodes can have a hub.
 - **Problems.** A hub that cannot start does not keep the network from starting. Its mark on the canvas gets an
-  amber dot, and the **Connect** tab says why.
+  amber dot, and the **Services** tab says why.
 
 The hub is a small server that is part of Boltyard, because
 [LndHub.go](https://github.com/getAlby/lndhub.go) cannot pay with LND 0.21 or newer.

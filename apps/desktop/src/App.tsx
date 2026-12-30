@@ -91,6 +91,8 @@ import { Button, IconButton, kinds, ResizeHandle, sats, shortcut, Shrinking, Too
 /** Starts the nodes that are stopped, and leaves the others alone. */
 const startTheRest = "Start the rest";
 
+const MIN_PANEL = 340;
+
 export function App() {
   useEngineEvents();
   const networks = useNetworks();
@@ -407,7 +409,9 @@ function Workspace({
   const [channelDialog, setChannelDialog] = useState<{ type: ChannelAction; link: Link }>();
   const opening = useOpening(name);
   const closing = useClosing(name);
-  const [{ mineBlocks, panelWidth }, update] = usePreferences();
+  const [{ mineBlocks, panelWidth: savedWidth }, update] = usePreferences();
+  // Room for all tabs of a node, also for a width that was saved when there were fewer.
+  const panelWidth = Math.max(savedWidth, MIN_PANEL);
   const [tray, setTray] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [adding, setAdding] = useState<NodeKind>();
@@ -632,7 +636,7 @@ function Workspace({
                     label: "Open tunnel",
                     icon: Globe,
                     run: () => {
-                      show("connect");
+                      show("services");
                       openTunnel.run([name, node]);
                     },
                   },
@@ -920,7 +924,7 @@ function Workspace({
               label="Resize panel"
               edge="left"
               size={panelWidth}
-              min={300}
+              min={MIN_PANEL}
               max={720}
               onResize={(size) => update({ panelWidth: size })}
             />

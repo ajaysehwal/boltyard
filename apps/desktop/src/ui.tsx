@@ -327,7 +327,7 @@ export function Tabs<T extends string>({ label, tabs, value, onChange }: TabsPro
       role="tablist"
       aria-label={label}
       onKeyDown={onKeyDown}
-      className="flex gap-x-[clamp(8px,4.5cqw,20px)] border-b border-line px-4"
+      className="flex gap-x-[clamp(8px,calc((100cqw-300px)/5),20px)] border-b border-line px-4"
     >
       {tabs.map((tab) => (
         <button
@@ -337,7 +337,7 @@ export function Tabs<T extends string>({ label, tabs, value, onChange }: TabsPro
           aria-selected={tab === value}
           tabIndex={tab === value ? 0 : -1}
           onClick={() => onChange(tab)}
-          className={`-mb-px h-9 border-b-2 font-medium capitalize ${tab === value ? "border-text" : "border-transparent text-muted hover:text-text"}`}
+          className={`-mb-px h-9 shrink-0 border-b-2 font-medium capitalize ${tab === value ? "border-text" : "border-transparent text-muted hover:text-text"}`}
         >
           {tab}
         </button>
