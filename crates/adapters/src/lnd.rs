@@ -23,6 +23,8 @@ use crate::{P2P_PORT, bitcoind, connect, http, preimage};
 
 const REST_PORT: u16 = 8080;
 const GRPC_PORT: u16 = 10009;
+/// The most forwards that LND reports at once. It starts with the oldest.
+const FORWARDS: usize = 50_000;
 /// How many of its latest payments to ask a node for.
 const HISTORY: usize = 100;
 const DATA_DIR: &str = "/root/.lnd";
@@ -169,6 +171,7 @@ impl Driver for Lnd {
             http: http::pinned_client(name, &cert).map_err(starting)?,
             routable: Mutex::default(),
             receivers: Mutex::default(),
+            forwards: Mutex::default(),
         };
         node.info().await.map_err(starting)?;
         Ok(Arc::new(node))
@@ -354,6 +357,8 @@ struct LndNode {
     routable: Mutex<HashSet<String>>,
     /// Receivers of invoices whose payment never left this node, which LND does not repeat.
     receivers: Mutex<HashMap<String, String>>,
+    /// Everything it passed on, oldest first. It never changes, so only what is new is read.
+    forwards: Mutex<Vec<Forward>>,
 }
 
 /// LND encodes 64-bit integers as JSON strings and 32-bit ones as numbers.
@@ -497,7 +502,41 @@ fn hold_invoice(raw: &Value, secret: &str) -> Option<HoldInvoice> {
     })
 }
 
+/// A payment that LND passed on. It only remembers those that arrived.
+fn forwarded(event: &Value) -> Forward {
+    let hop = |channel: &str, htlc: &str, amount: &str| Hop {
+        channel: short_id(event[channel].as_str().unwrap_or_default()),
+        htlc: event[htlc].as_str().and_then(|id| id.parse().ok()),
+        amount_msat: uint(&event[amount]),
+        to: None,
+    };
+    Forward {
+        incoming: hop("chan_id_in", "incoming_htlc_id", "amt_in_msat"),
+        outgoing: hop("chan_id_out", "outgoing_htlc_id", "amt_out_msat"),
+        outcome: Outcome::Settled,
+    }
+}
+
 impl LndNode {
+    /// Everything this node passed on, asking for at most `page` of it at a time.
+    async fn forwards_by(&self, page: usize) -> Result<Vec<Forward>> {
+        let mut known = self.forwards.lock().await;
+        loop {
+            // Without a start time, LND only looks at the last day.
+            let body = json!({
+                "start_time": "1",
+                "index_offset": known.len(),
+                "num_max_events": page,
+            });
+            let reply = self.post("/v1/switch", body).await?;
+            let new = array(&reply["forwarding_events"]);
+            known.extend(new.iter().map(forwarded));
+            if new.len() < page {
+                return Ok(known.clone());
+            }
+        }
+    }
+
     fn request(&self, method: Method, path: &str) -> reqwest::RequestBuilder {
         self.http
             .request(method, format!("{}{path}", self.url))
@@ -855,23 +894,7 @@ impl LightningNode for LndNode {
     }
 
     async fn forwards(&self) -> Result<Vec<Forward>> {
-        // Without a start time, LND only looks at the last day.
-        let body = json!({ "start_time": "1", "num_max_events": 50_000 });
-        let reply = self.post("/v1/switch", body).await?;
-        let hop = |event: &Value, channel: &str, htlc: &str, amount: &str| Hop {
-            channel: short_id(event[channel].as_str().unwrap_or_default()),
-            htlc: event[htlc].as_str().and_then(|id| id.parse().ok()),
-            amount_msat: uint(&event[amount]),
-            to: None,
-        };
-        Ok(array(&reply["forwarding_events"])
-            .iter()
-            .map(|e| Forward {
-                incoming: hop(e, "chan_id_in", "incoming_htlc_id", "amt_in_msat"),
-                outgoing: hop(e, "chan_id_out", "outgoing_htlc_id", "amt_out_msat"),
-                outcome: Outcome::Settled,
-            })
-            .collect())
+        self.forwards_by(FORWARDS).await
     }
 }
 
@@ -983,5 +1006,58 @@ mod tests {
         assert_eq!(asked.load(Ordering::Relaxed), 2);
         assert!(answers(&[Some("no money"), None]).await.is_err());
         assert_eq!(asked.load(Ordering::Relaxed), 1);
+    }
+
+    /// Answers like LND with three forwards, and tells which ones it was asked for.
+    async fn passes_on_three(server: tokio::net::TcpListener, asked: &Mutex<Vec<u64>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        loop {
+            let (mut stream, _) = server.accept().await.unwrap();
+            let mut request = Vec::new();
+            let body: Value = loop {
+                stream.read_buf(&mut request).await.unwrap();
+                let text = String::from_utf8_lossy(&request);
+                let body = text.split_once("\r\n\r\n").map(|(_, body)| body);
+                if let Some(body) = body.and_then(|b| serde_json::from_str(b).ok()) {
+                    break body;
+                }
+            };
+            let (from, most) = (uint(&body["index_offset"]), uint(&body["num_max_events"]));
+            asked.lock().await.push(from);
+            let events: Vec<_> = (from..3.min(from + most))
+                .map(|n| json!({ "amt_in_msat": n.to_string() }))
+                .collect();
+            let reply = json!({ "forwarding_events": events }).to_string();
+            let head = "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length:";
+            let reply = format!("{head} {}\r\n\r\n{reply}", reply.len());
+            stream.write_all(reply.as_bytes()).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn every_forward_is_read_once() {
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let node = LndNode {
+            name: "alice".into(),
+            url: format!("http://{}", server.local_addr().unwrap()),
+            macaroon: String::new(),
+            http: http::plain_client("alice").unwrap(),
+            routable: Mutex::default(),
+            receivers: Mutex::default(),
+            forwards: Mutex::default(),
+        };
+        let asked = Mutex::default();
+        let read = async {
+            for _ in 0..2 {
+                let all = node.forwards_by(2).await.unwrap();
+                let amounts: Vec<_> = all.iter().map(|f| f.incoming.amount_msat).collect();
+                assert_eq!(amounts, [0, 1, 2]);
+            }
+        };
+        tokio::select! {
+            () = read => {}
+            () = passes_on_three(server, &asked) => {}
+        }
+        assert_eq!(*asked.lock().await, [0, 2, 3]);
     }
 }
