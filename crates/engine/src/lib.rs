@@ -61,6 +61,7 @@ pub use boltyard_adapters::docs;
 pub use cashu::CashuMint;
 use connect::SavedKeys;
 pub use export::Exported;
+pub use files::OpenApp;
 pub use import::{ImportNote, ImportPlan, ImportSource, Imported, ImportedNode, NoteKind};
 pub use lnc::{LncAccess, LncSession, LncStatus, MAILBOX as LNC_MAILBOX, NewLncSession};
 pub use lndhub::{HubAccount, LndHub};

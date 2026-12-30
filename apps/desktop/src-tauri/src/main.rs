@@ -17,8 +17,8 @@ use boltyard_core::{
 };
 use boltyard_engine::{
     DOWNLOADS, Engine, Exported, ImageSettings, ImportPlan, Imported, LncSession, NetworkState,
-    NetworkSummary, NewLncSession, PlannedChannel, Route, SetupProgress, Snapshot, Statistics,
-    Template, Terminal, TerminalInput, Tor, Tunnel, VersionChange, default_home, docs,
+    NetworkSummary, NewLncSession, OpenApp, PlannedChannel, Route, SetupProgress, Snapshot,
+    Statistics, Template, Terminal, TerminalInput, Tor, Tunnel, VersionChange, default_home, docs,
     newer_version,
 };
 use futures_util::StreamExt;
@@ -30,8 +30,9 @@ use tokio::sync::{Mutex as AsyncMutex, OnceCell, broadcast::error::RecvError, on
 
 /// Connected on first use, so the window opens even when Docker is not running and a later call
 /// succeeds once it is.
-#[derive(Default)]
 struct App {
+    /// Held until the end, so that there is only one. Otherwise says why nothing can be done.
+    open: CommandResult<OpenApp>,
     engine: OnceCell<Arc<Engine>>,
     logs: Mutex<HashMap<u32, JoinHandle<()>>>,
     terminals: AsyncMutex<HashMap<u32, TerminalInput>>,
@@ -54,7 +55,20 @@ fn message(e: boltyard_core::Error) -> String {
 }
 
 impl App {
+    fn new(open: CommandResult<OpenApp>) -> Self {
+        Self {
+            open,
+            engine: OnceCell::default(),
+            logs: Mutex::default(),
+            terminals: AsyncMutex::default(),
+            quit: AtomicU8::default(),
+            export_to: Mutex::default(),
+            import_from: Mutex::default(),
+        }
+    }
+
     async fn engine(&self, handle: &AppHandle) -> CommandResult<&Engine> {
+        self.open.as_ref().map_err(Clone::clone)?;
         let connect = async || {
             let engine = Arc::new(Engine::new(&default_home()?).await?);
             let miner = engine.clone();
@@ -1279,7 +1293,23 @@ fn menu(handle: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     Ok(menu)
 }
 
+const ALREADY_OPEN: &str = "Boltyard is already open.";
+
+/// Says that the app is open already, and quits.
+fn give_way(handle: &AppHandle) {
+    for window in handle.webview_windows().values() {
+        let _ = window.hide();
+    }
+    let quitting = handle.clone();
+    let dialog = handle.dialog().message(ALREADY_OPEN).title("Boltyard");
+    dialog.show(move |_| quit_now(quitting));
+}
+
 fn main() {
+    let open = default_home().and_then(|home| OpenApp::claim(&home));
+    let is_second = matches!(open, Ok(None));
+    let open = open.map_err(message);
+    let open = open.and_then(|open| open.ok_or_else(|| ALREADY_OPEN.into()));
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = builder.menu(menu).on_menu_event(|handle, event| {
@@ -1289,7 +1319,13 @@ fn main() {
     });
     builder
         .plugin(tauri_plugin_dialog::init())
-        .manage(App::default())
+        .manage(App::new(open))
+        .setup(move |app| {
+            if is_second {
+                give_way(app.handle());
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             list,
             create,

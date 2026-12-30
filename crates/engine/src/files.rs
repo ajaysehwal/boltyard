@@ -1,7 +1,7 @@
 //! Changes files so that nothing is lost when the app and the command line do it at the same time.
 
 use std::{
-    fs::{self, File},
+    fs::{self, File, TryLockError},
     io,
     path::{Path, PathBuf},
 };
@@ -53,4 +53,40 @@ pub(crate) fn replace(path: &Path, text: &str) -> io::Result<()> {
     let temp = path.with_extension("tmp");
     fs::write(&temp, text)?;
     fs::rename(&temp, path)
+}
+
+/// Shows that the app is open. Two of them would both mine and pay automatically, and closing one
+/// would stop the networks of the other.
+pub struct OpenApp(#[expect(dead_code, reason = "keeps the file locked")] File);
+
+impl OpenApp {
+    /// `None` if the app is open already. The command line can be used at the same time.
+    pub fn claim(home: &Path) -> Result<Option<Self>> {
+        let lock = Lock::new(home, "app");
+        let file = lock.open().map_err(|e| lock.failed(e))?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(Self(file))),
+            Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::Error(e)) if e.kind() == io::ErrorKind::Unsupported => {
+                Ok(Some(Self(file)))
+            }
+            Err(TryLockError::Error(e)) => Err(lock.failed(e)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_app_can_only_be_open_once() {
+        let home = std::env::temp_dir().join(format!("boltyard-open-{}", std::process::id()));
+        let first = OpenApp::claim(&home).unwrap();
+        assert!(first.is_some());
+        assert!(OpenApp::claim(&home).unwrap().is_none());
+        drop(first);
+        assert!(OpenApp::claim(&home).unwrap().is_some());
+        fs::remove_dir_all(home).unwrap();
+    }
 }
