@@ -14,8 +14,10 @@ test("every changelog has a date and says something", () => {
   }
 });
 
-test("a changelog is read into headings, lists and text", () => {
-  expect(parseRelease("1.0.0", "1 May 2027\n\nHello.\n\n## New\n\n- One\n- Two\n")).toEqual({
+test("a changelog is read into headings, lists and text, without pictures", () => {
+  expect(
+    parseRelease("1.0.0", "1 May 2027\n\nHello.\n\n![A](b.webp)\n\n## New\n\n- One\n- Two\n"),
+  ).toEqual({
     version: "1.0.0",
     date: "1 May 2027",
     blocks: [

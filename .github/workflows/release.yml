@@ -123,5 +123,6 @@ jobs:
           cd dist
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
+          ../scripts/release-notes.sh "${GITHUB_REF_NAME#v}" > ../notes.md
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
-            --notes-file "../changelog/${GITHUB_REF_NAME#v}.md" --title "Boltyard ${GITHUB_REF_NAME#v}" -- *
+            --notes-file ../notes.md --title "Boltyard ${GITHUB_REF_NAME#v}" -- *
