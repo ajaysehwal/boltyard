@@ -28,10 +28,13 @@ export const releases: Release[] = Object.entries(files)
 
 /**
  * Reads the part of Markdown that changelogs use: the date on the first line, then `##` headings,
- * `-` lists and paragraphs, each on one line.
+ * `-` lists and paragraphs, each on one line. Pictures are only for the release on GitHub, because the
+ * app does not load anything from the internet.
  */
 export function parseRelease(version: string, text: string): Release {
-  const [date = "", ...lines] = text.split("\n").filter((line) => line.trim());
+  const [date = "", ...lines] = text
+    .split("\n")
+    .filter((line) => line.trim() && !line.startsWith("!["));
   const blocks: Block[] = [];
   for (const line of lines) {
     const last = blocks.at(-1);

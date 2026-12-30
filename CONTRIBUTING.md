@@ -143,8 +143,11 @@ maintainers squash or rebase the pull request.
 ## Releases for maintainers
 
 Every version has a file in `changelog`, such as `changelog/0.0.1.md`. The app shows them under **What's
-new**, and opens that by itself after an update. The file is also the text of the GitHub release. Write the
-date on the first line, then `##` headings and `-` lists, with every item on one line. Describe the change from a user’s perspective.
+new**, and opens that by itself after an update. Write the date on the first line, one sentence about the
+release, then `-` lists under **Highlights**, **Improvements**, **Fixes** and **Upgrading**, with every item on
+one line. Describe the change from a user’s perspective. A picture only shows on GitHub.
+
+The GitHub release has the same text, with the downloads below it. `scripts/release-notes.sh 0.0.6` prints it.
 
 1. Set the new version in `Cargo.toml` and `apps/desktop/package.json`, add its changelog, run
    `cargo check` to update `Cargo.lock`, and merge that. A test checks that the versions match.
