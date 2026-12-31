@@ -168,10 +168,6 @@
 .connecting .react-flow__handle.port {
   pointer-events: none;
 }
-.react-flow__attribution {
-  background: transparent;
-  color: var(--muted);
-}
 
 .react-flow__controls {
   display: flex;

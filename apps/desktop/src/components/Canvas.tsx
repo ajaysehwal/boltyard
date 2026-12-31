@@ -776,6 +776,7 @@ export function Canvas({
         minZoom={0.2}
         maxZoom={2}
         onlyRenderVisibleElements
+        proOptions={{ hideAttribution: true }}
       >
         {grid && <Background gap={24} size={1.5} />}
         <Controls showInteractive={false} orientation="horizontal">
