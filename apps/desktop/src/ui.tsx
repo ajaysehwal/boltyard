@@ -413,6 +413,10 @@ export const isMac = navigator.userAgent.includes("Mac");
 /** How a keyboard shortcut is written on this system. */
 export const shortcut = (key: string) => (isMac ? `⌘${key}` : `Ctrl+${key}`);
 
+/** Whether the keys are held that `shortcut` writes: ⌘ on a Mac, Ctrl everywhere else. */
+export const isShortcut = (e: globalThis.KeyboardEvent) =>
+  (isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.shiftKey && !e.altKey;
+
 /** The bar on top of every screen. It always has the button that brings the sidebar back. */
 export function Toolbar({
   title,

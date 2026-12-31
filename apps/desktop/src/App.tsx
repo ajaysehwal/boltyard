@@ -3,7 +3,6 @@ import {
   Cable,
   Camera,
   ChartColumn,
-  Command as CommandIcon,
   Copy,
   CopyPlus,
   ExternalLink,
@@ -86,7 +85,18 @@ import {
   useRefresh,
   useStored,
 } from "./store";
-import { Button, IconButton, kinds, ResizeHandle, sats, shortcut, Shrinking, Toolbar } from "./ui";
+import {
+  Button,
+  IconButton,
+  isMac,
+  isShortcut,
+  kinds,
+  ResizeHandle,
+  sats,
+  shortcut,
+  Shrinking,
+  Toolbar,
+} from "./ui";
 
 /** Starts the nodes that are stopped, and leaves the others alone. */
 const startTheRest = "Start the rest";
@@ -124,7 +134,7 @@ export function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
+      if (!isShortcut(e)) return;
       const shortcuts: Record<string, () => void> = {
         k: () => setPalette((open) => !open),
         b: () => update({ sidebar: !sidebar }),
@@ -133,7 +143,7 @@ export function App() {
       };
       const run = shortcuts[e.key.toLowerCase()];
       // On other systems Ctrl belongs to the shell while a terminal has focus.
-      if (!run || (e.ctrlKey && (e.target as Element).closest?.(".xterm"))) return;
+      if (!run || (!isMac && (e.target as Element).closest?.(".xterm"))) return;
       e.preventDefault();
       run();
     };
@@ -865,13 +875,16 @@ function Workspace({
           className={refresh.pending ? "[&>svg]:animate-spin" : ""}
           onClick={() => refresh.run()}
         />
-        <IconButton
-          icon={CommandIcon}
-          label={`Commands (${shortcut("K")})`}
+        <Button
+          variant="ghost"
+          title="Search commands"
+          aria-label={`Search commands (${shortcut("K")})`}
           // Leaves room for the name of the network. The keys always work.
           className="max-[1000px]:hidden"
           onClick={onPalette}
-        />
+        >
+          {shortcut("K")}
+        </Button>
         <IconButton
           icon={Trash2}
           label="Delete network"
