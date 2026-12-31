@@ -17,6 +17,10 @@ const defaults = {
   depositSat: 10_000_000,
   channelSat: 1_000_000,
   invoiceSat: 50_000,
+  /** Whether to ask GitHub for a newer version when the app opens. */
+  checkUpdates: true,
+  /** The newer version that was put off, so that it is not announced again. */
+  skippedUpdate: "",
 };
 
 export type Preferences = typeof defaults;

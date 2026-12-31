@@ -6,6 +6,7 @@ import { version } from "../changelog";
 import { accents, usePreferences, themes } from "../preferences";
 import { useAction, useImages } from "../store";
 import { Amount, Button, IconButton, KindMark, kinds, Segmented, Switch, Toolbar } from "../ui";
+import { useCheckForUpdates, useNewerVersion } from "../updates";
 import { VersionDialog } from "./VersionDialog";
 
 export function Settings() {
@@ -92,6 +93,16 @@ export function Settings() {
           </Group>
           <Group title="Updates">
             <Updates />
+            <Setting
+              label="Check when Boltyard opens"
+              detail="Asks GitHub for the latest version. Nothing about you or your networks is sent."
+            >
+              <Switch
+                label="Check when Boltyard opens"
+                checked={preferences.checkUpdates}
+                onChange={(checkUpdates) => update({ checkUpdates })}
+              />
+            </Setting>
           </Group>
         </div>
       </div>
@@ -141,15 +152,14 @@ function Setting({
   );
 }
 
-/** Contacts GitHub when the button is clicked, and never by itself. */
 function Updates() {
   /** Undefined until checked, null when there is nothing newer. */
-  const [newer, setNewer] = useState<string | null>();
-  const check = useAction(api.checkForUpdates);
+  const newer = useNewerVersion();
+  const check = useCheckForUpdates();
   const open = useAction(api.openDownloads);
   const detail =
     newer === undefined
-      ? "Boltyard only looks for a new version when you ask."
+      ? "Not checked for a newer version yet."
       : newer
         ? `Version ${newer} is available. Your networks stay when you install it.`
         : "This is the latest version.";
@@ -160,11 +170,7 @@ function Updates() {
           Download
         </Button>
       ) : (
-        <Button
-          icon={RefreshCw}
-          busy={check.pending}
-          onClick={() => check.run([], (latest) => setNewer(latest))}
-        >
+        <Button icon={RefreshCw} busy={check.pending} onClick={check.run}>
           Check for updates
         </Button>
       )}

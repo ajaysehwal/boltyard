@@ -12,6 +12,7 @@ import type { Position } from "../graph";
 import { usePreferences } from "../preferences";
 import type { Change } from "../store";
 import { IconButton, isMac, StatusDot } from "../ui";
+import { useNewerVersion } from "../updates";
 
 interface Props {
   networks: NetworkSummary[];
@@ -46,6 +47,7 @@ export function Sidebar({
   onChangelog,
 }: Props) {
   const [{ sidebar }] = usePreferences();
+  const newer = useNewerVersion();
   return (
     // The content keeps its width while the outer box closes, so nothing reflows as it slides.
     <nav
@@ -142,7 +144,12 @@ export function Sidebar({
             className={item(settings)}
           >
             <SettingsIcon size={15} strokeWidth={1.75} aria-hidden />
-            Settings
+            <span className="flex-1">Settings</span>
+            {newer && (
+              <span title={`Version ${newer} is available`} className="font-medium text-accent">
+                Update
+              </span>
+            )}
           </button>
         </div>
       </div>
