@@ -43,6 +43,7 @@ import {
   CARD,
   curve,
   defaultPosition,
+  detours,
   draw,
   emptyCard,
   type Ends,
@@ -549,7 +550,7 @@ export function Canvas({
   onMenu,
 }: Props) {
   const [layout, setLayout] = useStored<Record<string, Position>>(layoutKey(network.name), {});
-  /** Chosen once for each channel, so that moving a node never moves a line to its other side. */
+  /** Chosen once for each channel, so that a line stays where it is while a node moves. */
   const [ends, setEnds] = useStored<Record<string, Ends>>(endsKey(network.name), {});
   const [{ grid, amounts }, update] = usePreferences();
   const flow = useRef<ReactFlowInstance<NodeCardType, ChannelEdgeType>>(null);
@@ -603,6 +604,16 @@ export function Canvas({
     );
     setNodes((all) => all.map((n) => ({ ...n, position: positions[n.id] ?? n.position })));
     requestAnimationFrame(() => flow.current?.fitView({ ...fit, duration: 200 }));
+  };
+
+  /** Moves a line to better sides once a card is dropped where it would have to go around one. */
+  const untangle = (moved: Record<string, Position>) => {
+    const at = { ...spots, ...moved };
+    const better = channels
+      .filter((l) => l.channel.funding_outpoint && (moved[l.from] || moved[l.to]))
+      .filter((l) => detours(at[l.from]!, at[l.to]!, endsOf(l)))
+      .map((l) => [l.id, nearestEnds(at[l.from]!, at[l.to]!)]);
+    if (better.length) setEnds((all) => ({ ...all, ...Object.fromEntries(better) }));
   };
 
   // Only changes once a card is dropped, so that moving one redraws only the lines attached to it.
@@ -750,7 +761,9 @@ export function Canvas({
           const moved = changes
             .getByType("position")
             .flatMap((c) => (c.position && !c.dragging ? [[c.id, c.position] as const] : []));
-          if (moved.length) setLayout((all) => ({ ...all, ...Object.fromEntries(moved) }));
+          if (!moved.length) return;
+          setLayout((all) => ({ ...all, ...Object.fromEntries(moved) }));
+          untangle(Object.fromEntries(moved));
         }}
         onNodeClick={(_, node) => onSelect({ type: "node", id: node.id })}
         onEdgeClick={(_, edge) =>

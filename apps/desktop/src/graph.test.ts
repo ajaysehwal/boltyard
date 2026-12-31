@@ -10,6 +10,7 @@ import {
   CARD,
   curve,
   defaultPosition,
+  detours,
   draw,
   moves,
   flow,
@@ -207,6 +208,43 @@ test("channels start on the sides that face each other", () => {
   expect(nearestEnds({ x: 0, y: 0 }, { x: 400, y: 0 })).toEqual({ from: "right", to: "left" });
   expect(nearestEnds({ x: 400, y: 0 }, { x: 0, y: 0 })).toEqual({ from: "left", to: "right" });
   expect(nearestEnds({ x: 0, y: 0 }, { x: 0, y: 200 })).toEqual({ from: "right", to: "right" });
+  expect(nearestEnds({ x: 0, y: 0 }, { x: 200, y: 200 })).toEqual({ from: "right", to: "right" });
+});
+
+test("a line on the sides that suit two cards never has to go around one", () => {
+  const from = { x: 0, y: 0 };
+  for (let x = -600; x <= 600; x += 8) {
+    const to = { x, y: 200 };
+    expect(detours(from, to, nearestEnds(from, to))).toBe(false);
+  }
+  expect(detours(from, { x: 144, y: 200 }, { from: "left", to: "right" })).toBe(true);
+  expect(detours(from, { x: 400, y: 0 }, { from: "right", to: "right" })).toBe(true);
+  // Either side is fine where one is above the other, so the line stays where it is.
+  expect(detours(from, { x: 144, y: 200 }, { from: "left", to: "left" })).toBe(false);
+});
+
+test("a line passes neither of its cards, however close they are", () => {
+  const room = { above: 53, below: 53 };
+  for (let dx = -240; dx <= 240; dx += 24)
+    for (const dy of [-400, -160, -140, 140, 160, 400])
+      for (const from of ["left", "right"] as const)
+        for (const to of ["left", "right"] as const) {
+          const x = (side: string) => (side === "right" ? CARD.width : 0);
+          const start = { x: x(from), y: 53 };
+          const end = { x: dx + x(to), y: dy + 53 };
+          const { at } = curve(start, end, { from, to }, { from: room, to: room });
+          for (let i = 0; i <= 60; i++) {
+            const p = at(i / 60);
+            for (const [left, top] of [
+              [0, 0],
+              [dx, dy],
+            ] as const) {
+              const inside =
+                p.x > left + 1 && p.x < left + CARD.width - 1 && p.y > top + 1 && p.y < top + 105;
+              expect(inside, `${from}/${to} ${dx},${dy}`).toBe(false);
+            }
+          }
+        }
 });
 
 test("a line leaves each card on its own side, wherever the other card is", () => {
