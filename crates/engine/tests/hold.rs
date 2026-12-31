@@ -5,7 +5,7 @@
 use std::time::{Duration, Instant};
 
 use boltyard_core::{Error, HoldStatus, Invoice, NetworkSpec, NodeKind, NodeSpec, Payment, Result};
-use boltyard_engine::Engine;
+use boltyard_engine::{Engine, Route};
 use tokio::time::sleep;
 
 const SATS: u64 = 50_000;
@@ -79,13 +79,9 @@ async fn run(engine: &Engine, network: &str) -> Result<()> {
         );
 
         // The payer knows how it ended, although nobody waited for it.
-        let sent = engine.payments(network).await?;
-        let failure = |hash: &str| {
-            let payment = sent.iter().find(|p| p.payment_hash == hash);
-            payment.expect("it is listed").failure.as_ref()
-        };
-        assert_eq!(failure(&kept), None);
-        let reason = &failure(&returned).expect("it was sent back").reason;
+        assert_eq!(ended(engine, network, &kept).await?.failure, None);
+        let returned = ended(engine, network, &returned).await?;
+        let reason = returned.failure.expect("it was sent back").reason;
         assert!(reason.starts_with("shop did not accept it"), "{reason}");
     }
     assert_eq!(engine.hold_invoices(network, "shop").await?.len(), 4);
@@ -133,6 +129,18 @@ async fn status(engine: &Engine, network: &str, hash: &str) -> Result<HoldStatus
     let invoices = engine.hold_invoices(network, "shop").await?;
     let invoice = invoices.iter().find(|i| i.payment_hash == hash);
     Ok(invoice.expect("it is listed").status)
+}
+
+/// Waits until the payer lists a payment, which can be a moment after its balance has changed.
+async fn ended(engine: &Engine, network: &str, hash: &str) -> Result<Route> {
+    for _ in 0..40 {
+        let payments = engine.payments(network).await?;
+        if let Some(payment) = payments.into_iter().find(|p| p.payment_hash == hash) {
+            return Ok(payment);
+        }
+        sleep(Duration::from_millis(250)).await;
+    }
+    panic!("{hash} is not listed");
 }
 
 async fn balance(engine: &Engine, network: &str, node: &str) -> Result<u64> {
