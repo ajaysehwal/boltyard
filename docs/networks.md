@@ -62,6 +62,22 @@ the canvas. Try `lightning-cli getinfo` on Carol or `lncli getinfo` on Alice.
   <img alt="The Connect tab of a node, with its addresses and a read-only macaroon" src="connect.webp" height="440">
 </p>
 
+## Keyboard shortcuts
+
+| macOS | Linux | What it does |
+| --- | --- | --- |
+| ⌘K | Ctrl+K | Search all commands |
+| ⌘B | Ctrl+B | Show or hide the sidebar |
+| ⌘R | Ctrl+R | Refresh |
+| ⌘, | Ctrl+, | Open or close the settings |
+
+On Linux, these keys go to the shell while a terminal has the focus.
+
+<picture>
+<source media="(prefers-color-scheme: light)" srcset="shortcuts-light.webp">
+<img alt="The command search above a network, opened with the button that shows its shortcut" src="shortcuts.webp">
+</picture>
+
 ## Snapshots
 
 A snapshot saves a whole network under a name, so that every test can start from the same wallets, channels
