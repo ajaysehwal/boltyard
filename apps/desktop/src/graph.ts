@@ -228,8 +228,8 @@ type End = keyof Ends;
 /** The ends that suit two cards best where they are now. */
 export function nearestEnds(from: Position, to: Position): Ends {
   const distance = to.x - from.x;
-  // One above the other, the line looks best going round on one side.
-  if (Math.abs(distance) < 120)
+  // Where one is above the other, even in part, the line looks best going round on one side.
+  if (Math.abs(distance) <= BESIDE)
     return distance >= 0 ? { from: "right", to: "right" } : { from: "left", to: "left" };
   return distance > 0 ? { from: "right", to: "left" } : { from: "left", to: "right" };
 }
@@ -246,7 +246,14 @@ type Cubic = readonly [Position, Position, Position, Position];
 
 /** Whether a line has to go past one card to reach its far side. */
 const passes = (distance: number, ends: Ends) =>
-  ends.from === ends.to && Math.abs(distance) > CARD.width + 20;
+  ends.from === ends.to && Math.abs(distance) > BESIDE;
+
+/** Whether a line between two cards has to go around one of them, or both. */
+export const detours = (from: Position, to: Position, ends: Ends) => {
+  const distance = to.x - from.x;
+  if (ends.from === ends.to) return passes(distance, ends);
+  return distance * outward(ends.from) <= BESIDE;
+};
 
 /** Over or under the card, whichever is nearer, and back into its far side. */
 function around(near: Position, far: Position, side: Side, room: Room): Cubic[] {
@@ -277,29 +284,47 @@ function outside(from: Position, to: Position, ends: Ends, rooms: Record<End, Ro
   if (between[1] - between[0] > clear) levels.push((between[0] + between[1]) / 2);
   const detour = (y: number) => Math.abs(from.y - y) + Math.abs(to.y - y);
   const y = levels.reduce((a, b) => (detour(b) < detour(a) ? b : a));
-  const bend = (end: Position, side: Side) =>
-    end.x + outward(side) * Math.min(70, Math.abs(end.y - y) * 0.66);
-  const [out, back] = [bend(from, ends.from), bend(to, ends.to)];
-  const third = (to.x - from.x) / 3;
+  // Between the cards it slopes a little, as far as the space there allows, or else it looks stiff.
+  const slack = y > between[0] && y < between[1] ? (between[1] - between[0]) / 2 - clear / 2 : 0;
+  const drop = Math.sign(to.y - from.y) * Math.min(slack, Math.abs(to.x - from.x) * 0.13);
   const [start, end] = [
-    { x: from.x, y },
-    { x: to.x, y },
+    { x: from.x, y: y - drop },
+    { x: to.x, y: y + drop },
   ];
+  /** How far the line swings out beside a card, and where that is on the slope. */
+  const swing = (port: Position, side: Side, { x, y }: Position) => {
+    const out = outward(side) * Math.min(110, 24 + Math.abs(port.y - y) * 0.7);
+    return [
+      { x: port.x + out, y: port.y },
+      { x: x + out, y: y + (to.x === from.x ? 0 : (out * 2 * drop) / (to.x - from.x)) },
+    ] as const;
+  };
+  const [leave, left] = swing(from, ends.from, start);
+  const [enter, right] = swing(to, ends.to, end);
+  const third = { x: (end.x - start.x) / 3, y: (end.y - start.y) / 3 };
   return [
-    [from, { x: out, y: from.y }, { x: out, y }, start],
-    [start, { x: start.x + third, y }, { x: end.x - third, y }, end],
-    [end, { x: back, y }, { x: back, y: to.y }, to],
+    [from, leave, left, start],
+    [
+      start,
+      { x: start.x + third.x, y: start.y + third.y },
+      { x: end.x - third.x, y: end.y - third.y },
+      end,
+    ],
+    [end, right, enter, to],
   ];
 }
 
 function direct(from: Position, to: Position, ends: Ends): Cubic {
   const height = Math.abs(to.y - from.y);
-  const loops = ends.from === ends.to;
+  if (ends.from === ends.to) {
+    // Goes round on one side, and bulges with its height, so that it clears what is between.
+    const out = outward(ends.from);
+    const x = Math.max(from.x * out, to.x * out) * out + out * (48 + height * 0.2);
+    return [from, { x, y: from.y }, { x, y: to.y }, to];
+  }
   const reach = (side: Side, distance: number) => {
     const ahead = distance * outward(side);
-    // A line that goes round on one side bulges with its height, so that it clears what is between.
-    const least = loops ? 48 + height * 0.2 : 60;
-    return outward(side) * Math.max(least, ahead > 0 ? ahead / 2 : 6 * Math.sqrt(-ahead));
+    return outward(side) * Math.max(60, ahead > 0 ? ahead / 2 : 6 * Math.sqrt(-ahead));
   };
   const start = reach(ends.from, to.x - from.x);
   const end = reach(ends.to, from.x - to.x);
@@ -346,6 +371,8 @@ export function curve(from: Position, to: Position, ends: Ends, rooms?: Record<E
 
 /** The size of a card. It grows with the channels on it, but never into the row below. */
 export const CARD = { width: 224, height: 106 };
+/** Up to this distance, two cards are above each other rather than side by side. */
+const BESIDE = CARD.width + 20;
 const TALLEST = 172;
 /** Space between two ports, and at both ends of a side. */
 const GAP = 22;

@@ -50,6 +50,16 @@ created.
 Every network is built from scratch on this computer with keys of its own. Templates are small text files in
 [crates/engine/templates](../crates/engine/templates).
 
+## Channels on the canvas
+
+Drag from a dot on one node to a dot on another to open a channel. The filled dot is on the node that opened it.
+Move the nodes as you like: when a line would have to go around a node, it moves to better dots.
+
+<picture>
+<source media="(prefers-color-scheme: light)" srcset="channel-lines-light.webp">
+<img alt="Four nodes whose channels leave from the sides that suit where the nodes are" src="channel-lines.webp">
+</picture>
+
 ## Inspect a node
 
 Right-click a node to open its terminal or view logs. Each terminal has its own tab below
