@@ -39,7 +39,14 @@ export const useToast = () => useContext(ToastContext);
 
 let nextToast = 0;
 
-export function ToastProvider({ children }: { children: ReactNode }) {
+export function ToastProvider({
+  notice,
+  children,
+}: {
+  /** Shown below the messages. */
+  notice?: ReactNode;
+  children: ReactNode;
+}) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const dismiss = useCallback(
     (id: number) => setToasts((all) => all.filter((t) => t.id !== id)),
@@ -77,6 +84,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             </button>
           </div>
         ))}
+        {notice}
       </div>
     </ToastContext>
   );

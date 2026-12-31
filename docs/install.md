@@ -50,9 +50,17 @@ without it. Boltyard uses the current Docker context, or `DOCKER_HOST` if that i
 
 ## Updates
 
-Boltyard never collects data and does not look for updates by itself. To look for one, open Settings and
-choose **Check for updates**, which asks GitHub for the latest version. Installing it over the old one keeps
-your networks.
+When Boltyard opens, it asks GitHub for the latest version and tells you if there is a newer one. It
+downloads nothing by itself. Installing the new version over the old one keeps your networks.
+
+<picture>
+<source media="(prefers-color-scheme: light)" srcset="update-light.webp">
+<img alt="A message at the bottom right of the app says that a newer version is available, with buttons to download it or not now" src="update.webp">
+</picture>
+
+Boltyard never collects data. The request says nothing about you, your version or your networks, but like any
+website, GitHub sees your IP address. To turn it off, open Settings and switch off **Check when Boltyard
+opens**. **Check for updates** in the same place still works.
 
 ## Build from source
 
